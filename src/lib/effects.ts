@@ -8183,7 +8183,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
         min: 3,
         max: 1000,
         defaultValue: 100,
-        step: 5,
+        step: 1,
         description: 'Number of seed points - more creates smaller, denser cells',
       },
       {

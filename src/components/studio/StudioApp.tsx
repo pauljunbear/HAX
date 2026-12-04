@@ -9,7 +9,7 @@
  * Locked design spec: imager2/design-system/studio/.
  */
 
-import React, { useState, useRef, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useMemo, useEffect, useLayoutEffect } from 'react';
 import { useAppStore } from '@/lib/store';
 import ImageEditor from '@/components/ImageEditor';
 import type { ImageEditorHandle } from '@/components/ImageEditor';
@@ -42,6 +42,27 @@ const CSS = `
 .haxr::-moz-range-track{ height:4px; border-radius:999px; background:transparent; }
 .studio-scroll::-webkit-scrollbar{ width:0; height:0; }
 .studio-input::placeholder{ color:#8b8780; }
+.studio-layer-button,.studio-setting-reset{ background:none; border:0; font:inherit; cursor:pointer; }
+.studio-layer-button:focus-visible,.studio-setting-reset:focus-visible,.studio-setting .haxr:focus-visible{ outline:2px solid #eceae3; outline-offset:2px; }
+.studio-setting{ display:grid; grid-template-columns:92px minmax(40px,1fr) 76px 104px; gap:8px; align-items:center; padding:2px 0; font-size:12px; }
+.studio-setting .haxr{ min-width:0; width:100%; }
+.studio-setting output{ overflow-wrap:anywhere; text-align:right; font-variant-numeric:tabular-nums; color:#eceae3; }
+.studio-setting-reset{ justify-self:end; max-width:100%; padding:2px; min-height:25px; overflow-wrap:anywhere; text-align:right; font-size:11px; color:#eceae3; }
+.studio-setting-reset:disabled{ visibility:hidden; }
+.studio-stage{ padding:20px 36px; }
+.studio-panel{ flex:0 0 392px; border-left:1px solid ${C.hair}; }
+@media(max-width:900px){
+  .studio-panel{ min-width:0; }
+  .studio-setting{ grid-template-columns:78px minmax(38px,1fr) 56px 92px; gap:6px; }
+}
+@media(max-width:640px){
+  .studio-workspace{ flex-direction:column; }
+  .studio-stage{ padding:8px 12px; min-height:0; }
+  .studio-panel{ flex:0 0 56%; width:100%; border-left:0; border-top:1px solid ${C.hair}; }
+  .studio-setting{ grid-template-columns:minmax(62px,.8fr) minmax(52px,1fr) minmax(42px,.75fr); gap:2px 7px; padding:4px 0; }
+  .studio-setting-reset{ grid-column:2/-1; }
+  .studio-setting-reset:disabled{ display:none; }
+}
 `;
 
 const effectLabel = (id: string): string =>
@@ -53,14 +74,30 @@ const ALL = Object.entries(effectCategories).flatMap(([cat, data]) =>
 const CATS = ['Looks', 'All', ...Object.keys(effectCategories)];
 const STARTER_LOOKS = ['portra-soft', 'teal-and-orange'];
 
+function settingValueLabel(
+  setting: ReturnType<typeof getEffectSettings>[number],
+  value: number,
+  presetNames?: string[]
+) {
+  if (setting.id === 'preset' || setting.id === 'style') {
+    return presetNames?.[value] ?? String(value);
+  }
+  if (/hex/i.test(setting.label)) return `#${Math.round(value).toString(16).padStart(6, '0')}`;
+  return String(value);
+}
+
 /* ---------- styled slider (spark fill, ink thumb) ---------- */
 function Slider({
+  id,
+  valueText,
   value,
   min,
   max,
   step,
   onChange,
 }: {
+  id?: string;
+  valueText?: string;
   value: number;
   min: number;
   max: number;
@@ -75,6 +112,8 @@ function Slider({
   return (
     <input
       ref={ref}
+      id={id}
+      aria-valuetext={valueText}
       type="range"
       className="haxr"
       min={min}
@@ -222,58 +261,102 @@ function StackRow({
   onSetting: (settingId: string, value: number) => void;
 }) {
   const settings = useMemo(() => getEffectSettings(layer.effectId), [layer.effectId]);
+  const name = effectLabel(layer.effectId);
+  const presetNames = effectsConfig[layer.effectId]?.presetNames;
+  const resetFocus = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (resetFocus.current) {
+      document.getElementById(resetFocus.current)?.focus();
+      resetFocus.current = null;
+    }
+  }, [layer.settings]);
   return (
     <div style={{ padding: '9px 0', borderTop: `1px solid ${C.hair}` }}>
-      <div
-        onClick={onSelect}
-        style={{ display: 'flex', alignItems: 'center', gap: 9, cursor: 'pointer' }}
-      >
-        <span
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+        <button
+          type="button"
+          className="studio-layer-button"
+          aria-expanded={active}
+          onClick={onSelect}
           style={{
-            color: C.dim,
-            fontSize: 10,
-            width: 10,
-            transition: 'transform .15s',
-            transform: active ? 'rotate(90deg)' : 'none',
+            display: 'flex',
+            flex: 1,
+            alignItems: 'center',
+            gap: 9,
+            padding: 0,
+            textAlign: 'left',
+            fontWeight: 500,
+            fontSize: 14,
+            color: C.ink,
           }}
         >
-          ▸
-        </span>
-        <span style={{ flex: 1, fontWeight: 500, fontSize: 14, color: C.ink }}>
-          {effectLabel(layer.effectId)}
-        </span>
-        <span
-          onClick={e => {
-            e.stopPropagation();
-            onRemove();
-          }}
+          <span
+            aria-hidden="true"
+            style={{
+              color: C.dim,
+              fontSize: 10,
+              width: 10,
+              transition: 'transform .15s',
+              transform: active ? 'rotate(90deg)' : 'none',
+            }}
+          >
+            ▸
+          </span>
+          {name}
+        </button>
+        <button
+          type="button"
+          className="studio-layer-button"
+          aria-label={`Remove ${name}`}
+          onClick={onRemove}
           title="Remove"
-          style={{ color: C.dim, fontSize: 13, padding: '0 4px', cursor: 'pointer' }}
+          style={{ color: C.dim, fontSize: 13, padding: '0 4px' }}
         >
           ✕
-        </span>
+        </button>
       </div>
       {active && settings.length > 0 ? (
         <div
           style={{ margin: '9px 0 4px 19px', paddingLeft: 13, borderLeft: `1px solid ${C.hair}` }}
         >
-          {settings.map(s => (
-            <div
-              key={s.id}
-              style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '5px 0' }}
-            >
-              <span style={{ fontSize: 12.5, color: C.ink, width: 92, flex: '0 0 auto' }}>
-                {s.label}
-              </span>
-              <Slider
-                min={s.min}
-                max={s.max}
-                step={s.step}
-                value={layer.settings[s.id] ?? s.defaultValue}
-                onChange={v => onSetting(s.id, v)}
-              />
-            </div>
-          ))}
+          {settings.map(s => {
+            const id = `${layer.id}-${s.id}`;
+            const value = layer.settings[s.id] ?? s.defaultValue;
+            const atDefault = value === s.defaultValue;
+            const text = settingValueLabel(s, value, presetNames);
+            const defaultText = settingValueLabel(s, s.defaultValue, presetNames);
+            const resetLabel = `Reset ${s.label} to ${defaultText}`;
+            return (
+              <div key={s.id} className="studio-setting">
+                <label htmlFor={id}>{s.label}</label>
+                <Slider
+                  id={id}
+                  valueText={text}
+                  min={s.min}
+                  max={s.max}
+                  step={s.step}
+                  value={value}
+                  onChange={v => onSetting(s.id, v)}
+                />
+                <output htmlFor={id} aria-live="off">
+                  {text}
+                </output>
+                <button
+                  type="button"
+                  className="studio-setting-reset"
+                  aria-label={resetLabel}
+                  title={resetLabel}
+                  disabled={atDefault}
+                  onClick={() => {
+                    resetFocus.current = id;
+                    onSetting(s.id, s.defaultValue);
+                  }}
+                >
+                  Reset to {defaultText}
+                </button>
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>
@@ -627,9 +710,10 @@ export default function StudioApp() {
         ) : null}
       </header>
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div className="studio-workspace" style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {/* centered contained canvas */}
         <div
+          className="studio-stage"
           style={{
             flex: 1,
             position: 'relative',
@@ -637,7 +721,6 @@ export default function StudioApp() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            padding: '20px 36px',
           }}
           onPointerDown={() => selectedImage && layers.length && setComparing(true)}
           onPointerUp={() => setComparing(false)}
@@ -703,10 +786,9 @@ export default function StudioApp() {
         {/* the one control panel — appears once a photo is loaded */}
         {selectedImage ? (
           <aside
+            className="studio-panel"
             style={{
-              flex: '0 0 392px',
               background: C.panel,
-              borderLeft: `1px solid ${C.hair}`,
               display: 'flex',
               flexDirection: 'column',
               minHeight: 0,
