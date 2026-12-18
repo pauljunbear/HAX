@@ -9,6 +9,7 @@ import {
   PRINT_FINISHES,
   PRINT_EDGE,
   parsePrintProfile,
+  personalCollection,
   myPrint,
   parseTaste,
   recommendStocks,
@@ -478,11 +479,24 @@ tool(
     sources: z.array(filename).min(1).max(10),
     profile: filename.optional(),
     printProfile: filename.optional(),
+    collection: z
+      .boolean()
+      .optional()
+      .describe(
+        'Set true for Contact, Window and Afterlight on each photo. Use only with sources and an optional printProfile.'
+      ),
     recipe: recipeInput.optional(),
     finish: z.enum(PRINT_FINISHES).optional(),
     limit: z.int().min(1).max(6).optional(),
   },
-  async ({ sources, profile, printProfile, recipe, finish: requested, limit = 3 }, extra) => {
+  async (
+    { sources, profile, printProfile, collection, recipe, finish: requested, limit },
+    extra
+  ) => {
+    if (collection && [profile, recipe, requested, limit].some(value => value !== undefined))
+      throw new Error(
+        'Use collection with sources and an optional printProfile. Omit profile, recipe, finish and limit.'
+      );
     if (printProfile && requested) throw new Error('Choose a print profile or a finish.');
     const personalPrint = printProfile
       ? parsePrintProfile(
@@ -503,7 +517,7 @@ tool(
       } catch {
         throw new Error('Cannot read this taste profile. Export it again from My taste.');
       }
-      for (const { stock, wins, losses, ties } of recommendStocks(parseTaste(input), limit)) {
+      for (const { stock, wins, losses, ties } of recommendStocks(parseTaste(input), limit ?? 3)) {
         const personal = stock.id.startsWith('saved-');
         const name = personal ? stock.description + ' / ' + stock.name : stock.name;
         const preserve =
@@ -516,7 +530,7 @@ tool(
         throw new Error(
           'No stock has more wins than losses. Save more choices or supply a recipe.'
         );
-    } else {
+    } else if (!collection) {
       bases.push({
         name: recipe ? 'Current edit' : 'Original',
         recipe: recipe ? await readRecipe(recipe) : parseRecipe({ version: 1, layers: [] }),
@@ -526,10 +540,11 @@ tool(
     let budget = RECIPE_LIMIT * MAX_SHEET_ENTRIES;
     for (const source of sources) {
       const { reading } = await render(
-        { source, meter: true, maxEdge: personalPrint ? PRINT_EDGE : 1440 },
+        { source, meter: true, maxEdge: collection || personalPrint ? PRINT_EDGE : 1440 },
         extra
       );
-      const entries = bases.map((base, index) => {
+      const stocks = collection ? personalCollection(reading, personalPrint) : bases;
+      const entries = stocks.map((base, index) => {
         const name = (
           index +
           1 +
@@ -540,12 +555,13 @@ tool(
         )
           .slice(0, 56)
           .trim();
-        const developed = base.preserve
-          ? base.recipe
-          : setPrint(
-              base.recipe,
-              personalPrint ? myPrint(reading, personalPrint) : finishSettings(finish, reading)
-            );
+        const developed =
+          collection || base.preserve
+            ? base.recipe
+            : setPrint(
+                base.recipe,
+                personalPrint ? myPrint(reading, personalPrint) : finishSettings(finish, reading)
+              );
         const size = Buffer.byteLength(JSON.stringify(developed));
         if (size > RECIPE_LIMIT || (budget -= size) < 0)
           throw new Error('Recipes are too large. Try fewer photos, stocks or layers.');

@@ -6,7 +6,6 @@ import {
   fitProfile,
   hasPreference,
   myPrint,
-  parsePrintProfile,
   type PrintProfile,
   type Vote,
 } from '@/lib/printProfile';
@@ -16,6 +15,7 @@ import { type Recipe, stringifyRecipe } from '@/lib/recipe';
 import { download } from './surface';
 import { newBallot } from './stockStudy';
 import { withPhoto } from './sheetExport';
+import { readPrintProfile, voteKeys as keys } from './collectionProfile';
 import { PrintPair } from './PrintPair';
 import {
   changeRoll,
@@ -31,6 +31,7 @@ import {
 type Props = {
   photos: Photo[];
   roll?: number;
+  collectionUrl?: string;
   browse: () => void;
   close: () => void;
   apply: (name: string, recipe: Recipe, image: HTMLImageElement, file?: File) => void;
@@ -38,7 +39,6 @@ type Props = {
 const number = (n: number) => String(n).padStart(2, '0');
 const exportJson = (text: string, name: string) =>
   download(new Blob([text], { type: 'application/json' }), name + '.json');
-const keys: Record<string, Vote> = { a: 'A', b: 'B', t: 'Tie', s: 'Skip' };
 
 export function PrintPreferences() {
   const [current, remember] = useState(localPrint);
@@ -51,8 +51,7 @@ export function PrintPreferences() {
     propose(undefined);
     say('');
     try {
-      if (input.size > 4096) throw new Error();
-      const profile = parsePrintProfile(JSON.parse(await input.text()));
+      const profile = await readPrintProfile(input);
       if (key === version.current) propose(profile);
     } catch {
       if (key === version.current)
@@ -133,8 +132,10 @@ function Results({
   data,
   profile,
   open,
+  collectionUrl,
 }: {
   data: Roll;
+  collectionUrl?: string;
   profile: PrintProfile;
   open: (i: number) => void;
 }) {
@@ -203,6 +204,11 @@ function Results({
               {saved ? 'Replace my print' : 'Save my print'}
             </button>
           )}
+          {matched && collectionUrl && (
+            <a href={collectionUrl} className="collection-link" target="_blank" rel="noreferrer">
+              Try my stocks on 10 new photos ↗
+            </a>
+          )}
           {saved && <button onClick={() => keep()}>Forget my print</button>}
           <button onClick={() => exportJson(JSON.stringify(profile, null, 2), 'my-print')}>
             <Download /> Export profile
@@ -234,7 +240,8 @@ function Fitting({
   browse,
   close,
   apply,
-}: { initial: Roll } & Pick<Props, 'browse' | 'close' | 'apply'>) {
+  collectionUrl,
+}: { initial: Roll } & Pick<Props, 'browse' | 'close' | 'apply' | 'collectionUrl'>) {
   const [data, update] = useState(initial);
   const [retry, confirm] = useState(false);
   const { photos, plan, ballot } = data;
@@ -451,7 +458,7 @@ function Fitting({
         </>
       ) : revealed ? (
         <>
-          <Results data={data} profile={learned} open={inspect} />
+          <Results collectionUrl={collectionUrl} data={data} profile={learned} open={inspect} />
           <div className="pf-use">
             {retry ? (
               <>

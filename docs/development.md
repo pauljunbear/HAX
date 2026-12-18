@@ -52,3 +52,14 @@ Progress belongs to this browser and the same ordered files. **Save my print** s
 ## Fine print
 
 Use the **Fine print** button in Print controls to switch a print to the new rendering mode. Old recipes retain their original processing. Fine print shares the highlight adjustment across channels to preserve hue, diffuses the brightest areas over two distances and anchors grain to the dimensions of the print. My print and Blind prints use it automatically. The study and your personal profile meter and inspect up to 2,400 pixels on the long edge. A larger original can still be exported at its full size. A saved recipe freezes the settings. A profile measures each new photo before applying your preferences.
+
+## Compare three stocks on another roll
+
+Choose **Film stocks → Stock studies** on an open photo or contact sheet. The editor reads the light, detail and color of each original at up to 2,400 pixels on its long side. It makes three versions of the same frame. Contact keeps fine grain and a moderate curve. Window lifts shadows and softens the brightest areas. Afterlight deepens the middle tones and adds grain. Near-monochrome scans use black-and-white emulsions and neutral paper.
+
+**Metered samples** means the editor has no directional print profile to apply. **My print** uses the profile you saved after Blind prints. **Use existing picks** previews an exported profile. The local follow-up study also accepts the first twelve A, B, T or S answers from the original order of its paired study. A restarted comparison changes that order. Use its exported profile instead. The last four answers check the fit and never train the print. Saving a profile changes how all three stocks print. The choice of emulsions is part of the collection design.
+
+- Compare A, B and C. Each group of three frames puts each stock in each position once. Show one print, toggle **Original**, or inspect matching areas at **1:1**. Drag the photo, or use the arrow keys on the detail view.
+- **Without picks** temporarily shows the same three films without the saved adjustments. Restore picks to vote. Click the image or its letter to choose. Use Skip for an inconclusive frame. You can revisit and change a choice before revealing.
+- **Reveal names** ends voting. Each edit button shows the number of wins for that stock. The counters record the frames you chose and skipped. The results stay separate from the print profile and My taste. The browser keeps this comparison for this ordered set of files and print settings. A new round clears those choices after confirmation.
+- Edit one print or choose **Save all three**. These recipes freeze the values for the displayed frame. Existing recipes keep their versions. Use the download button to move all three through **My looks → Restore backup**. Reopen Stock studies to meter another frame. An exported print profile also works with the [local assistant](../mcp/README.md#develop-a-shoot).

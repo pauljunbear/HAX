@@ -4,6 +4,8 @@ import { Blob as NodeBlob } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { TextEncoder } from 'node:util';
 import { PROFILE_FORMAT, fittingPlan } from '@/lib/printProfile';
+import { StockCollection } from './StockCollection';
+import { useSavedLooks } from './savedLooks';
 import { PrintFitting, PrintPreferences } from './PrintFitting';
 import { localPrint, prepareRoll } from './fitting';
 
@@ -152,4 +154,71 @@ test('import is a preview and never replaces another tab’s changes', async () 
   click('Forget my print');
   expect(screen.getByRole('status')).toHaveTextContent(/Unable to save/);
   expect(localPrint()?.scores[0]).toBe(1);
+});
+
+const openStock = jest.fn();
+function Trio() {
+  return (
+    <StockCollection
+      {...props}
+      index={0}
+      library={useSavedLooks()}
+      fit={jest.fn()}
+      edit={openStock}
+      choose={jest.fn()}
+    />
+  );
+}
+test('blind collections store picks separately from print profiles and end voting on reveal', async () => {
+  const view = render(<Trio />);
+  const ready = async () => waitFor(() => expect(button('Pick print C')).toBeEnabled());
+  await ready();
+  expect(screen.queryByText(/Contact/)).toBeNull();
+  elapsed += 350;
+  click('Pick print C');
+  expect(button('C')).toHaveAttribute('aria-pressed', 'true');
+  click('Reveal names');
+  expect(screen.getByText(/1 picked, 0 skipped/)).toBeVisible();
+  expect(button('Pick print C')).toBeDisabled();
+  click('Save all three');
+  await screen.findByText(/All three prints/);
+  fireEvent.click(screen.getByRole('button', { name: /Edit Contact/ }));
+  expect(openStock).toHaveBeenCalledWith(expect.objectContaining({ id: 'film-contact' }));
+  expect(localPrint()).toBeUndefined();
+  view.unmount();
+  render(<Trio />);
+  await screen.findByText('Save all three');
+  click('New round');
+  click('Cancel');
+  expect(button('Pick print C')).toBeDisabled();
+  click('New round');
+  click('Clear choices and restart');
+  await ready();
+  expect(button('C')).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('existing choices preview before saving and a metered comparison cannot take votes', async () => {
+  render(<Trio />);
+  await screen.findByText('Metered samples');
+  fireEvent.click(screen.getByText('Use existing picks'));
+  const sample = fittingPlan(16, 19)
+    .slice(0, 12)
+    .map(p => p.positive)
+    .join('');
+  fireEvent.change(screen.getByLabelText(/First 12 picks/), { target: { value: sample } });
+  click('Preview picks');
+  await screen.findByText('Preview from picks');
+  expect(localPrint()).toBeUndefined();
+  await waitFor(() => expect(button('A')).toBeEnabled());
+  click('Without picks');
+  await screen.findByText(/Picks off/);
+  expect(button('A')).toBeDisabled();
+  expect(button('Skip')).toBeDisabled();
+  click('Restore picks');
+  click('Save my print');
+  expect(localPrint()?.scores).toEqual([3, 3, 3, 3]);
+  click('Reveal names');
+  await screen.findByText('Save all three');
+  click('Without picks');
+  expect(screen.queryByText('Save all three')).toBeNull();
 });

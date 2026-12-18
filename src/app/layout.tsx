@@ -17,6 +17,7 @@ import '../styles/recipeExplorer.css';
 import '../styles/development.css';
 import '../styles/print-pair.css';
 import '../styles/print-fitting.css';
+import '../styles/stock-collection.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

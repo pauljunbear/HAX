@@ -18,6 +18,7 @@ export const { PrefixRenderCache } = load(
 export const { compose } = load('../src/lib/randomizer/compose.ts', import.meta.url);
 export const { randSeed } = load('../src/lib/randomizer/seed.ts', import.meta.url);
 export const { EFFECT_META, MOODS } = load('../src/lib/randomizer/effectMeta.ts', import.meta.url);
+export const { personalCollection } = load('../src/lib/personalCollection.ts', import.meta.url);
 export const { STARTER_STOCKS } = load('../src/lib/personalStocks.ts', import.meta.url);
 export const { LOOKS, getLook, lookToStackLayers } = load(
   '../src/lib/looks/looks.ts',

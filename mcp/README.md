@@ -317,3 +317,17 @@ Export the profile from **Stocks → My print** in Studio. Place the file in you
 ```
 
 The four preferences adapt to each source, measured at up to 2,400 pixels. Pass an optional recipe or stock preference file (`profile`) to choose the starting layers. The print profile replaces an editable final print and respects locked or masked layers. Omit the fixed `finish` option when using a print profile. Use the returned recipe with `render_image` to write a file. Older assistant connections need to reconnect to load the extended schema.
+
+## Compare three stocks on the same photos
+
+Use `develop_shoot` with `collection` set to `true`. The assistant reads the light in each source at up to 2,400 pixels on the long side and returns three editable recipes. Contact keeps the original light, Window opens the shadows, and Afterlight deepens the middle tones and adds grain. Monochrome frames keep neutral paper and shadows.
+
+```json
+{
+  "sources": ["street.png", "portrait.jpg"],
+  "collection": true,
+  "printProfile": "my-print.json"
+}
+```
+
+Without `printProfile`, the three stocks use the light in each photo alone. Omit `profile`, `recipe`, `finish` and `limit` in collection mode. No votes or rankings are inferred. Pass each photo's `source` and `entries` to `render_sheet` for a side-by-side comparison, or pass one entry's `recipe` and its `source` directly to `render_image`. Give each render a new PNG output filename. Running a finished recipe through `develop_shoot` again would replace its print settings.

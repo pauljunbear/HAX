@@ -13,7 +13,7 @@ import {
   type Prompt,
 } from '@/lib/printProfile';
 import { digest, newBallot, parseBallot, type Ballot } from './stockStudy';
-import { usePairProof } from './usePairFrames';
+import { usePrintProof } from './usePairFrames';
 
 export type Photo = File | HTMLImageElement;
 export type Roll = {
@@ -119,5 +119,5 @@ export function useFittingProof(
     },
     [profile]
   );
-  return usePairProof(photos, PRINT_EDGE, develop, prompt, next);
+  return usePrintProof(photos, PRINT_EDGE, develop, prompt, next);
 }

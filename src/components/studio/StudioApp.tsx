@@ -91,6 +91,10 @@ export default function StudioApp() {
   const library = useSavedLooks();
   const [myLooks, manage] = useState(false);
   const [sheet, setSheet] = useState(emptySheet);
+  const stockFiles = React.useMemo(
+    () => sheet.files.filter(f => !sheet.settings.get(f)?.excluded),
+    [sheet]
+  );
   const [showSheet, openSheet] = useState(false);
   const [sheetError, setSheetError] = useState('');
   const [inspect, setInspect] = useState(false);
@@ -108,7 +112,9 @@ export default function StudioApp() {
     explore(false);
     requestAnimationFrame(() => explorerButton.current?.focus());
   }
-  const [stocks, openStocks] = useState<'library' | 'blind' | 'develop' | 'fitting'>();
+  const [stocks, openStocks] = useState<
+    'library' | 'blind' | 'develop' | 'fitting' | 'collection'
+  >();
   const stockButton = useRef<HTMLButtonElement>(null);
   const stockRoll = getParams().get('roll');
   const closeStocks = () => {
@@ -342,15 +348,21 @@ export default function StudioApp() {
 
   useEffect(() => {
     const fitting = getParams().get('sheet') === 'fresh';
-    if (!fitting && getParams().get('sheet') !== 'study') return;
+    const collection = getParams().get('sheet') === 'collection';
+    if (!collection && !fitting && getParams().get('sheet') !== 'study') return;
     const controller = new AbortController();
     const { signal } = controller;
     async function study() {
       const files: File[] = [];
-      const type = fitting ? 'image/png' : 'image/jpeg';
+      const type = fitting || collection ? 'image/png' : 'image/jpeg';
+      const base = collection
+        ? '/examples/collection/'
+        : fitting
+          ? '/examples/fresh/'
+          : '/examples/shoot/';
       for (let i = 1; i <= (fitting ? 16 : 10); i++) {
-        const name = String(i).padStart(2, '0') + (fitting ? '.png' : '.jpg');
-        const result = await fetch((fitting ? '/examples/fresh/' : '/examples/shoot/') + name, {
+        const name = String(i).padStart(2, '0') + (fitting || collection ? '.png' : '.jpg');
+        const result = await fetch(base + name, {
           signal,
         });
         if (!result.ok || !result.headers.get('content-type')?.startsWith(type)) throw new Error();
@@ -359,7 +371,13 @@ export default function StudioApp() {
       if (signal.aborted) return;
       setSheet(current => (current.files.length ? current : { ...current, files }));
       const lab = getParams().get('lab');
-      if (lab === 'blind' || lab === 'stocks' || lab === 'develop' || lab === 'fitting') {
+      if (
+        lab === 'blind' ||
+        lab === 'stocks' ||
+        lab === 'develop' ||
+        lab === 'fitting' ||
+        lab === 'collection'
+      ) {
         const ready = await pendingPhoto.current;
         if (ready && !signal.aborted) openStocks(lab === 'stocks' ? 'library' : lab);
       } else openSheet(true);
@@ -873,13 +891,15 @@ export default function StudioApp() {
       {stocks && image && (
         <StockLibrary
           image={image}
-          files={sheet.files.filter(f => !sheet.settings.get(f)?.excluded)}
+          files={stockFiles}
           activeFile={activeFile}
           edit={edit}
           library={library}
           roll={stockRoll && /^\d{1,9}$/.test(stockRoll) ? Number(stockRoll) : undefined}
           blind={stocks === 'blind'}
           fitting={stocks === 'fitting'}
+          collection={stocks === 'collection'}
+          reviewSheet={getParams().get('sheet') ?? undefined}
           initialFinish={getParams().get('finish') ?? undefined}
           initialStock={stocks === 'develop' ? getParams().get('stock') || 'film-iris' : undefined}
           firstFrame={stocks === 'develop' ? Number(getParams().get('frame')) - 1 : 0}

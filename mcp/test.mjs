@@ -28,6 +28,8 @@ import {
   MAX_MASK_STROKES,
   PrefixRenderCache,
   parseRecipe,
+  personalCollection,
+  meterPhoto,
   renderStackInto,
 } from './engine.mjs';
 import { RECIPE_LIMIT } from './files.mjs';
@@ -1317,6 +1319,72 @@ test('develop_shoot applies a portable print profile to a metered print without 
   await fails('develop_shoot', { sources, printProfile, finish: 'Ember' }, /profile or a finish/);
   await writeFile(join(root, printProfile), JSON.stringify({ ...data, scores: [4, 0, 0, 0] }));
   await fails('develop_shoot', { sources, printProfile }, /profile/);
+});
+
+test('develop_shoot returns three Studio collection recipes per frame, with or without My print', async () => {
+  const scan = createCanvas(2400, 20);
+  const ink = scan.getContext('2d');
+  ink.fillStyle = '#ddd';
+  ink.fillRect(0, 0, scan.width, scan.height);
+  ink.fillStyle = '#222';
+  for (let i = 0; i < scan.width; i += 2) ink.fillRect(i, 0, 1, scan.height);
+  const sources = [sample.source, 'collection.png'];
+  await writeFile(join(root, sources[1]), scan.toBuffer());
+  const printProfile = 'collection-profile.json';
+  const profile = { format: 'imhax-print-profile-1', scores: [2, -2, 1, 3] };
+  await writeFile(join(root, printProfile), JSON.stringify(profile));
+
+  for (const personal of [false, true]) {
+    const result = await call('develop_shoot', {
+      sources,
+      collection: true,
+      ...(personal && { printProfile }),
+    });
+    assert.deepEqual(result.picks, []);
+    assert.equal(result.finish, personal ? 'My print' : 'Metered');
+    assert.deepEqual(
+      result.photos.map(p => p.source),
+      sources
+    );
+    assert.deepEqual(
+      result.photos[1].reading,
+      meterPhoto(ink.getImageData(0, 0, scan.width, scan.height))
+    );
+    for (const { reading, entries } of result.photos) {
+      const stocks = personalCollection(reading, personal ? profile : undefined);
+      assert.equal(entries.length, 3);
+      assert.deepEqual(
+        entries.map(e => e.recipe),
+        stocks.map(s => s.recipe)
+      );
+      assert.deepEqual(
+        entries.map(e => e.name),
+        stocks.map((s, i) => i + 1 + ' / ' + s.name + ' / ' + result.finish)
+      );
+    }
+    if (personal) {
+      const { source, entries } = result.photos[0];
+      await call('render_sheet', { source, entries, output: 'collection-sheet.png' });
+      await call('render_image', {
+        source,
+        recipe: entries[2].recipe,
+        output: 'collection-print.png',
+      });
+    }
+  }
+  for (const conflict of [
+    { recipe },
+    { profile: 'absent.json' },
+    { finish: 'Metered' },
+    { limit: 3 },
+  ]) {
+    await fails('develop_shoot', { sources, collection: true, ...conflict }, /collection/i);
+  }
+  await fails(
+    'develop_shoot',
+    { sources, collection: true, printProfile: '../private.json' },
+    /name|invalid|path|file/i
+  );
 });
 
 test('a personal paper treatment survives default development and is replaced only by an explicit finish', async () => {

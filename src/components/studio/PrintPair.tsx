@@ -6,7 +6,7 @@ const sides = ['A', 'B'] as const;
 type Side = (typeof sides)[number];
 type Point = { x: number; y: number };
 type Props = {
-  frames: [ImageData, ImageData];
+  frames: ImageData[];
   onPick: (side: Side) => void;
   selected?: Side;
   disabled?: boolean;
@@ -18,20 +18,85 @@ function crop(center: number, pixels: number, available: number) {
   return { size, start };
 }
 
-export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props) {
-  const [view, show] = useState<'Both' | Side>('Both');
+export function PrintPair(props: Props) {
+  return <PrintComparison {...props} sides={sides} />;
+}
+
+function PrintCanvas({
+  frame,
+  style,
+  smooth,
+}: {
+  frame: ImageData;
+  style?: React.CSSProperties;
+  smooth: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current!;
+    if (!smooth || typeof ResizeObserver === 'undefined') {
+      draw(canvas, frame);
+      return;
+    }
+    // Downsample grain once at display resolution. Native detail always uses the full frame.
+    function fit() {
+      const { width, height } = canvas.getBoundingClientRect();
+      if (!width || !height) return;
+      const density = window.devicePixelRatio || 1;
+      const w = Math.min(frame.width, Math.round(width * density));
+      const h = Math.min(frame.height, Math.round(height * density));
+      if (w === frame.width && h === frame.height) {
+        draw(canvas, frame);
+        return;
+      }
+      const original = document.createElement('canvas');
+      draw(original, frame);
+      try {
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d')!;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(original, 0, 0, w, h);
+      } finally {
+        original.width = 0;
+      }
+    }
+    const observer = new ResizeObserver(fit);
+    observer.observe(canvas);
+    fit();
+    return () => observer.disconnect();
+  }, [frame, smooth]);
+  return <canvas ref={ref} style={style} aria-hidden="true" />;
+}
+
+type ComparisonProps<S extends string> = {
+  frames: ImageData[];
+  original?: ImageData;
+  sides: readonly S[];
+  labels?: string[];
+  selected?: S;
+  disabled?: boolean;
+  onPick: (side: S) => void;
+};
+
+export function PrintComparison<S extends string>({
+  frames,
+  original,
+  sides,
+  labels,
+  selected,
+  disabled,
+  onPick,
+}: ComparisonProps<S>) {
+  const a = frames[0];
+  const [view, show] = useState<S | null>(null);
+  const [source, toggle] = useState(false);
+  const all = sides.length === 2 ? 'Both' : 'All';
   const [detail, inspect] = useState(false);
   const [center, move] = useState<Point>({ x: a.width / 2, y: a.height / 2 });
   const [space, measure] = useState({ width: 0, height: 0, density: 1 });
   const visible = useRef<HTMLDivElement>(null);
-  const first = useRef<HTMLCanvasElement>(null);
-  const second = useRef<HTMLCanvasElement>(null);
   const grab = useRef<Point | null>(null);
-
-  useLayoutEffect(() => {
-    draw(first.current!, a);
-    draw(second.current!, b);
-  }, [a, b]);
 
   useLayoutEffect(() => {
     if (!detail) return;
@@ -48,7 +113,7 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
       observer.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [detail, view]);
+  }, [detail, view, source]);
 
   const { density } = space;
   const x = crop(center.x, a.width, space.width * density);
@@ -83,18 +148,26 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
   return (
     <div className="pp-view">
       <div role="group" aria-label="Compare prints" className="pp-tools">
-        {(['Both', ...sides] as const).map(mode => (
+        {[null, ...sides].map(mode => (
           <button
             type="button"
-            key={mode}
-            aria-pressed={view === mode}
-            aria-label={mode === 'Both' ? 'Both prints' : 'Show ' + mode}
-            onClick={() => show(mode)}
+            key={mode ?? all}
+            aria-pressed={!source && view === mode}
+            aria-label={mode === null ? all + ' prints' : 'Show ' + mode}
+            onClick={() => {
+              toggle(false);
+              show(mode);
+            }}
           >
-            {mode === 'Both' && <Columns2 aria-hidden="true" />}
-            {mode === 'Both' ? mode : 'View ' + mode}
+            {mode === null && <Columns2 aria-hidden="true" />}
+            {mode === null ? all : original ? mode : 'View ' + mode}
           </button>
         ))}
+        {original && (
+          <button type="button" aria-pressed={source} onClick={() => toggle(!source)}>
+            Original
+          </button>
+        )}
         <button
           type="button"
           aria-label="1:1 detail"
@@ -108,13 +181,13 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
         {detail && <span>Drag to pan</span>}
       </div>
       <div className="pp-stage">
-        <div className="pp-images" data-shape={view === 'Both' ? shape : undefined}>
-          {sides.map(side => (
+        <div className="pp-images" data-shape={view === null && !source ? shape : undefined}>
+          {sides.map((side, i) => (
             <div
               className="pp-photo"
               key={side}
-              ref={side === (view === 'Both' ? 'A' : view) ? visible : undefined}
-              hidden={view !== 'Both' && view !== side}
+              ref={(source ? i === 0 : side === (view ?? sides[0])) ? visible : undefined}
+              hidden={source ? i !== 0 : view !== null && view !== side}
             >
               <div
                 className="pp-mount"
@@ -122,7 +195,10 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
                 role={detail ? 'group' : undefined}
                 aria-label={
                   detail
-                    ? 'Print ' + side + '. Drag or use arrow keys to pan both prints.'
+                    ? (source ? 'Original' : 'Print ' + side) +
+                      '. Drag or use arrow keys to pan ' +
+                      (original ? 'all' : 'both') +
+                      ' prints.'
                     : undefined
                 }
                 tabIndex={detail ? 0 : undefined}
@@ -144,8 +220,12 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
                   grab.current = null;
                 }}
               >
-                <canvas ref={side === 'A' ? first : second} style={pixels} aria-hidden="true" />
-                {!detail && (
+                <PrintCanvas
+                  frame={source && i === 0 && original ? original : frames[i]}
+                  smooth={!!original && !detail}
+                  style={pixels}
+                />
+                {!detail && !source && (
                   <button
                     type="button"
                     aria-label={'Pick print ' + side}
@@ -154,9 +234,13 @@ export function PrintPair({ frames: [a, b], selected, disabled, onPick }: Props)
                     onClick={() => onPick(side)}
                   />
                 )}
-                <span aria-hidden="true" className="pp-label" data-picked={selected === side}>
-                  {side}
-                  {selected === side && <Check />}
+                <span
+                  aria-hidden="true"
+                  className="pp-label"
+                  data-picked={!source && selected === side}
+                >
+                  {source ? 'Original' : (labels?.[i] ?? side)}
+                  {!source && selected === side && <Check />}
                 </span>
               </div>
             </div>

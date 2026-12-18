@@ -10,7 +10,7 @@ export type FilmStock = {
 
 type Layer = { effectId: string; settings: Record<string, number>; opacity?: number };
 
-function stock(
+export function stock(
   id: string,
   name: string,
   description: string,

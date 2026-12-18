@@ -9,9 +9,9 @@ import { withPhoto } from './sheetExport';
 
 type Photo = File | HTMLImageElement;
 type Shot = { photo: number };
-type PairSpec<T> = { recipes: readonly [Recipe, Recipe]; context: T };
-type Printed<T> = PairSpec<T> & { frames: [ImageData, ImageData] };
-type Develop<P, T> = (pair: P, image: ImageData) => PairSpec<T>;
+type ProofSpec<T> = { recipes: readonly Recipe[]; context: T };
+type Printed<T> = ProofSpec<T> & { frames: ImageData[] };
+type Develop<P, T> = (pair: P, image: ImageData) => ProofSpec<T>;
 
 function prepare<P extends Shot, T>(
   pair: P,
@@ -40,10 +40,12 @@ function prepare<P extends Shot, T>(
       await renderFullFrame(pixels, recipe);
       return pixels;
     }
-    const first = await print(spec.recipes[0]);
-    if (stopped) return null;
-    const second = await print(spec.recipes[1]);
-    return { ...spec, frames: [first, second] };
+    const frames: ImageData[] = [];
+    for (const recipe of spec.recipes) {
+      if (stopped) return null;
+      frames.push(await print(recipe));
+    }
+    return { ...spec, frames };
   }
   const result = (photo instanceof File ? withPhoto(photo, render) : render(photo)).catch(
     () => null
@@ -57,8 +59,8 @@ function prepare<P extends Shot, T>(
   };
 }
 
-// A prompt identifies two fixed recipes. Never prefetch across the fitting boundary.
-export function usePairProof<P extends Shot, T>(
+// A prompt identifies a fixed set of recipes. Never prefetch across the fitting boundary.
+export function usePrintProof<P extends Shot, T>(
   photos: Photo[],
   edge: number,
   develop: Develop<P, T>,
@@ -69,7 +71,6 @@ export function usePairProof<P extends Shot, T>(
   const pending = useRef<ReturnType<typeof prepare<P, T>> | undefined>(undefined);
   const [shown, show] = useState<{ pair: P; proof: Printed<T> | null }>();
   useEffect(() => {
-    if (workerEnabled()) worker.current = new RenderWorkerClient();
     return () => {
       worker.current?.terminate();
       worker.current = undefined;
@@ -82,6 +83,7 @@ export function usePairProof<P extends Shot, T>(
     pending.current = undefined;
     if (warm?.pair !== pair) warm?.close();
     if (!pair) return;
+    if (!worker.current && workerEnabled()) worker.current = new RenderWorkerClient();
     const job = warm?.pair === pair ? warm : prepare(pair, photos, edge, develop, worker.current);
     let live = true;
     void job.result.then(proof => {
@@ -102,6 +104,6 @@ export function usePairFrames(stocks: FilmStock[], photos: Photo[], pair?: Pair,
     ({ a, b }: Pair) => ({ recipes: [stocks[a].recipe, stocks[b].recipe] as const, context: null }),
     [stocks]
   );
-  const proof = usePairProof(photos, 1440, develop, pair, next);
+  const proof = usePrintProof(photos, 1440, develop, pair, next);
   return proof === null ? null : proof?.frames;
 }

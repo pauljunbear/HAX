@@ -34,6 +34,7 @@ import {
 import { Taste } from './Taste';
 import { PrintControls } from './PrintControls';
 import { PrintFitting, PrintPreferences } from './PrintFitting';
+import { StockCollection } from './StockCollection';
 import { localPrint } from './fitting';
 import { myPrint, PRINT_EDGE } from '@/lib/printProfile';
 import BlindStudy, { type Study } from './BlindStudy';
@@ -47,6 +48,8 @@ type Props = {
   library: ReturnType<typeof useSavedLooks>;
   blind: boolean;
   fitting?: boolean;
+  collection?: boolean;
+  reviewSheet?: string;
   initialStock?: string;
   initialFinish?: string;
   firstFrame?: number;
@@ -463,13 +466,20 @@ export default function StockLibrary({
   roll,
   blind,
   fitting,
+  collection,
+  reviewSheet,
   initialStock,
   initialFinish,
   firstFrame = 0,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [useSheet, setSheet] = useState(!!files.length);
-  const photos: Photo[] = useSheet ? files : [activeFile ?? image];
+  const photos = useMemo<Photo[]>(
+    () => (useSheet ? files : [activeFile ?? image]),
+    [useSheet, files, activeFile, image]
+  );
+  const [editingPhoto, pinPhoto] = useState<Photo>();
+  const [collect, setCollect] = useState(!!collection);
   const [index, choose] = useState(
     activeFile ? Math.max(0, files.indexOf(activeFile)) : photos[firstFrame] ? firstFrame : 0
   );
@@ -496,7 +506,7 @@ export default function StockLibrary({
   }, []);
   useLayoutEffect(() => {
     page.current?.focus();
-  }, [detail, study, trial]);
+  }, [detail, study, trial, collect]);
   function compare() {
     start({
       stocks: pool,
@@ -512,13 +522,18 @@ export default function StockLibrary({
   return (
     <dialog
       ref={dialog}
-      aria-labelledby={study && detail ? 'fs-edit' : 'fs-title'}
+      aria-labelledby={(study || collect) && detail ? 'fs-edit' : 'fs-title'}
       className="hx-stocks"
       onCancel={close}
     >
       {trial && (
         <PrintFitting
           photos={trial}
+          collectionUrl={
+            reviewSheet === 'fresh' && trial === files && files.length === 16 && roll !== undefined
+              ? '?sheet=collection&lab=collection&roll=' + roll
+              : undefined
+          }
           roll={roll}
           browse={() => fit(undefined)}
           close={close}
@@ -526,6 +541,27 @@ export default function StockLibrary({
             apply({ name, recipe, id: 'print', description: 'From blind prints' }, decoded, file)
           }
         />
+      )}
+      {collect && (
+        <div className="fs-study collection-study" hidden={!!detail}>
+          <StockCollection
+            photos={photos}
+            index={index}
+            roll={reviewSheet === 'collection' ? roll : undefined}
+            choose={choose}
+            library={library}
+            close={close}
+            browse={() => setCollect(false)}
+            edit={stock => {
+              pinPhoto(photo);
+              open(stock);
+            }}
+            fit={() => {
+              setCollect(false);
+              fit(photos);
+            }}
+          />
+        </div>
       )}
       {study && (
         <div className="fs-study" hidden={!!detail}>
@@ -540,22 +576,24 @@ export default function StockLibrary({
           />
         </div>
       )}
-      {!trial && (!study || !!detail) && (
+      {!trial && ((!study && !collect) || !!detail) && (
         <>
           <header className="fs-top fs-stock-top">
             {detail && (
               <button
-                aria-label={study ? 'Back to results' : 'Back to library'}
+                aria-label={
+                  collect ? 'Back to stock studies' : study ? 'Back to results' : 'Back to library'
+                }
                 onClick={() => open(undefined)}
               >
                 <ArrowLeft />
               </button>
             )}
-            <h2 tabIndex={-1} ref={page} id={study ? 'fs-edit' : 'fs-title'}>
+            <h2 tabIndex={-1} ref={page} id={study || collect ? 'fs-edit' : 'fs-title'}>
               {detail ? 'Develop stock' : 'Film stocks'}
             </h2>
             <span className="fs-space" />
-            {!!files.length && (
+            {!!files.length && !collect && (
               <>
                 {!detail && (
                   <select
@@ -598,7 +636,7 @@ export default function StockLibrary({
           {detail ? (
             <Develop
               key={detail.id}
-              photo={photo}
+              photo={collect && editingPhoto ? editingPhoto : photo}
               stock={detail}
               startWith={
                 detail.id === initialStock && initialFinish !== 'Film'
@@ -635,6 +673,7 @@ export default function StockLibrary({
                 <button className="pf-start" onClick={() => fit(photos)}>
                   Blind prints
                 </button>
+                <button onClick={() => setCollect(true)}>Stock studies</button>
                 <button onClick={manage}>Manage in My looks</button>
               </div>
               <div className="fs-scroll">
