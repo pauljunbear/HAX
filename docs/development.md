@@ -36,3 +36,19 @@ Under **All stocks → My taste**, select a suggestion to develop it. **Details*
 Suggestions require more picks than losses. To temper small samples, ranking uses (picks + 2) / (picks + losses + 4), with more actual picks first in a tie. Early means fewer than three decisions for the stock. Ties are listed separately. Skips contribute nothing. Suggestions reflect the recipes you chose. They do not infer which color or texture caused the choice.
 
 The exported profile contains counts, stock references and personal recipes, including the names you gave them. Leave sensitive information out of stock names. Photos, file names and ballot identifiers stay out of the export. The [local assistant](../mcp/README.md#develop-a-shoot) can use this file when you put it in its workspace.
+
+## Make a personal print
+
+Open **Stocks → Blind prints**. Each pair uses the same frame. Choose the one you would keep, tie, skip or undo. A, B, T and S are keyboard shortcuts. **View A** and **View B** only change the view. Use **1:1** to inspect the same area of both prints. Drag to pan, or focus a print and use the arrows. Hold Shift with an arrow for one pixel.
+
+With one photo you get four exploratory choices. On a sheet the study uses the first 16 distinct files in order. Exact file duplicates are combined. Choose separate exposures, since crops and re-encodes can count as new files. The first 12 pairs test paper tone, shadow color, exposure and the choice between soft glow and silver grain. They use the scan itself as the starting point. With fewer photos the editor shortens the study and may reuse a frame for a different question.
+
+The difference between picks for each direction determines how far the print moves. Ties and skips give neither side a vote. A direction tested multiple times needs at least two matching picks. A lead of one, two or three votes applies a progressively stronger version. Preferences remain provisional on a small set. Once the directions are fixed, up to four other photos compare **My print** with **Metered**, both using Fine print. If there is no direction to apply, the editor omits the duplicate pairs. The last choices never train the profile.
+
+**Reveal results** shows both names, the counts and the outcome on the other photos. Select a row to open either print for editing or download both recipes. **Use my print** applies all the preferences to that frame. Trying the comparison again replaces the round's answers after confirmation. The saved profile stays unchanged.
+
+Progress belongs to this browser and the same ordered files. **Save my print** stores only the four signed scores for reuse. Open a stock and select **Print → My print** to adapt it across photos. In the library, expand **My print** to export, import or forget these settings. An import shows a preview before it can replace a profile. Stock recommendations from the original blind stock test remain independent.
+
+## Fine print
+
+Use the **Fine print** button in Print controls to switch a print to the new rendering mode. Old recipes retain their original processing. Fine print shares the highlight adjustment across channels to preserve hue, diffuses the brightest areas over two distances and anchors grain to the dimensions of the print. My print and Blind prints use it automatically. The study and your personal profile meter and inspect up to 2,400 pixels on the long edge. A larger original can still be exported at its full size. A saved recipe freezes the settings. A profile measures each new photo before applying your preferences.

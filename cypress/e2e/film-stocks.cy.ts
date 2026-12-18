@@ -6,6 +6,40 @@ const choose = (text: string) => cy.contains(room + ' button', text).click();
 const ready = () => cy.get('.fs-pair[aria-busy=false]', { timeout: 25000 }).should('be.visible');
 
 describe('Personal film stocks', () => {
+  it('imports a print profile only on request, reuses it on a film and forgets it separately', () => {
+    visitStudio();
+    button('Film stocks').click();
+    cy.get('.pf-settings summary').click();
+    function upload(scores: number[]) {
+      cy.get('.pf-settings input').selectFile(
+        {
+          contents: Cypress.Buffer.from(
+            JSON.stringify({ format: 'imhax-print-profile-1', scores })
+          ),
+          fileName: 'my-print.json',
+          mimeType: 'application/json',
+        },
+        { force: true }
+      );
+    }
+    upload([99]);
+    cy.contains('.pf-settings', 'Choose an exported print profile');
+    upload([3, -3, 1, 0]);
+    cy.contains('.pf-settings', 'Warm ivory');
+    cy.window().then(w => expect(w.localStorage.getItem('imhax-print-profile-1')).to.be.null);
+    choose('Use this profile');
+    button('Open Linen').click();
+    cy.contains('.fs-tabs button', 'Print').click();
+    cy.contains('.fs-print button', 'My print').should('be.enabled').click();
+    cy.contains('.fs-print button', 'Fine print on').should('have.attr', 'aria-pressed', 'true');
+    cy.get('.fs-print input[aria-label=Paper]')
+      .invoke('val')
+      .then(value => expect(Number(value)).to.be.greaterThan(0));
+    button('Back to library').click();
+    cy.get('.pf-settings summary').click();
+    choose('Forget my print');
+    cy.window().then(w => expect(w.localStorage.getItem('imhax-print-profile-1')).to.be.null);
+  });
   it('versions a film without changing its starting strength or confusing its name with a starter', () => {
     visitStudio();
     openRecipe({ version: 1, layers: [{ effectId: 'unifiedFilm', settings: { strength: 1 } }] });

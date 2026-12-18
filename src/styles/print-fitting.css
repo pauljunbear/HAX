@@ -1,0 +1,252 @@
+.pf-settings {
+  margin: 2px 0 16px;
+}
+.pf-settings summary {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--ink);
+  width: fit-content;
+  padding: 6px 0;
+}
+.pf-settings p {
+  font-size: 14px;
+  color: var(--dim);
+  margin-block: 6px 10px;
+}
+.pf-settings input[hidden] {
+  display: none;
+}
+.pf-screen,
+.pf-wait {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.pf-wait {
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+  text-align: center;
+  color: var(--dim);
+}
+.pf-wait h3,
+.pf-wait h2 {
+  color: var(--ink);
+}
+.pf-count {
+  font: 500 14px var(--mono);
+  letter-spacing: 0.04em;
+  color: #d0cecc;
+}
+.pf-progress {
+  height: 2px;
+  background: #242425;
+}
+.pf-progress div {
+  height: 100%;
+  background: var(--hot);
+}
+.pf-screen .fs-top {
+  border: 0;
+}
+.hx .pf-screen > p {
+  padding: 6px var(--pad);
+  color: #ffad87;
+}
+.hx .pf-screen .pf-back {
+  gap: 6px;
+}
+.hx .pf-start {
+  color: #ffb092;
+}
+.pf-vote,
+.pf-use {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  padding: 12px var(--pad) max(18px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+}
+.pf-vote {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.pf-vote > div,
+.pf-actions,
+.pf-actions span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.pf-vote p {
+  font-size: 16px;
+}
+.hx .pf-vote small {
+  font:
+    500 13px/1.35 var(--font-hanken),
+    sans-serif;
+  justify-self: end;
+}
+.hx .pf-vote button {
+  font-size: 15px;
+  min-height: 42px;
+  min-width: 56px;
+  border-radius: 9px;
+}
+.hx .pf-vote .pf-pick {
+  background: #2d2d2f;
+  color: var(--ink);
+  min-width: 102px;
+  font-weight: 630;
+}
+@media (hover: hover) {
+  .hx .pf-vote .pf-pick:hover:enabled {
+    color: #ffb092;
+    background: #442d25;
+  }
+}
+.hx .pf-use,
+.hx .pf-actions {
+  flex-wrap: wrap;
+}
+.pf-results {
+  width: min(100%, 940px);
+  margin: auto;
+  overflow: auto;
+  flex: 1;
+  padding: clamp(18px, 4vh, 48px) var(--pad) 36px;
+}
+.hx-stocks .pf-results h3 {
+  font-size: clamp(36px, 4vw, 54px);
+  margin-bottom: 12px;
+}
+.pf-results p {
+  color: #c6c5c4;
+  max-width: 65ch;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.pf-results .pf-check {
+  margin: 20px 0;
+}
+.pf-results h4 {
+  font-size: 18px;
+  margin: 30px 0 10px;
+}
+.pf-scores {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
+  margin: 22px 0;
+}
+.pf-scores > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.pf-scores strong {
+  font: italic 450 22px/1.2 var(--serif);
+  color: #ffad87;
+  margin: 2px 0;
+}
+.pf-scores span {
+  font-size: 13px;
+}
+.hx .pf-actions > span {
+  color: #ffad87;
+}
+.hx .pf-results button.pf-review {
+  width: 100%;
+  min-height: 48px;
+  display: grid;
+  grid-template-columns: 32px 1fr 1fr 40px 18px;
+  text-align: left;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 14px;
+}
+.pf-review span:first-child {
+  color: var(--dim);
+  font: 500 12px var(--mono);
+}
+.pf-review strong {
+  color: #ffad87;
+}
+@media (max-width: 1040px) {
+  .pf-vote {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding-block: 10px max(12px, env(safe-area-inset-bottom));
+  }
+  .pf-vote small {
+    display: none;
+  }
+  .pf-scores {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (max-width: 600px) {
+  .pf-screen .fs-top {
+    padding: 6px 10px;
+    gap: 4px;
+    min-height: 50px;
+  }
+  .hx .pf-screen h2 {
+    font-size: 22px;
+    margin-right: 4px;
+  }
+  .pf-screen .pf-count {
+    font-size: 12px;
+  }
+  .pf-back span {
+    display: none;
+  }
+  .pf-vote {
+    padding-inline: 4px;
+  }
+  .pf-vote > div {
+    gap: 3px;
+  }
+  .hx .pf-vote button {
+    padding: 6px 9px;
+    min-width: 48px;
+  }
+  .hx .pf-vote .pf-pick {
+    min-width: 72px;
+  }
+  .hx .pf-results button.pf-review {
+    grid-template-columns: 18px 1fr 1fr 28px 14px;
+    font-size: 12px;
+    padding-inline: 1px;
+  }
+  .hx .pf-use {
+    gap: 2px;
+    padding: 8px;
+  }
+  .hx .pf-use button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
+@media (max-height: 540px) {
+  .pf-vote p,
+  .pf-vote small {
+    display: none;
+  }
+  .pf-vote {
+    display: flex;
+    padding-block: 3px;
+  }
+  .pf-screen .fs-top {
+    min-height: 42px;
+    padding-block: 2px;
+  }
+}

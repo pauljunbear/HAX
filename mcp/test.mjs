@@ -1296,6 +1296,29 @@ test('develop_shoot meters the original and passes personal prints through to sh
   await fails('develop_shoot', { sources, profile: 'tie.json' }, /more wins/);
 });
 
+test('develop_shoot applies a portable print profile to a metered print without touching the base', async () => {
+  const printProfile = 'print-profile.json';
+  const sources = [sample.source];
+  const data = { format: 'imhax-print-profile-1', scores: [3, -3, -2, 0] };
+  await writeFile(join(root, printProfile), JSON.stringify(data));
+  const base = (await call('get_look', { lookId: 'film-iris' })).recipe;
+  const ordinary = await call('develop_shoot', { sources, recipe: base });
+  const fitted = await call('develop_shoot', { sources, printProfile, recipe: base });
+  assert.equal(fitted.finish, 'My print');
+  const recipe = fitted.photos[0].entries[0].recipe;
+  assert.deepEqual(recipe.layers.slice(0, -1), base.layers);
+  const settings = recipe.layers.at(-1).settings;
+  assert.equal(settings.precision, 1);
+  assert.equal(
+    settings.push,
+    ordinary.photos[0].entries[0].recipe.layers.at(-1).settings.push - 0.5
+  );
+  assert(settings.paper > 0 && settings.crossover < 0);
+  await fails('develop_shoot', { sources, printProfile, finish: 'Ember' }, /profile or a finish/);
+  await writeFile(join(root, printProfile), JSON.stringify({ ...data, scores: [4, 0, 0, 0] }));
+  await fails('develop_shoot', { sources, printProfile }, /profile/);
+});
+
 test('a personal paper treatment survives default development and is replaced only by an explicit finish', async () => {
   const sources = [sample.source];
   const { recipe: base } = await call('get_look', { lookId: 'film-iris' });

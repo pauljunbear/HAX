@@ -1,6 +1,7 @@
 import { STARTER_STOCKS } from '@/lib/personalStocks';
 import { parseRecipe } from '@/lib/recipe';
 import {
+  ballotRecipe,
   personalFilms,
   displayStock,
   uniqueFilms,
@@ -11,6 +12,20 @@ import {
 import { renameLook, saveLook, reviseLook, importLooks, backupLooks } from './savedLooks';
 
 const [first, second] = STARTER_STOCKS;
+test('old darkroom ballots keep their identity without treating fine prints as the same recipe', () => {
+  const classic = parseRecipe({
+    version: 1,
+    layers: [{ effectId: 'darkroom', settings: { paper: 21 } }],
+  });
+  const old = JSON.parse(JSON.stringify(classic));
+  delete old.layers[0].settings.precision;
+  expect(JSON.stringify(ballotRecipe(parseRecipe(old)))).toBe(JSON.stringify(old));
+  const fine = parseRecipe({
+    version: 1,
+    layers: [{ effectId: 'darkroom', settings: { paper: 21, precision: 1 } }],
+  });
+  expect(ballotRecipe(fine)).not.toEqual(old);
+});
 test('keeps personal films editable across backups and retains a stable ballot after a rename', () => {
   const looks = saveLook(saveLook([], first.name, first.recipe), 'City', second.recipe);
   const films = (list: typeof looks) => uniqueFilms([...personalFilms(list), ...STARTER_STOCKS]);

@@ -20,6 +20,7 @@ if (!folder) throw new Error('Supply the path to an imHAX photo atlas.');
 const dir = await realpath(folder);
 const shoot = process.argv[3] ? await realpath(process.argv[3]) : null;
 const prints = process.argv[4] ? await realpath(process.argv[4]) : null;
+const fresh = process.argv[5] ? await realpath(process.argv[5]) : null;
 const matrix = JSON.parse(await readFile(join(dir, 'matrix.json'), 'utf8'));
 if (matrix.format !== 'imhax-atlas-1' || !matrix.rows?.length)
   throw new Error('Choose a completed imHAX photo atlas.');
@@ -38,11 +39,13 @@ createServer(async (req, res) => {
     const gallery = prints && path.startsWith('/prints/');
     if (!gallery && !path.startsWith('/examples/')) return await handle(req, res);
     const name = gallery ? path.slice(8) || 'Play.html' : path.slice(10) || 'index.html';
+    const study = !gallery && fresh && /^fresh\/(?:0[1-9]|1[0-6])\.png$/.test(name);
     const sample = !gallery && shoot && /^shoot\/(?:0[1-9]|10)\.jpg$/.test(name);
     if (
       gallery
         ? !/^(?:Play\.html|(?:0[1-9]|10)(?:-[a-zA-Z0-9-]{1,100})?\.(?:jpg|json|png))$/.test(name)
-        : !sample &&
+        : !study &&
+          !sample &&
           !/^(?:index\.html|matrix\.json|source(?:-thumb)?\.jpg|(?:mix|effect|look|legacy|preset|film)-[a-z0-9-]{1,100}\.(?:jpg|json))$/.test(
             name
           )
@@ -59,9 +62,11 @@ createServer(async (req, res) => {
     }
     const file = gallery
       ? join(prints, name)
-      : sample
-        ? join(shoot, name.slice(6))
-        : join(dir, name);
+      : study
+        ? join(fresh, name.slice(6))
+        : sample
+          ? join(shoot, name.slice(6))
+          : join(dir, name);
     if ((await realpath(file)) !== file) {
       res.writeHead(403).end();
       return;

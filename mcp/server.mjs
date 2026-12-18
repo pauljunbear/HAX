@@ -7,6 +7,9 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import {
   PRINT_FINISHES,
+  PRINT_EDGE,
+  parsePrintProfile,
+  myPrint,
   parseTaste,
   recommendStocks,
   finishSettings,
@@ -470,16 +473,23 @@ tool(
 
 tool(
   'develop_shoot',
-  'Meter up to 10 local stills. Supply an exported My taste profile filename, a recipe, or neither for the original. Returns editable recipes per photo for render_image or render_sheet, without writing files. Metered reads the source light and detail. Other finishes use fixed settings. Saved profile prints keep their own finish by default. Supply finish to replace an editable final Darkroom Print. Locked layers stay intact.',
+  'Meter up to 10 local stills. Supply an exported My taste profile filename, a recipe, or neither for the original. Returns editable recipes per photo for render_image or render_sheet, without writing files. Metered reads the source light and detail. Other finishes use fixed settings. Saved profile prints keep their own finish by default. A printProfile filename from Blind prints applies your settings to each frame instead of a fixed finish. Supply finish to replace an editable final Darkroom Print. Locked layers stay intact.',
   {
     sources: z.array(filename).min(1).max(10),
     profile: filename.optional(),
+    printProfile: filename.optional(),
     recipe: recipeInput.optional(),
     finish: z.enum(PRINT_FINISHES).optional(),
     limit: z.int().min(1).max(6).optional(),
   },
-  async ({ sources, profile, recipe, finish: requested, limit = 3 }, extra) => {
-    const finish = requested ?? 'Metered';
+  async ({ sources, profile, printProfile, recipe, finish: requested, limit = 3 }, extra) => {
+    if (printProfile && requested) throw new Error('Choose a print profile or a finish.');
+    const personalPrint = printProfile
+      ? parsePrintProfile(
+          JSON.parse((await readLocal(printProfile, ['.json'], RECIPE_LIMIT)).toString('utf8'))
+        )
+      : undefined;
+    const finish = personalPrint ? 'My print' : (requested ?? 'Metered');
     if (profile && recipe !== undefined)
       throw new Error('Choose either a taste profile or a recipe.');
     if (new Set(sources).size !== sources.length) throw new Error('Enter each photo only once.');
@@ -497,6 +507,7 @@ tool(
         const personal = stock.id.startsWith('saved-');
         const name = personal ? stock.description + ' / ' + stock.name : stock.name;
         const preserve =
+          !personalPrint &&
           !requested &&
           stock.recipe.layers.some(l => l.effectId === 'darkroom' && l.visible && l.opacity);
         bases.push({ id: stock.id, name, recipe: stock.recipe, wins, losses, ties, preserve });
@@ -514,7 +525,10 @@ tool(
     const photos = [];
     let budget = RECIPE_LIMIT * MAX_SHEET_ENTRIES;
     for (const source of sources) {
-      const { reading } = await render({ source, meter: true, maxEdge: 1440 }, extra);
+      const { reading } = await render(
+        { source, meter: true, maxEdge: personalPrint ? PRINT_EDGE : 1440 },
+        extra
+      );
       const entries = bases.map((base, index) => {
         const name = (
           index +
@@ -528,7 +542,10 @@ tool(
           .trim();
         const developed = base.preserve
           ? base.recipe
-          : setPrint(base.recipe, finishSettings(finish, reading));
+          : setPrint(
+              base.recipe,
+              personalPrint ? myPrint(reading, personalPrint) : finishSettings(finish, reading)
+            );
         const size = Buffer.byteLength(JSON.stringify(developed));
         if (size > RECIPE_LIMIT || (budget -= size) < 0)
           throw new Error('Recipes are too large. Try fewer photos, stocks or layers.');

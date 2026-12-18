@@ -27,6 +27,7 @@ export function PrintControls({
   reading,
   settings,
   mode,
+  personal,
   pick,
   update,
 }: {
@@ -34,9 +35,10 @@ export function PrintControls({
   recipe: Recipe;
   reading: Reading | null | undefined;
   settings?: Record<string, number>;
-  mode?: PrintFinish;
-  pick: (finish?: PrintFinish) => void;
-  update: (key: Control, value: number) => void;
+  mode?: PrintFinish | 'My print';
+  personal: boolean;
+  pick: (finish?: PrintFinish | 'My print') => void;
+  update: (key: Control | 'precision', value: number) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
   const thumbnails = useRef<Thumbnails | null>(null);
@@ -81,6 +83,15 @@ export function PrintControls({
           </button>
         ))}
       </div>
+      {personal && (
+        <button
+          disabled={!reading}
+          aria-pressed={mode === 'My print'}
+          onClick={() => pick('My print')}
+        >
+          My print
+        </button>
+      )}
       {!settings ? (
         <p>
           Metered adapts to each photo. Choose a fixed finish to keep the same settings across your
@@ -111,8 +122,18 @@ export function PrintControls({
               </label>
             );
           })}
+          <button
+            aria-pressed={!!settings.precision}
+            onClick={() => update('precision', settings.precision ? 0 : 1)}
+          >
+            Fine print {settings.precision ? 'on' : 'off'}
+          </button>
           <div className="fs-row">
-            <small>{mode === 'Metered' ? 'Adapts on each photo' : 'Fixed across photos'}</small>
+            <small>
+              {mode === 'Metered' || mode === 'My print'
+                ? 'Adapts on each photo'
+                : 'Fixed across photos'}
+            </small>
             <button onClick={() => pick()}>Remove print</button>
           </div>
           <p>

@@ -304,3 +304,16 @@ Each frame has a longest side of up to 720 pixels. Choose 1–4 whole seconds. T
 Run `npm test --prefix mcp` for a real client and server round trip with synthetic PNG and JPEG fixtures. It checks pins, exact pixels, cancellation and file protections.
 
 Run `npm run test:effects --prefix mcp` for the longer sweep. It starts one render per configured effect and checks each PNG against Studio’s CPU path on the same fixed gradient. Keep the checkout unchanged during this run.
+
+## Use a personal print
+
+Export the profile from **Stocks → My print** in Studio. Place the file in your assistant workspace alongside a photo. Call `develop_shoot` with the actual filenames.
+
+```json
+{
+  "sources": ["photo.png"],
+  "printProfile": "my-print.json"
+}
+```
+
+The four preferences adapt to each source, measured at up to 2,400 pixels. Pass an optional recipe or stock preference file (`profile`) to choose the starting layers. The print profile replaces an editable final print and respects locked or masked layers. Omit the fixed `finish` option when using a print profile. Use the returned recipe with `render_image` to write a file. Older assistant connections need to reconnect to load the extended schema.

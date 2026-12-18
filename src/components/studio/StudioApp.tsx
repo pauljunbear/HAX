@@ -108,7 +108,7 @@ export default function StudioApp() {
     explore(false);
     requestAnimationFrame(() => explorerButton.current?.focus());
   }
-  const [stocks, openStocks] = useState<'library' | 'blind' | 'develop'>();
+  const [stocks, openStocks] = useState<'library' | 'blind' | 'develop' | 'fitting'>();
   const stockButton = useRef<HTMLButtonElement>(null);
   const stockRoll = getParams().get('roll');
   const closeStocks = () => {
@@ -341,22 +341,25 @@ export default function StudioApp() {
   }
 
   useEffect(() => {
-    if (getParams().get('sheet') !== 'study') return;
+    const fitting = getParams().get('sheet') === 'fresh';
+    if (!fitting && getParams().get('sheet') !== 'study') return;
     const controller = new AbortController();
     const { signal } = controller;
     async function study() {
       const files: File[] = [];
-      for (let i = 1; i <= 10; i++) {
-        const name = String(i).padStart(2, '0') + '.jpg';
-        const result = await fetch('/examples/shoot/' + name, { signal });
-        if (!result.ok || !result.headers.get('content-type')?.startsWith('image/jpeg'))
-          throw new Error();
-        files.push(new File([await result.blob()], name, { type: 'image/jpeg' }));
+      const type = fitting ? 'image/png' : 'image/jpeg';
+      for (let i = 1; i <= (fitting ? 16 : 10); i++) {
+        const name = String(i).padStart(2, '0') + (fitting ? '.png' : '.jpg');
+        const result = await fetch((fitting ? '/examples/fresh/' : '/examples/shoot/') + name, {
+          signal,
+        });
+        if (!result.ok || !result.headers.get('content-type')?.startsWith(type)) throw new Error();
+        files.push(new File([await result.blob()], name, { type }));
       }
       if (signal.aborted) return;
       setSheet(current => (current.files.length ? current : { ...current, files }));
       const lab = getParams().get('lab');
-      if (lab === 'blind' || lab === 'stocks' || lab === 'develop') {
+      if (lab === 'blind' || lab === 'stocks' || lab === 'develop' || lab === 'fitting') {
         const ready = await pendingPhoto.current;
         if (ready && !signal.aborted) openStocks(lab === 'stocks' ? 'library' : lab);
       } else openSheet(true);
@@ -876,6 +879,7 @@ export default function StudioApp() {
           library={library}
           roll={stockRoll && /^\d{1,9}$/.test(stockRoll) ? Number(stockRoll) : undefined}
           blind={stocks === 'blind'}
+          fitting={stocks === 'fitting'}
           initialFinish={getParams().get('finish') ?? undefined}
           initialStock={stocks === 'develop' ? getParams().get('stock') || 'film-iris' : undefined}
           firstFrame={stocks === 'develop' ? Number(getParams().get('frame')) - 1 : 0}

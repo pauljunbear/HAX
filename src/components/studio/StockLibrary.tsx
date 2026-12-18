@@ -33,6 +33,9 @@ import {
 } from '@/lib/development';
 import { Taste } from './Taste';
 import { PrintControls } from './PrintControls';
+import { PrintFitting, PrintPreferences } from './PrintFitting';
+import { localPrint } from './fitting';
+import { myPrint, PRINT_EDGE } from '@/lib/printProfile';
 import BlindStudy, { type Study } from './BlindStudy';
 
 type Photo = File | HTMLImageElement;
@@ -43,6 +46,7 @@ type Props = {
   edit: Edit;
   library: ReturnType<typeof useSavedLooks>;
   blind: boolean;
+  fitting?: boolean;
   initialStock?: string;
   initialFinish?: string;
   firstFrame?: number;
@@ -206,7 +210,8 @@ function Develop({
 }) {
   const [base, set] = useState(stock.recipe);
   const [printing, print] = useState(!!startWith);
-  const [mode, chooseFinish] = useState<PrintFinish | undefined>(startWith);
+  const [mode, chooseFinish] = useState<PrintFinish | 'My print' | undefined>(startWith);
+  const [profile] = useState(localPrint);
   const [meter, record] = useState<{
     photo: Photo;
     image: HTMLImageElement;
@@ -216,10 +221,19 @@ function Develop({
     (image: HTMLImageElement, reading: Reading | null) => record({ photo, image, reading }),
     [photo]
   );
-  const reading = meter?.photo === photo ? meter.reading : undefined;
+  const reading = useMemo(() => {
+    if (meter?.photo !== photo) return undefined;
+    return mode === 'My print' ? meterPhoto(raster(meter.image, PRINT_EDGE)) : meter.reading;
+  }, [photo, meter, mode]);
   const recipe = useMemo(
-    () => (mode && reading ? setPrint(base, finishSettings(mode, reading)) : base),
-    [mode, reading, base]
+    () =>
+      mode && reading
+        ? setPrint(
+            base,
+            mode === 'My print' ? myPrint(reading, profile!) : finishSettings(mode, reading)
+          )
+        : base,
+    [mode, reading, base, profile]
   );
   const finish = printLayer(recipe);
   const full = !finish && recipe.layers.length >= MAX_LAYERS;
@@ -299,6 +313,7 @@ function Develop({
               recipe={base}
               reading={reading}
               mode={mode}
+              personal={!!profile}
               settings={finish?.settings}
               pick={next => {
                 chooseFinish(next);
@@ -447,6 +462,7 @@ export default function StockLibrary({
   manage,
   roll,
   blind,
+  fitting,
   initialStock,
   initialFinish,
   firstFrame = 0,
@@ -462,6 +478,7 @@ export default function StockLibrary({
   const [detail, open] = useState<FilmStock | undefined>(() =>
     STARTER_STOCKS.find(stock => stock.id === initialStock)
   );
+  const [trial, fit] = useState<Photo[] | undefined>(() => (fitting ? photos : undefined));
   const [study, start] = useState<Study | undefined>(() =>
     blind ? { photos, stocks: STARTER_STOCKS, roll } : undefined
   );
@@ -479,7 +496,7 @@ export default function StockLibrary({
   }, []);
   useLayoutEffect(() => {
     page.current?.focus();
-  }, [detail, study]);
+  }, [detail, study, trial]);
   function compare() {
     start({
       stocks: pool,
@@ -499,6 +516,17 @@ export default function StockLibrary({
       className="hx-stocks"
       onCancel={close}
     >
+      {trial && (
+        <PrintFitting
+          photos={trial}
+          roll={roll}
+          browse={() => fit(undefined)}
+          close={close}
+          apply={(name, recipe, decoded, file) =>
+            apply({ name, recipe, id: 'print', description: 'From blind prints' }, decoded, file)
+          }
+        />
+      )}
       {study && (
         <div className="fs-study" hidden={!!detail}>
           <BlindStudy
@@ -512,7 +540,7 @@ export default function StockLibrary({
           />
         </div>
       )}
-      {(!study || !!detail) && (
+      {!trial && (!study || !!detail) && (
         <>
           <header className="fs-top fs-stock-top">
             {detail && (
@@ -604,9 +632,13 @@ export default function StockLibrary({
                 >
                   Save current edit
                 </button>
+                <button className="pf-start" onClick={() => fit(photos)}>
+                  Blind prints
+                </button>
                 <button onClick={manage}>Manage in My looks</button>
               </div>
               <div className="fs-scroll">
+                <PrintPreferences />
                 {library.error && <p role="alert">{library.error}</p>}
                 {filter === 'personal' && !personal.length ? (
                   <div className="fs-center">

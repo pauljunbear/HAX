@@ -77,11 +77,23 @@ export function parseBallot(text: string | null, rounds: number, seed: number): 
   return { seed: saved.seed, votes: saved.votes, revealed: saved.revealed };
 }
 
-async function digest(data: BufferSource) {
+export async function digest(data: BufferSource) {
   const result = await crypto.subtle.digest('SHA-256', data);
   return Array.from(new Uint8Array(result), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+// A missing Fine print option was the original renderer. Keep those votes addressable.
+export function ballotRecipe(recipe: FilmStock['recipe']) {
+  return {
+    ...recipe,
+    layers: recipe.layers.map(layer => {
+      if (layer.effectId !== 'darkroom' || layer.settings.precision !== 0) return layer;
+      const settings = { ...layer.settings };
+      delete settings.precision;
+      return { ...layer, settings };
+    }),
+  };
+}
 export async function ballotKey(
   photos: (File | HTMLImageElement)[],
   stocks: FilmStock[],
@@ -99,7 +111,9 @@ export async function ballotKey(
   return (
     'imhax-pairs-1-' +
     (await digest(
-      new TextEncoder().encode(JSON.stringify([roll, ids, stocks.map(s => [s.id, s.recipe])]))
+      new TextEncoder().encode(
+        JSON.stringify([roll, ids, stocks.map(s => [s.id, ballotRecipe(s.recipe)])])
+      )
     ))
   );
 }

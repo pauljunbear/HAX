@@ -65,13 +65,41 @@ export type Reading = NonNullable<ReturnType<typeof meterPhoto>>;
 export function finishSettings(finish: PrintFinish, reading: Reading) {
   const { mid, high, low, monochrome, fineDetail } = reading;
   const seed = 37;
+  const precision = 0;
   switch (finish) {
     case 'Pearl':
-      return { push: 0.25, shoulder: 74, crossover: 8, paper: 22, bloom: 42, silver: 10, seed };
+      return {
+        push: 0.25,
+        shoulder: 74,
+        crossover: 8,
+        paper: 22,
+        bloom: 42,
+        silver: 10,
+        seed,
+        precision,
+      };
     case 'Ember':
-      return { push: 0.5, shoulder: 48, crossover: 64, paper: 46, bloom: 28, silver: 42, seed };
+      return {
+        push: 0.5,
+        shoulder: 48,
+        crossover: 64,
+        paper: 46,
+        bloom: 28,
+        silver: 42,
+        seed,
+        precision,
+      };
     case 'Slate':
-      return { push: -0.25, shoulder: 18, crossover: -36, paper: -54, bloom: 5, silver: 32, seed };
+      return {
+        push: -0.25,
+        shoulder: 18,
+        crossover: -36,
+        paper: -54,
+        bloom: 5,
+        silver: 32,
+        seed,
+        precision,
+      };
     case 'Metered':
       return {
         push: mid < 56 ? 0.75 : mid < 96 ? 0.5 : mid > 193 ? -0.5 : mid > 159 ? -0.25 : 0,
@@ -81,6 +109,7 @@ export function finishSettings(finish: PrintFinish, reading: Reading) {
         bloom: high < 204 ? 0 : fineDetail ? 6 : 18,
         silver: fineDetail ? 4 : low < 16 ? 12 : 23,
         seed,
+        precision,
       };
   }
 }

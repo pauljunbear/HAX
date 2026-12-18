@@ -2,7 +2,7 @@ import { makeRng } from './randomizer/seed';
 
 export type Pair = { photo: number; a: number; b: number };
 
-function shuffledIndices(size: number, random: () => number) {
+export function shuffledIndices(size: number, random: () => number) {
   const items = Array.from({ length: size }, (_, i) => i);
   for (let i = size - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));

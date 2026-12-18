@@ -70,12 +70,20 @@ export const DARKROOM_EFFECT: EffectConfig = {
       defaultValue: 37,
       description: 'Change the grain pattern without changing its strength.',
     },
+    {
+      id: 'precision',
+      label: 'Fine print',
+      min: 0,
+      max: 1,
+      step: 1,
+      defaultValue: 0,
+      description: 'Preserve highlight color and match silver grain to the size of the print.',
+    },
   ],
 };
 
-// Bin the highlight energy before blurring. Even at export size, only two
-// single-channel planes with a long edge of at most 768 pixels are needed.
-function highlightBloom({ data, width, height }: KonvaImageData, amount: number) {
+// Keep diffusion planes under 768 pixels per side even at export size.
+function highlightBloom({ data, width, height }: KonvaImageData, amount: number, fine = false) {
   const step = Math.ceil(Math.max(width, height) / 768);
   const w = Math.ceil(width / step),
     h = Math.ceil(height / step);
@@ -100,14 +108,16 @@ function highlightBloom({ data, width, height }: KonvaImageData, amount: number)
       light[y * w + x] *= (0.48 * amount) / (255 * area);
     }
   }
-  blurPlane(
-    light,
-    light,
-    new Float32Array(light.length),
-    w,
-    h,
-    Math.max(1, Math.max(w, h) * 0.008)
-  );
+  const scratch = new Float32Array(light.length);
+  const edge = Math.max(w, h);
+  if (fine) {
+    const halo = new Float32Array(light.length);
+    blurPlane(light, halo, scratch, w, h, Math.max(1.8, edge * 0.011));
+    blurPlane(light, light, scratch, w, h, Math.max(0.8, edge * 0.003));
+    for (let i = 0; i < light.length; i++) light[i] = 0.65 * light[i] + 0.35 * halo[i];
+  } else {
+    blurPlane(light, light, scratch, w, h, Math.max(1, edge * 0.008));
+  }
   if (step === 1) return (x: number, y: number) => light[y * w + x];
 
   return (x: number, y: number) => {
@@ -124,6 +134,93 @@ function highlightBloom({ data, width, height }: KonvaImageData, amount: number)
   };
 }
 
+// A 1,200 px proof samples each grain cell at its center, the mean of the
+// four 2,400 px samples. Below proof size, attenuate subpixel texture.
+function silverField(width: number, height: number, strength: number, seed: number) {
+  const size = Math.max(width, height) / 1200;
+  const step = Math.min(1, 1 / size);
+  const amplitude = strength * Math.min(1, size);
+  const random = mulberry32(seed);
+  let upper = new Float32Array(Math.ceil(width * step) + 1);
+  let lower = new Float32Array(upper.length);
+  let row = -2;
+  return (x: number, y: number) => {
+    const v = (y + 0.5) * step;
+    while (row < Math.floor(v)) {
+      const next = upper;
+      upper = lower;
+      lower = next;
+      for (let i = 0; i < lower.length; i++) lower[i] = random() + random() - 1;
+      row++;
+    }
+    const u = (x + 0.5) * step;
+    const i = Math.floor(u);
+    const a = upper[i] + (upper[i + 1] - upper[i]) * (u - i);
+    const b = lower[i] + (lower[i + 1] - lower[i]) * (u - i);
+    return amplitude * (a + (b - a) * (v - row));
+  };
+}
+
+function finePrint({
+  push,
+  shoulder,
+  crossover,
+  paper,
+  bloom,
+  silver,
+  seed,
+}: Record<string, number>): KonvaFilterFunction {
+  const gain = 2 ** push;
+  // Roll off the brightest channel and apply its gain to all three. A separate
+  // shoulder on each channel would rotate the hue of saturated highlights.
+  const scale = SRGB_TO_LINEAR.map((linear, peak) => {
+    if (!peak) return 1;
+    const exposed = (gain * linear) / (1 + (gain - 1) * linear);
+    const value = exposed <= 0.0031308 ? exposed * 12.92 : 1.055 * exposed ** (1 / 2.4) - 0.055;
+    const rolled = value - 0.005 * shoulder * Math.max(0, value - 0.54) ** 2;
+    return (255 * rolled) / peak;
+  });
+  const tint = Math.abs(paper) / 100;
+  const red = paper < 0 ? 1 - 0.105 * tint : 1;
+  const green = 1 - 0.035 * tint;
+  const blue = paper > 0 ? 1 - 0.13 * tint : 1;
+
+  return image => {
+    const { width, height, data } = image;
+    if (!width || !height) return;
+    const glow = bloom ? highlightBloom(image, bloom / 100, true) : null;
+    const noise = silver ? silverField(width, height, silver, seed) : null;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = 4 * (y * width + x);
+        if (!data[i + 3]) continue;
+        const factor = scale[Math.max(data[i], data[i + 1], data[i + 2])];
+        let r = data[i] * factor;
+        let g = data[i + 1] * factor;
+        let b = data[i + 2] * factor;
+        const tone = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const split = 0.01 * crossover * (2 * tone - 1);
+        const toe = 0.04 * tint * (1 - smoothstep(0, 0.26, tone));
+        const veil = toe + (glow ? glow(x, y) * (1 - toe) : 0);
+        r += 0.78 * split * r * (1 - r / 255);
+        g -= 0.1 * split * g * (1 - g / 255);
+        b -= 0.9 * split * b * (1 - b / 255);
+        r = (r + veil * (255 - r)) * red;
+        g = (g + veil * (255 - g)) * green;
+        b = (b + veil * (255 - b)) * blue;
+        let grain = 0;
+        if (noise) {
+          const room = Math.min(r, g, b, 255 - Math.max(r, g, b));
+          grain = noise(x, y) * Math.min(4 * tone * (1 - tone), room / silver);
+        }
+        data[i] = r + grain;
+        data[i + 1] = g + grain;
+        data[i + 2] = b + grain;
+      }
+    }
+  };
+}
+
 export function createDarkroom({
   push = 0,
   shoulder = 0,
@@ -132,8 +229,10 @@ export function createDarkroom({
   bloom = 0,
   silver = 0,
   seed = 37,
+  precision = 0,
 }: Record<string, number>): KonvaFilterFunction {
   if (!push && !shoulder && !crossover && !paper && !bloom && !silver) return () => {};
+  if (precision === 1) return finePrint({ push, shoulder, crossover, paper, bloom, silver, seed });
 
   const gain = 2 ** push;
   const tint = Math.abs(paper) / 100;

@@ -20,3 +20,14 @@ Follow the same isolated profile and private source rules. Use the new test modu
 4. Put the test export and two photo copies in a dedicated assistant workspace. Use `develop_shoot`, then render the returned sheet entries. Require untouched inputs, two different personal finishes retained by default, a clear failure on malformed input, and no writes until explicitly rendering. The browser never sends a profile to the assistant automatically.
 
 Executed locally on 18 December 2026. Desktop browser and emulated widths only. No physical phone, calibrated monitor or paper acceptance.
+
+## Blind prints and personal development
+
+Use an isolated local browser profile. In a production review build append a fourth directory to the existing review command for a 16-frame study. The directory contains only 01.png through 16.png outside the repository. Verify the host, build, PNG hashes, cache headers, path restrictions and known disjoint sources, then open `/?sheet=fresh&lab=fitting&roll=50291`. For a normal user photo open Stocks → Blind prints. See [the print guide](../../../../docs/development.md) for score semantics.
+
+1. Verify progress is stable at 16 until the learning phase ends. Check accessible text and pixels for unintentional labels. Test fit, View A, View B and Both without voting. At 1:1, confirm both crops pan in lockstep by arrow key and drag. Check 320, 390 and desktop widths.
+2. Cast simulated votes in that isolated profile. Backspace or Undo returns the same two prints. Reload after four pairs. Resolve ties, skips, repeated clicks, an unreadable frame, blocked storage, duplicate inputs and a conflicting tab. Verify neutral results skip identical comparisons. Exercise restart and cancel.
+3. Finish a directional round. Save no profile before explicit opt-in. Change the last four choices in a separate run and verify the same learned scores. Confirm the saved export contains only format and scores. Try importing a bad file and cancel a replacement. Apply My print to a different stock. Clear the profile while retaining the ballot.
+4. After revealing, open a pair and export its two recipes. Compare full-size rendered pixels to the previews for the same lossless input at or below 2,400 px. Verify across Chromium, Firefox and WebKit. Compare exports from a fresh local MCP server using the profile. Keep synthetic validation prints and answer keys outside the blind gallery. Recheck the original file hashes. Never transfer real inputs, choices or recipes to outside services.
+
+The local owners are PrintFitting, PrintPair, fitting, usePairFrames, printProfile and effects/film/development. Run their unit tests, the film-stocks Cypress scenario, type and lint checks, worker verification, production build and the MCP suite. Keep reports and private artifacts out of Git and stop only test-owned processes.
