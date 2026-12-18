@@ -9,6 +9,8 @@ import '../styles/mask.css';
 import '../styles/mask-motion.css';
 import '../styles/timeline.css';
 import '../styles/subject.css';
+import '../styles/spatial.css';
+import '../styles/print-room.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

@@ -38,6 +38,7 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 | `describe_effect`    | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
 | `get_look`           | Returns a named look as an editable recipe.                                                                                                                                                                          |
 | `compose_recipe`     | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
+| `print_recipe`       | Lists still treatments or creates editable layers with linked controls and an optional finish.                                                                                                                       |
 | `suggest_textures`   | Ranks six print textures based on light and detail in the current edit. Takes `source` and an optional `recipe`. Returns a reason and six editable `entries` ready for `render_sheet`. Reads only.                   |
 | `validate_recipe`    | Checks a recipe or loads a JSON file and fills omitted settings with defaults.                                                                                                                                       |
 | `edit_recipe`        | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
@@ -85,6 +86,23 @@ A contact sheet can combine built-in looks and saved recipes.
   ]
 }
 ```
+
+## Make a still print
+
+Call `print_recipe` with `{}` to list 13 treatments, their two control names and the five finishing effects. For Violet wash with a soft silver finish, send the following.
+
+```json
+{
+  "printId": "violet",
+  "first": 92,
+  "second": 50,
+  "finish": { "effectId": "silverPrint", "opacity": 0.32, "blend": "soft-light" }
+}
+```
+
+Each dial takes an integer from 0 to 100 and defaults to 50. Optional `recipe` keeps existing layers underneath. Raise a zero mix before appending. Pass the returned `{name, recipe}` to `render_sheet` as one of up to 12 entries. See [Print room](../docs/print-room.md) for the visual controls and local depth setup.
+
+A layer mask may include `luma` with `low`, `high` and `feather` from 0 to 1. Keep low at or below high. The optional `gradient` has a `kind` of `linear`, `radial` or `band`, center `x` and `y` and `feather` from 0 to 1, `angle` from −180 to 180 degrees and `radius` from 0.01 to 1.5 times the shorter edge. These narrow the union of color and subject before paint, erase and inversion. With local depth weights installed, pass `Depth near`, `Depth middle` or `Depth far` as the exact `label` of `select_subject` to replace the subject shape with an estimated depth range.
 
 ## Compare textures
 

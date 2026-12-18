@@ -40,7 +40,13 @@ function start() {
       const mask = JSON.parse(buffer);
       buffer = '';
       pending?.finish(
-        mask.failed ? { error: 'Could not select this subject. Try another description.' } : mask
+        mask.failed
+          ? {
+              error: mask.depth
+                ? 'Depth needs the cached Depth Anything V2 Small model. See Studio setup.'
+                : 'Could not select this subject. Check the local SAM 3 setup or try another description.',
+            }
+          : mask
       );
     } catch {
       stop(child);

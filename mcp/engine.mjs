@@ -72,3 +72,8 @@ export const { MAX_KEYFRAMES, MAX_KEY_TRACKS, EASINGS, recordChanges, checkAnima
   '../src/lib/keyframes.ts',
   import.meta.url
 );
+
+export const { PRINT_CATALOG, PRINT_EFFECTS, printRecipe } = load(
+  '../src/lib/printRoom.ts',
+  import.meta.url
+);

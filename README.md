@@ -2,6 +2,7 @@
 
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
+- [Compare still prints, combine effects and select by light or depth](docs/print-room.md)
 - [Animate effects, fit subjects across a shoot and export at full size](docs/motion-studio.md)
 - [Fit a look to each photo, select subjects and time several masks](docs/film-studio.md)
 - [Paint an effect onto part of a photo](docs/brush-masks.md)
@@ -17,10 +18,10 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 ## Try a print in a minute
 
 1. Start Studio at `/` or `/studio`. Use the sample or drop a JPEG, PNG or WebP on the editor. `/classic` retains the earlier editor.
-2. Choose **Mixes → Signal red**. Clarity brings out edges, Cutout flattens small details, Gradient Map replaces grays with color and Pattern adds the last dots. Each step remains editable.
-3. Open **Gradient Map** and lock it. Pick a mood and choose **Remix**. The colors stay in the recipe even if another layer changes how they look. Move the layer, lower its opacity or apply a blend only to the shadows. Pinning protects against remixing. Choosing a whole look replaces the recipe.
-4. Hold **Space** for the original, drag **Split**, or click **Inspect** and move the point with the arrow keys to see what each layer did. Undo and redo with Cmd/Ctrl-Z and Shift-Cmd/Ctrl-Z. A completed slider drag is one edit.
-5. Bookmark the version. Try **Night bus**, then use **Swap** to compare. In **Loop**, choose your saved version as the start, set the duration and scrub through. Save a GIF or an Origami kit.
+2. Open **Print room**. Choose **Violet wash** for a portrait, **Petrol blue** for street reflections or **Citron** for architecture.
+3. Adjust the two controls. Choose **Pin print** to hold a version, then compare it against a second print. Try a finishing effect at low opacity.
+4. **Apply print** keeps each layer editable. Use the brush on any layer to select a brightness range, drag a gradient or paint the effect by hand.
+5. Hold **Space** for the original, drag **Split**, or click **Inspect** and move the point with the arrow keys. Undo and redo with Cmd/Ctrl-Z and Shift-Cmd/Ctrl-Z. A completed slider drag is one edit.
 6. **Export → PNG** preserves the dimensions of your open photo. JPEG uses 95% quality. **Editable recipe** saves settings as JSON. To resume, open the photo, then open the JSON. Download your work before leaving. History and the bookmark belong to this session.
 
 ## Paint a layer

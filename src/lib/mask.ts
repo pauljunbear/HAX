@@ -18,6 +18,20 @@ export interface ColorRange {
   softness: number;
 }
 
+export type LumaRange = { low: number; high: number; feather: number };
+export interface GradientMask {
+  kind: 'linear' | 'radial' | 'band';
+  x: number;
+  y: number;
+  /** Fraction of the shorter edge. */
+  radius: number;
+  /** Clockwise from the right, normal to the focus band. */
+  angle: number;
+  feather: number;
+}
+export const MIN_GRADIENT_RADIUS = 0.01;
+export const MAX_GRADIENT_RADIUS = 1.5;
+
 export interface MaskMotion {
   /** End displacement in fractions of the image width and height. */
   x: number;
@@ -47,11 +61,17 @@ export interface BrushMask {
   strokes: BrushStroke[];
   color?: ColorRange;
   subject?: Subject;
+  luma?: LumaRange;
+  gradient?: GradientMask;
   motion?: MaskMotion;
 }
 
+export function hasBaseSelection(mask: BrushMask) {
+  return !!(mask.subject || mask.color || mask.luma || mask.gradient);
+}
+
 export function hasSelection(mask?: BrushMask) {
-  return !!(mask?.subject || mask?.color || mask?.strokes.length);
+  return !!mask && (hasBaseSelection(mask) || mask.strokes.length > 0);
 }
 
 export function addSample(

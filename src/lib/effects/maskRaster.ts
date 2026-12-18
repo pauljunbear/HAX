@@ -2,7 +2,7 @@ import { subjectCoverage, unionCoverage } from '../subject';
 import type { BrushMask, BrushStroke } from '../mask';
 import { smoothstep } from './glow';
 import { edgeStroke } from './edgeStroke';
-import { colorCoverage, moveCoverage } from './maskSelection';
+import { colorCoverage, moveCoverage, rangeCoverage } from './maskSelection';
 export { colorCoverage, moveCoverage, sampleColor } from './maskSelection';
 
 function inputPixels(before: Uint8ClampedArray | undefined, width: number, height: number) {
@@ -237,8 +237,9 @@ export function rasterMask(
   const colors = mask.color
     ? colorCoverage(mask.color, width, height, inputPixels(before, width, height))
     : undefined;
+  const base = unionCoverage(colors, mask.subject && subjectCoverage(mask.subject, width, height));
   let coverage =
-    unionCoverage(colors, mask.subject && subjectCoverage(mask.subject, width, height)) ??
+    rangeCoverage(base, width, height, before, mask.luma, mask.gradient) ??
     new Uint8ClampedArray(width * height);
   for (const stroke of mask.strokes) applyStroke(coverage, stroke, width, height, before);
   if (mask.motion?.progress) coverage = moveCoverage(coverage, width, height, mask.motion);

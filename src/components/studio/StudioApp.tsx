@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useReducer, useRef, useState } from 'rea
 import {
   Play,
   ListVideo,
+  Aperture,
   Fingerprint,
   Grid2X2,
   FolderHeart,
@@ -48,6 +49,7 @@ import InspectDialog from './InspectDialog';
 import { hasSelection } from '@/lib/mask';
 import MaskMotionDialog from './MaskMotionDialog';
 import BrushDialog from './BrushDialog';
+import PrintRoom from './PrintRoom';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
@@ -95,6 +97,12 @@ export default function StudioApp() {
   const closeTimeline = () => {
     openTimeline(false);
     requestAnimationFrame(() => timelineButton.current?.focus());
+  };
+  const [print, openPrint] = useState<string>();
+  const printButton = useRef<HTMLButtonElement>(null);
+  const closePrint = () => {
+    openPrint(undefined);
+    requestAnimationFrame(() => printButton.current?.focus());
   };
   const [lab, openLab] = useState(false);
   const [brush, setBrush] = useState<{
@@ -160,6 +168,7 @@ export default function StudioApp() {
             document.recipe.mix
           ) {
             const tab = getParams().get('lab');
+            if (tab === 'print') openPrint(getParams().get('print') ?? '');
             if (tab === 'timeline' && canUseTimeline(document.recipe)) openTimeline(true);
             const index = document.recipe.layers.findLastIndex(
               l => l.visible && l.opacity > 0 && hasSelection(l.mask)
@@ -436,7 +445,7 @@ export default function StudioApp() {
         if (
           e.target instanceof HTMLInputElement &&
           e.target.type === 'range' &&
-          !e.target.closest('.hx-press, .hx-mask')
+          !e.target.closest('.hx-press, .hx-mask, .hx-print')
         )
           dispatch({ type: 'start' });
       }}
@@ -667,24 +676,30 @@ export default function StudioApp() {
               />
               <output>{Math.round(recipe.mix * 100)}%</output>
             </div>
-            {!!layers.length && (
+            <div className="hx-print-tools">
               <button
-                className="hx-open-timeline"
-                aria-label="Motion timeline"
+                ref={printButton}
+                aria-label="Print room"
                 aria-haspopup="dialog"
-                ref={timelineButton}
-                onClick={() => openTimeline(true)}
-                disabled={!image || !canUseTimeline(recipe)}
+                disabled={!image}
+                onClick={() => openPrint('')}
               >
-                <ListVideo />
-                Timeline
-                <span>
-                  {trackCount
-                    ? trackCount + (trackCount === 1 ? ' track' : ' tracks')
-                    : 'Animate effects'}
-                </span>
+                <Aperture />
+                Print room
               </button>
-            )}
+              {!!layers.length && (
+                <button
+                  aria-label="Motion timeline"
+                  title={trackCount ? 'Timeline / ' + trackCount + ' tracks' : 'Timeline'}
+                  aria-haspopup="dialog"
+                  ref={timelineButton}
+                  onClick={() => openTimeline(true)}
+                  disabled={!image || !canUseTimeline(recipe)}
+                >
+                  <ListVideo />
+                </button>
+              )}
+            </div>
           </div>
           <div className="hx-row hx-heading">
             <Layers />
@@ -833,6 +848,23 @@ export default function StudioApp() {
               name: 'Custom stack',
             });
             closeBrush();
+          }}
+        />
+      )}
+      {print !== undefined && image && (
+        <PrintRoom
+          image={image}
+          base={recipe}
+          initial={print}
+          close={closePrint}
+          apply={(next, name, keep) => {
+            apply({
+              ...edit,
+              name,
+              recipe: keep ? preserveLayerKeys(recipe, next, recipe.layers.length) : next,
+              active: next.layers.length - 1,
+            });
+            closePrint();
           }}
         />
       )}

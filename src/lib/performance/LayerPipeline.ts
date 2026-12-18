@@ -14,6 +14,7 @@
  */
 
 import { blendAdjustment, type Compositing } from '../effects/blend';
+import { hasBaseSelection } from '../mask';
 import { mixMask, rasterMask } from '../effects/maskRaster';
 import { getBufferPool } from './BufferPool';
 
@@ -75,8 +76,7 @@ function composite(
   if (opacity <= 0) return;
   if (
     mask &&
-    !mask.subject &&
-    !mask.color &&
+    !hasBaseSelection(mask) &&
     !mask.strokes.some(stroke => stroke.mode === 'paint' && stroke.opacity > 0)
   ) {
     if (!mask.inverted) return;

@@ -3,6 +3,7 @@
 | Surface                                   | Entry                                                   | Drive                                                  |
 | ----------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
 | Studio, Classic and optional studies      | `/`, `/studio`, `/classic`, `/examples/` in review mode | [Edit and compare](studio.md)                          |
+| Still prints and spatial masks            | Print room, layer brush and assistant                   | [Compare and reopen prints](print-room.md)             |
 | My looks and contact sheet                | Studio and optional local photo set                     | [Save, compare and export](shoot.md)                   |
 | Brush masks                               | Studio → layer brush                                    | [Paint, copy and verify a selection](masks.md)         |
 | Color selection and mask motion           | Studio → layer brush → Color or Animate mask            | [Check selection and motion](selections.md)            |

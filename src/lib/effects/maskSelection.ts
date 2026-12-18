@@ -1,4 +1,4 @@
-import type { ColorRange, MaskMotion, RGB } from '../mask';
+import type { ColorRange, MaskMotion, RGB, GradientMask, LumaRange } from '../mask';
 import { linearToOklab, SRGB_TO_LINEAR as linear, type Triplet } from './color-space';
 import { smoothstep } from './glow';
 
@@ -15,6 +15,73 @@ export function sampleColor(
 ): RGB {
   const offset = 4 * (maskPixel(y, height) * width + maskPixel(x, width));
   return [before[offset], before[offset + 1], before[offset + 2]];
+}
+
+// Match the display-referred tones in blendAdjustment. Integer coefficients keep white
+// and exact gray thresholds inclusive, even when both endpoints are the same.
+export function lumaAt(pixels: Uint8ClampedArray | RGB, offset: number) {
+  return (299 * pixels[offset] + 587 * pixels[offset + 1] + 114 * pixels[offset + 2]) / 255000;
+}
+export function lumaWeight({ low, high, feather }: LumaRange, value: number) {
+  if (value >= low && value <= high) return 1;
+  if (!feather) return 0;
+  return value < low
+    ? smoothstep(low - feather, low, value)
+    : 1 - smoothstep(high, high + feather, value);
+}
+
+function gradientReader(gradient: GradientMask, width: number, height: number) {
+  const { kind, angle, feather } = gradient;
+  const dx = 0.5 - gradient.x * width,
+    dy = 0.5 - gradient.y * height;
+  const radians = (angle * Math.PI) / 180;
+  const cos = Math.cos(radians),
+    sin = Math.sin(radians);
+  const radius = gradient.radius * Math.min(width, height);
+  if (kind === 'linear') {
+    return (x: number, y: number) => {
+      const t = 0.5 + ((x + dx) * cos + (y + dy) * sin) / (2 * radius);
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return t + feather * (t * t * (3 - 2 * t) - t);
+    };
+  }
+  const soft = radius * feather;
+  const inner = Math.max(0, radius - soft - Math.max(0, 1 - soft) / 2);
+  const outer = inner + Math.max(1, soft);
+  return (x: number, y: number) => {
+    const u = x + dx,
+      v = y + dy;
+    const distance = kind === 'radial' ? Math.sqrt(u * u + v * v) : Math.abs(u * cos + v * sin);
+    return 1 - smoothstep(inner, outer, distance);
+  };
+}
+
+/** Intersect the color/subject union before manual corrections. Never mutate a cached selection. */
+export function rangeCoverage(
+  base: Uint8ClampedArray | undefined,
+  width: number,
+  height: number,
+  before: Uint8ClampedArray | undefined,
+  luma?: LumaRange,
+  gradient?: GradientMask
+) {
+  if (!luma && !gradient) return base;
+  if (luma && before?.length !== width * height * 4)
+    throw new Error('Luminosity masks need the pixels before this layer.');
+  const shape = gradient && gradientReader(gradient, width, height);
+  const out = new Uint8ClampedArray(width * height);
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let x = 0; x < width; x++, i++) {
+      let amount = base ? base[i] : 255;
+      if (!amount) continue;
+      if (shape) amount *= shape(x, y);
+      if (luma && before && amount)
+        amount *= before[4 * i + 3] ? lumaWeight(luma, lumaAt(before, 4 * i)) : 0;
+      out[i] = amount;
+    }
+  }
+  return out;
 }
 
 function distanceReader(colors: readonly RGB[], before: Uint8ClampedArray) {

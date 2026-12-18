@@ -2,7 +2,7 @@ import { subjectCoverage, unionCoverage } from '@/lib/subject';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invertCoverage, applyStroke, mixMask, sampleColor } from '@/lib/effects/maskRaster';
 import type { BrushMask, BrushStroke, RGB } from '@/lib/mask';
-import { maskPixel, prepareColorRange } from '@/lib/effects/maskSelection';
+import { maskPixel, prepareColorRange, rangeCoverage } from '@/lib/effects/maskSelection';
 import type { Recipe } from '@/lib/recipe';
 import { colorSuggestions } from './toneSamples';
 import { prepareLayer, Session, raster, draw, blend } from './surface';
@@ -143,18 +143,23 @@ export function useBrushPreview(
     () => mask.subject && subjectCoverage(mask.subject, width, height),
     [mask.subject, width, height]
   );
+  const selection = useMemo(
+    () =>
+      unionCoverage(
+        colorMap && mask.color ? colorMap(mask.color.tolerance, mask.color.softness) : undefined,
+        shape
+      ),
+    [colorMap, mask.color, shape]
+  );
   const readCoverage = useMemo(
     () =>
       coverageFor(
         width,
         height,
         pair?.before,
-        unionCoverage(
-          colorMap && mask.color ? colorMap(mask.color.tolerance, mask.color.softness) : undefined,
-          shape
-        )
+        pair && rangeCoverage(selection, width, height, pair.before, mask.luma, mask.gradient)
       ),
-    [width, height, pair, colorMap, mask.color, shape]
+    [width, height, pair, selection, mask.luma, mask.gradient]
   );
   const base = useMemo(
     () => (pair ? readCoverage(mask.strokes) : new Uint8ClampedArray(width * height)),
@@ -193,6 +198,7 @@ export function useBrushPreview(
   }
   return {
     photo,
+    input: pair?.before,
     suggestions,
     map,
     showMap,

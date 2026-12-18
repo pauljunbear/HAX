@@ -92,6 +92,17 @@ const mask = z
     inverted: z.boolean(),
     strokes: z.array(stroke).max(MAX_MASK_STROKES),
     color: color.optional(),
+    luma: z.strictObject({ low: amount, high: amount, feather: amount }).optional(),
+    gradient: z
+      .strictObject({
+        kind: z.enum(['linear', 'radial', 'band']),
+        x: amount,
+        y: amount,
+        radius: z.number().min(0.01).max(1.5),
+        angle: z.number().min(-180).max(180),
+        feather: amount,
+      })
+      .optional(),
     subject: z
       .strictObject({
         label: z.string().min(1).max(64),
@@ -104,7 +115,7 @@ const mask = z
     motion: motion.optional(),
   })
   .describe(
-    `Start with matching colors or empty coverage, apply strokes, move and scale, then invert if requested. Up to ${MAX_MASK_STROKES} strokes and ${MAX_MASK_POINTS} points across all layers.`
+    `Constrain color or subject with optional luma and gradient ranges, then add strokes and finally invert if requested. Up to ${MAX_MASK_STROKES} strokes and ${MAX_MASK_POINTS} points across all layers.`
   );
 const fields = {
   settings: settings.optional(),

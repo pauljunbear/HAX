@@ -22,6 +22,10 @@ import {
   type BrushMask,
   type BrushStroke,
   type ColorRange,
+  type GradientMask,
+  type LumaRange,
+  MIN_GRADIENT_RADIUS,
+  MAX_GRADIENT_RADIUS,
   type MaskMotion,
   type MaskUsage,
   type RGB,
@@ -91,6 +95,35 @@ function parseColor(input: unknown): ColorRange {
   };
 }
 
+function parseLuma(input: unknown): LumaRange {
+  const data = record(input, 'luminosity range', ['low', 'high', 'feather']);
+  const low = bounded(data.low, 'Low tone'),
+    high = bounded(data.high, 'High tone');
+  if (low > high) throw new Error('Low tone must not exceed high tone.');
+  return { low, high, feather: bounded(data.feather, 'Luminosity feather') };
+}
+
+function parseGradient(input: unknown): GradientMask {
+  const { kind, x, y, angle, radius, feather } = record(input, 'mask gradient', [
+    'kind',
+    'x',
+    'y',
+    'angle',
+    'radius',
+    'feather',
+  ]);
+  if (kind !== 'linear' && kind !== 'radial' && kind !== 'band')
+    throw new Error('Unknown mask gradient.');
+  return {
+    kind,
+    x: bounded(x, 'Gradient center X'),
+    y: bounded(y, 'Gradient center Y'),
+    angle: bounded(angle, 'Gradient angle', -180, 180),
+    radius: bounded(radius, 'Gradient radius', MIN_GRADIENT_RADIUS, MAX_GRADIENT_RADIUS),
+    feather: bounded(feather, 'Gradient feather'),
+  };
+}
+
 function parseMotion(input: unknown): MaskMotion {
   const { x, y, scale, progress, start, end, at } = record(input, 'mask motion', [
     'x',
@@ -116,11 +149,13 @@ function parseMotion(input: unknown): MaskMotion {
 }
 
 function parseMask(input: unknown, used: MaskUsage): BrushMask {
-  const { inverted, strokes, color, motion, subject } = record(input, 'mask', [
+  const { inverted, strokes, color, motion, subject, luma, gradient } = record(input, 'mask', [
     'inverted',
     'strokes',
     'color',
     'subject',
+    'luma',
+    'gradient',
     'motion',
   ]);
   if (typeof inverted !== 'boolean') throw new Error('Mask inverted must be true or false');
@@ -159,6 +194,8 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
       };
     }),
     ...(shape ? { subject: shape } : {}),
+    ...(luma === undefined ? {} : { luma: parseLuma(luma) }),
+    ...(gradient === undefined ? {} : { gradient: parseGradient(gradient) }),
     ...(color === undefined ? {} : { color: parseColor(color) }),
     ...(motion === undefined ? {} : { motion: parseMotion(motion) }),
   };

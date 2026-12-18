@@ -49,6 +49,20 @@ import { applyHslSecondary, HSLSECONDARY_EFFECT } from './effects/pro/hslSeconda
 import { applyExposure, EXPOSURE_EFFECT } from './effects/pro/exposure';
 import { applyChannelMixer, CHANNELMIXER_EFFECT } from './effects/pro/channelMixer';
 import { applyBleachBypass, BLEACHBYPASS_EFFECT } from './effects/pro/bleachBypass';
+import {
+  createDyeTransfer,
+  DYE_TRANSFER_EFFECT,
+  createCrossScreen,
+  CROSS_SCREEN_EFFECT,
+  createSilverPrint,
+  SILVER_PRINT_EFFECT,
+} from './effects/darkroom';
+import {
+  createLinocut,
+  LINOCUT_EFFECT,
+  createOverprint,
+  OVERPRINT_EFFECT,
+} from './effects/printmaking';
 import { createPressScreen, PRESS_EFFECT } from './effects/pressScreen';
 import { applySurfaceBlur, SURFACEBLUR_EFFECT } from './effects/pro/surfaceBlur';
 
@@ -480,6 +494,16 @@ export const applyEffect = async (
         return [createCrystalFacetEffect(settings), {}];
       case 'thermalPalette':
         return [createThermalPaletteEffect(settings), {}];
+      case 'dyeTransfer':
+        return [createDyeTransfer(settings), {}];
+      case 'crossScreen':
+        return [createCrossScreen(settings), {}];
+      case 'silverPrint':
+        return [createSilverPrint(settings), {}];
+      case 'overprint':
+        return [createOverprint(settings), {}];
+      case 'linocut':
+        return [createLinocut(settings), {}];
       case 'pressScreen':
         return [createPressScreen(settings), {}];
       case 'paperRelief':
@@ -5687,6 +5711,11 @@ export const effectsConfig: Record<string, EffectConfig> = {
       seedSetting,
     ],
   },
+  dyeTransfer: DYE_TRANSFER_EFFECT,
+  crossScreen: CROSS_SCREEN_EFFECT,
+  silverPrint: SILVER_PRINT_EFFECT,
+  overprint: OVERPRINT_EFFECT,
+  linocut: LINOCUT_EFFECT,
   pressScreen: PRESS_EFFECT,
   paperRelief: {
     label: 'Paper Relief',

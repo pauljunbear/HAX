@@ -95,6 +95,24 @@ export default function SubjectTools({
               </button>
             ))}
           </div>
+          <div className="hx-depth" role="group" aria-label="Estimated depth">
+            <span>Depth</span>
+            {['Near', 'Middle', 'Far'].map(name => {
+              const label = 'Depth ' + name.toLowerCase();
+              return (
+                <button
+                  key={name}
+                  type="button"
+                  title={'Select the ' + name.toLowerCase() + ' distance estimated from the photo'}
+                  disabled={!!pending}
+                  aria-pressed={shape?.label === label}
+                  onClick={() => find(label)}
+                >
+                  {name}
+                </button>
+              );
+            })}
+          </div>
           <form
             onSubmit={e => {
               e.preventDefault();

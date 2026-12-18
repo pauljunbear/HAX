@@ -9,11 +9,17 @@ import { subjectRequest } from './local-subject.mjs';
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const hostname = '127.0.0.1';
 const port = 4317;
-const types = { html: 'text/html; charset=utf-8', jpg: 'image/jpeg', json: 'application/json' };
+const types = {
+  html: 'text/html; charset=utf-8',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  json: 'application/json',
+};
 const folder = process.argv[2];
 if (!folder) throw new Error('Supply the path to an imHAX photo atlas.');
 const dir = await realpath(folder);
 const shoot = process.argv[3] ? await realpath(process.argv[3]) : null;
+const prints = process.argv[4] ? await realpath(process.argv[4]) : null;
 const matrix = JSON.parse(await readFile(join(dir, 'matrix.json'), 'utf8'));
 if (matrix.format !== 'imhax-atlas-1' || !matrix.rows?.length)
   throw new Error('Choose a completed imHAX photo atlas.');
@@ -29,14 +35,17 @@ createServer(async (req, res) => {
   if (path === '/api/local-subject') return subjectRequest(req, res);
   if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(403).end();
   try {
-    if (!path.startsWith('/examples/')) return await handle(req, res);
-    const name = path.slice(10) || 'index.html';
-    const sample = shoot && /^shoot\/(?:0[1-9]|10)\.jpg$/.test(name);
+    const gallery = prints && path.startsWith('/prints/');
+    if (!gallery && !path.startsWith('/examples/')) return await handle(req, res);
+    const name = gallery ? path.slice(8) || 'Play.html' : path.slice(10) || 'index.html';
+    const sample = !gallery && shoot && /^shoot\/(?:0[1-9]|10)\.jpg$/.test(name);
     if (
-      !sample &&
-      !/^(?:index\.html|matrix\.json|source(?:-thumb)?\.jpg|(?:mix|effect|look|legacy|preset|film)-[a-z0-9-]{1,100}\.(?:jpg|json))$/.test(
-        name
-      )
+      gallery
+        ? !/^(?:Play\.html|(?:0[1-9]|10)(?:-[a-zA-Z0-9-]{1,100})?\.(?:jpg|json|png))$/.test(name)
+        : !sample &&
+          !/^(?:index\.html|matrix\.json|source(?:-thumb)?\.jpg|(?:mix|effect|look|legacy|preset|film)-[a-z0-9-]{1,100}\.(?:jpg|json))$/.test(
+            name
+          )
     ) {
       res.writeHead(404).end();
       return;
@@ -48,7 +57,11 @@ createServer(async (req, res) => {
       res.writeHead(403).end();
       return;
     }
-    const file = sample ? join(shoot, name.slice(6)) : join(dir, name);
+    const file = gallery
+      ? join(prints, name)
+      : sample
+        ? join(shoot, name.slice(6))
+        : join(dir, name);
     if ((await realpath(file)) !== file) {
       res.writeHead(403).end();
       return;
@@ -56,6 +69,12 @@ createServer(async (req, res) => {
     const bytes = await readFile(file);
     res.writeHead(200, {
       'Content-Type': types[name.split('.').pop()],
+      ...(gallery
+        ? {
+            'Content-Security-Policy':
+              "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          }
+        : {}),
       'Cache-Control': 'private, no-store',
       'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',

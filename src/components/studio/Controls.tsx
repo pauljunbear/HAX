@@ -280,12 +280,18 @@ export default function Controls({
                         </span>
                       )}
                       {l.mask.subject
-                        ? 'Subject'
-                        : l.mask.color
-                          ? 'Color range'
-                          : l.mask.strokes.some(s => s.edge)
-                            ? 'Edge brush'
-                            : 'Brush mask'}
+                        ? /^Depth (near|middle|far)$/.test(l.mask.subject.label)
+                          ? l.mask.subject.label
+                          : 'Subject'
+                        : l.mask.gradient
+                          ? 'Gradient mask'
+                          : l.mask.luma
+                            ? 'Luminosity'
+                            : l.mask.color
+                              ? 'Color range'
+                              : l.mask.strokes.some(s => s.edge)
+                                ? 'Edge brush'
+                                : 'Brush mask'}
                     </button>
                     <button
                       aria-haspopup="dialog"

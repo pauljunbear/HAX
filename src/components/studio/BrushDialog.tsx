@@ -19,6 +19,8 @@ import {
   addSample,
   hasSelection,
   type BrushMask,
+  type GradientMask,
+  type LumaRange,
   type RGB,
   type BrushStroke,
   exceedsMaskBudget,
@@ -41,6 +43,8 @@ import {
   type Point,
   type Tool,
 } from './brush';
+import SpatialTools from './SpatialTools';
+import { lumaAt } from '@/lib/effects/maskSelection';
 import ColorTools, { hexColor } from './ColorTools';
 import MaskMotionDialog from './MaskMotionDialog';
 import { useBrushPreview, type View } from './brushPreview';
@@ -55,9 +59,17 @@ type Props = {
 };
 type Gesture =
   | { id: number; picker: true }
+  | { id: number; gradient: GradientMask }
   | { id: number; stroke: BrushStroke }
   | { id: number; x: number; y: number; left: number; top: number };
 type Pen = React.PointerEvent<HTMLDivElement>;
+
+function panelFor(mask?: BrushMask) {
+  if (mask?.gradient || mask?.luma) return 'range';
+  if (mask?.subject) return 'subject';
+  if (mask?.color) return 'color';
+  return 'brush';
+}
 
 export default function BrushDialog({ image, previewEdge, recipe, index, close, apply }: Props) {
   const layer = recipe.layers[index];
@@ -70,16 +82,21 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   const [live, preview] = useState<BrushStroke>();
   const [cursor, move] = useState<Point>();
   const [selected, choose] = useState<Tool>('paint');
-  const mask = state.current;
-  const local = canFindSubjects();
-  const [panel, setPanel] = useState<'subject' | 'color' | 'brush'>(
-    layer.mask?.subject ? 'subject' : layer.mask?.color ? 'color' : 'brush'
+  const [placing, place] = useState<GradientMask>();
+  const mask = useMemo(
+    () => (placing ? { ...state.current, gradient: placing } : state.current),
+    [state.current, placing]
   );
+  const local = canFindSubjects();
+  const [panel, setPanel] = useState<ReturnType<typeof panelFor>>(panelFor(layer.mask));
+  const ranges = panel === 'range';
+  const guide = ranges ? mask.gradient : undefined;
   const picking = panel === 'color';
   const subjects = panel === 'subject';
   const finder = useSubjectPicker(image);
   const finding = !!finder.pending;
   function switchPanel(next: typeof panel) {
+    stop();
     finder.cancel();
     setPanel(next);
     setPan(false);
@@ -98,15 +115,8 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   const [strength, setStrength] = useState(100);
   const [warning, warn] = useState('');
   const ratio = image.naturalWidth / image.naturalHeight;
-  const { photo, suggestions, map, showMap, busy, error, amount, pick, ready } = useBrushPreview(
-    image,
-    recipe,
-    index,
-    mask,
-    live,
-    view,
-    previewEdge
-  );
+  const { photo, input, suggestions, map, showMap, busy, error, amount, pick, ready } =
+    useBrushPreview(image, recipe, index, mask, live, view, previewEdge);
   const used = useMemo(
     () => maskUsage(recipe.layers.map((layer, i) => (i === index ? { mask } : layer))),
     [recipe, index, mask]
@@ -126,6 +136,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     cancelAnimationFrame(frame.current);
     frame.current = 0;
     gesture.current = null;
+    place(undefined);
     preview(undefined);
   }
   useLayoutEffect(() => {
@@ -192,8 +203,24 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     edit(hasSelection(next) ? next : clearMarks(next));
     see(shape ? 'Overlay' : 'Result');
   }
+  function tuneRange(update: { luma?: LumaRange; gradient?: GradientMask }, continuation = false) {
+    const next = { ...mask, ...update, inverted: hasSelection(mask) && mask.inverted };
+    if (continuation) change({ adjust: next });
+    else edit(hasSelection(next) ? next : clearMarks(next));
+    if (view === 'Input') see('Overlay');
+  }
   function sample(p: Point) {
-    addColor(pick(...p));
+    const color = pick(...p);
+    if (!ranges) return addColor(color);
+    if (!color) return warn('Choose a visible pixel in the photo.');
+    const level = Math.round(lumaAt(color, 0) * 100);
+    tuneRange({
+      luma: {
+        low: Math.max(0, level - 7) / 100,
+        high: Math.min(100, level + 7) / 100,
+        feather: 0.12,
+      },
+    });
   }
   function addColor(rgb?: RGB) {
     if (!rgb) return warn('Choose a visible pixel in the photo.');
@@ -218,7 +245,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
       return;
     }
     edit(source);
-    switchPanel(source.subject ? 'subject' : source.color ? 'color' : 'brush');
+    switchPanel(panelFor(source));
     see('Result');
   }
   function fits(stroke: BrushStroke) {
@@ -258,7 +285,14 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
       return;
     }
     const p = point(e);
-    if (picking) {
+    if (guide) {
+      if (view === 'Input') see('Overlay');
+      const gradient = { ...guide, x: p[0], y: p[1] };
+      gesture.current = { id: e.pointerId, gradient };
+      place(gradient);
+      return;
+    }
+    if (picking || ranges) {
       move(p);
       gesture.current = { id: e.pointerId, picker: true };
       return;
@@ -282,6 +316,15 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     }
     const p = point(e);
     move(p);
+    if (g && 'gradient' in g) {
+      g.gradient = { ...g.gradient, x: p[0], y: p[1] };
+      if (!frame.current)
+        frame.current = requestAnimationFrame(() => {
+          frame.current = 0;
+          place(g.gradient);
+        });
+      return;
+    }
     if (!g || !('stroke' in g)) return;
     appendPoint(g.stroke, p, ratio, false);
     if (!fits(g.stroke) || frame.current) return;
@@ -303,6 +346,11 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
         e.clientY <= rect.bottom
       )
         sample(point(e));
+    } else if ('gradient' in g) {
+      const [x, y] = point(e);
+      const prev = state.current.gradient;
+      if (prev?.x === x && prev.y === y) stop();
+      else edit({ ...state.current, gradient: { ...g.gradient, x, y } });
     } else if ('stroke' in g) {
       appendPoint(g.stroke, point(e), ratio, true);
       commit(g.stroke);
@@ -342,11 +390,12 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   }
   function stamp(e: React.KeyboardEvent<HTMLDivElement>) {
     if (!ready || pan || subjects || gesture.current || e.metaKey || e.ctrlKey || e.altKey) return;
-    const [x, y] = cursor ?? [0.5, 0.5];
+    const [x, y] = guide ? [guide.x, guide.y] : (cursor ?? [0.5, 0.5]);
     const step = e.shiftKey ? 0.05 : 0.005;
     if (e.key === 'Enter' || e.key === ' ') {
       if (!e.repeat) {
-        if (picking) sample([x, y]);
+        if (guide) return;
+        if (picking || ranges) sample([x, y]);
         else {
           if (view === 'Input') see('Result');
           commit(startStroke(mask, tool, size, soft, strength, [x, y], edge));
@@ -357,6 +406,8 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
         x + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0),
         y + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0)
       );
+      if (guide && (p[0] !== x || p[1] !== y))
+        tuneRange({ gradient: { ...guide, x: p[0], y: p[1] } });
       move(p);
       const rect = e.currentTarget.getBoundingClientRect();
       const el = viewport.current!;
@@ -368,33 +419,32 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     } else return;
     e.preventDefault();
   }
-  const hint = pan
-    ? 'Drag the photo to reposition.'
-    : subjects
-      ? finding
-        ? 'Selecting on this Mac…'
-        : mask.subject
-          ? 'Use Paint or Erase to refine. Invert protects the subject.'
-          : local
-            ? 'Pick a subject in the original photo.'
-            : 'Use Paint or Erase to refine.'
-      : picking
-        ? replace
-          ? 'Pick a color to replace all samples.'
-          : 'Pick a color in the photo or choose a swatch.'
-        : !hasMark && hasSelection(mask)
-          ? 'The mask is empty. Paint an area or undo the last change.'
-          : empty
-            ? 'Paint to reveal this layer. Erase starts with the full photo.'
-            : view === 'Mask'
-              ? 'White shows the effect. Black hides it.'
-              : view === 'Overlay'
-                ? 'Orange shows where the effect is applied.'
-                : edge > 0
-                  ? 'Start inside an edge. Lift to select another area.'
-                  : tool === 'paint'
-                    ? 'Paint to reveal more of this layer.'
-                    : 'Erase to hide this layer.';
+  function maskHint() {
+    if (pan) return 'Drag the photo to reposition.';
+    if (subjects) {
+      if (finding) return 'Selecting on this Mac…';
+      if (mask.subject) return 'Use Paint or Erase to refine. Invert protects the subject.';
+      return local ? 'Pick a subject in the original photo.' : 'Use Paint or Erase to refine.';
+    }
+    if (ranges) {
+      if (!hasMark && hasSelection(mask))
+        return 'Nothing selected. Widen the range or move the gradient.';
+      return guide
+        ? 'Drag to move the gradient. Arrow keys fine-tune its center.'
+        : 'Tap a tone in the photo or choose a range.';
+    }
+    if (picking)
+      return replace
+        ? 'Pick a color to replace all samples.'
+        : 'Pick a color in the photo or choose a swatch.';
+    if (!hasMark && hasSelection(mask))
+      return 'The mask is empty. Paint an area or undo the last change.';
+    if (empty) return 'Paint to reveal this layer. Erase starts with the full photo.';
+    if (view === 'Mask') return 'White shows the effect. Black hides it.';
+    if (view === 'Overlay') return 'Orange shows where the effect is applied.';
+    if (edge > 0) return 'Start inside an edge. Lift to select another area.';
+    return tool === 'paint' ? 'Paint to reveal more of this layer.' : 'Erase to hide this layer.';
+  }
   return (
     <>
       <dialog
@@ -406,7 +456,8 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
       >
         <span id="brush-navigation" hidden>
           Use arrows to move the brush, Shift for larger steps, and Enter to stamp. B paints and E
-          erases. Press I to sample a color.
+          erases. Press I to sample a color. In Range, Enter samples a tone or arrow keys move the
+          active gradient.
         </span>
         <header>
           <Brush />
@@ -462,7 +513,10 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
                   aria-label="Paint on photo"
                   aria-describedby="brush-navigation"
                   tabIndex={0}
-                  className={'hx-mask-photo' + (pan ? ' pan' : picking ? ' picking' : '')}
+                  className={
+                    'hx-mask-photo' +
+                    (pan ? ' pan' : guide ? ' hx-placing' : picking || ranges ? ' picking' : '')
+                  }
                   style={{
                     width: photoWidth,
                     aspectRatio: ratio,
@@ -490,7 +544,18 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
                     hidden={!showMap}
                     aria-label={view === 'Input' ? 'Input to layer' : 'Mask coverage'}
                   />
-                  {cursor && !pan && picking && (
+                  {guide && !pan && (view === 'Overlay' || view === 'Mask' || placing) && (
+                    <div
+                      className={'hx-gradient-guide ' + guide.kind}
+                      style={{
+                        left: guide.x * 100 + '%',
+                        top: guide.y * 100 + '%',
+                        width: (200 * guide.radius) / Math.max(1, ratio) + '%',
+                        transform: 'translate(-50%,-50%) rotate(' + guide.angle + 'deg)',
+                      }}
+                    />
+                  )}
+                  {cursor && !pan && (picking || (ranges && !guide)) && (
                     <div
                       className="hx-pick-point"
                       style={{
@@ -568,6 +633,17 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
                 Color
               </button>
               <button
+                title="Luminosity and gradient masks"
+                aria-pressed={!pan && ranges}
+                onClick={() => {
+                  switchPanel('range');
+                  if (!hasSelection(mask)) change({ start: 'paint' });
+                  see('Overlay');
+                }}
+              >
+                Range
+              </button>
+              <button
                 title="Paint (B)"
                 aria-pressed={!pan && panel === 'brush' && tool === 'paint'}
                 onClick={() => select('paint')}
@@ -584,7 +660,14 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
                 Erase
               </button>
             </div>
-            {subjects ? (
+            {ranges ? (
+              <SpatialTools
+                pixels={input}
+                luma={mask.luma}
+                gradient={mask.gradient}
+                tune={tuneRange}
+              />
+            ) : subjects ? (
               <SubjectTools
                 shape={mask.subject}
                 find={label => void finder.find(label, setSubject, warn)}
@@ -715,7 +798,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
             <button
               className="hx-mask-animate"
               ref={animateButton}
-              disabled={finding || !hasMark || !!live || busy || !!error}
+              disabled={finding || !hasMark || !!live || !!placing || busy || !!error}
               onClick={() => {
                 const layers = recipe.layers.slice();
                 layers[index] = { ...layer, mask };
@@ -726,19 +809,21 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
               {mask.motion ? 'Edit motion' : 'Animate mask'}
             </button>
             <p className="hx-mask-keys">
-              {subjects
-                ? mask.subject && local
-                  ? 'Saved shapes stay in place. Use Find again to fit a new photo.'
-                  : 'Colors and strokes stay editable when you change a subject.'
-                : picking
-                  ? 'Input shows the photo before this effect. Result shows the whole stack.'
-                  : 'I picks a color. B paints and E erases. Use [ and ] to resize the brush.'}
+              {ranges
+                ? 'The range limits subjects and sampled colors. Paint or erase to refine the result.'
+                : subjects
+                  ? mask.subject && local
+                    ? 'Saved shapes stay in place. Use Find again to fit a new photo.'
+                    : 'Colors and strokes stay editable when you change a subject.'
+                  : picking
+                    ? 'Input shows the photo before this effect. Result shows the whole stack.'
+                    : 'I picks a color. B paints and E erases. Use [ and ] to resize the brush.'}
             </p>
           </div>
         </div>
         <footer>
           <p role="status" className={error || warning ? 'hx-mask-warn' : ''}>
-            {error || warning || (busy ? 'Updating preview…' : hint)}
+            {error || warning || (busy ? 'Updating preview…' : maskHint())}
           </p>
           <div>
             {layer.mask && (
@@ -749,7 +834,9 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
             <button onClick={close}>Cancel</button>
             <button
               className="hx-mask-save"
-              disabled={finding || !!error || busy || !!live || !hasMark || !state.past.length}
+              disabled={
+                finding || !!error || busy || !!live || !!placing || !hasMark || !state.past.length
+              }
               onClick={() => apply(mask)}
             >
               Apply mask

@@ -124,6 +124,8 @@ Start with user-initiated import and export of favorite recipes, including optio
 
 Compare current slot-based Pairings with a short list informed by clipped highlights, dominant colors and texture. Use the actual image locally. Show a reason such as “Adds grain without replacing the grade.” Measure how often a suggestion survives the next three edits and whether the user saves it. In a private dry run, score choices manually. Do not infer visual quality from Origami wiring frequencies or send photos to a model.
 
+**Still photography is the current priority.** [Print room](print-room.md) implements direct comparison, linked controls, five new processes and selective edits. A pin keeps the photographer’s choice available without learning a preference from a click. Verify each round on real originals, compare reopened recipes at equal dimensions and inspect the final full-size prints. Keep the existing motion work below as history.
+
 ### 28. Extend motion where it changes the outcome
 
 **Implemented locally for layer masks.** [Select colors, protect edges and move a mask](selection-motion.md) on a single photograph. A saved path changes which pixels receive the layer. The selected frame and its settings stay editable. The [verification recipe](../.agents/skills/verify-imhax/features/selections.md) covers layer inputs, motion and the local assistant. The next comparison is the same selection on a second photograph with different lighting.

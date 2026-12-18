@@ -6,6 +6,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import {
+  PRINT_EFFECTS,
+  PRINT_CATALOG,
+  printRecipe,
   BLENDS,
   TONES,
   MOODS,
@@ -90,6 +93,7 @@ tool(
   'List effect IDs, named looks and moods. Legacy effects are hidden in Studio.',
   {},
   () => ({
+    prints: PRINT_CATALOG.map(({ id, name, controls }) => ({ id, name, controls })),
     blends: BLENDS,
     tones: TONES,
     effects: Object.entries(effectsConfig).map(([effectId, { label, category }]) => ({
@@ -220,7 +224,7 @@ const duration = z.int().min(1).max(4).optional();
 
 tool(
   'select_subject',
-  'Find a subject on the original local image using the offline SAM 3 model. Replaces only the selected layer’s subject shape, keeping strokes, colors, inversion and motion. Returns an editable recipe. Requires locally installed model weights.',
+  'Find a subject with local SAM 3, or select relative depth with Depth Anything V2 Small using the exact label Depth near, Depth middle or Depth far. Replaces only the selected layer’s subject shape, keeping strokes, colors, inversion and motion. Returns an editable recipe. Requires locally installed model weights.',
   {
     source: filename,
     recipe: recipeInput,
@@ -384,6 +388,38 @@ tool(
   async ({ recipe, ...args }, extra) =>
     render({ ...args, recipe: await readRecipe(recipe) }, extra),
   true
+);
+
+tool(
+  'print_recipe',
+  'Build a still print as ordinary editable layers. Omit printId to list all treatments. Controls first and second run from 0 to 100 and default to 50. A supplied recipe is preserved below the new layers. Use the returned name and recipe with render_sheet.',
+  {
+    printId: id.optional(),
+    first: z.int().min(0).max(100).optional(),
+    second: z.int().min(0).max(100).optional(),
+    recipe: recipeInput.optional(),
+    finish: z
+      .strictObject({ effectId: z.enum(PRINT_EFFECTS), blend: z.enum(BLENDS), opacity: amount })
+      .optional(),
+  },
+  async ({ printId, recipe, ...settings }) => {
+    if (!printId)
+      return {
+        prints: PRINT_CATALOG.map(({ id, name, description, controls }) => ({
+          id,
+          name,
+          description,
+          controls,
+        })),
+        finishes: PRINT_EFFECTS,
+      };
+    const print = PRINT_CATALOG.find(item => item.id === printId);
+    if (!print) throw new Error('Unknown print.');
+    return {
+      name: print.name,
+      recipe: printRecipe(print.id, settings, recipe ? await readRecipe(recipe) : undefined),
+    };
+  }
 );
 
 tool(

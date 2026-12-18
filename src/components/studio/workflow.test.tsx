@@ -356,6 +356,49 @@ async function maskedPixel(x: number, y: number, expected: number[]) {
   });
 }
 
+test('tone sampling and a focus mask can be tuned, undone and reopened without losing manual work', async () => {
+  load(file(negative));
+  await pixels(inverted);
+  click('Paint mask on Invert');
+  await maskedPixel(12, 12, original);
+  brushControl('Range');
+  change('Luminosity', 'Highlights');
+  await maskedPixel(24, 16, original);
+  brushKey('Enter');
+  await maskedPixel(24, 16, inverted);
+  expect(screen.getByLabelText('Low tone')).toHaveValue('15');
+  expect(screen.getByLabelText('High tone')).toHaveValue('29');
+  change('Gradient', 'radial');
+  const radius = screen.getByLabelText('Gradient radius');
+  fireEvent.pointerDown(radius);
+  change('Gradient radius', '25');
+  change('Gradient radius', '10');
+  fireEvent.pointerUp(radius);
+  await maskedPixel(24, 16, inverted);
+  await maskedPixel(18, 16, original);
+  brushControl('Undo stroke');
+  await maskedPixel(18, 16, inverted);
+  expect(radius).toHaveValue('42');
+  brushControl('Redo stroke');
+  brushControl('Color');
+  brushControl('Sample #243870');
+  brushControl('Remove sample #243870');
+  await maskedPixel(24, 16, inverted);
+  await maskedPixel(12, 12, original);
+  brushControl('Apply mask');
+  await pixels(original);
+  click('Edit mask on Invert');
+  await maskedPixel(24, 16, inverted);
+  expect(screen.getByLabelText('Gradient')).toHaveValue('radial');
+  expect(screen.getByLabelText('Gradient radius')).toHaveValue('10');
+  expect(screen.getByLabelText('Luminosity')).toHaveValue('Custom');
+  brushControl('Erase');
+  brushKey('Enter');
+  await maskedPixel(24, 16, original);
+  brushControl('Undo stroke');
+  await maskedPixel(24, 16, inverted);
+}, 10000);
+
 test('a sampled layer stays editable through an erase, a cancelled animation and one applied move', async () => {
   load(file(negative));
   await pixels(inverted);

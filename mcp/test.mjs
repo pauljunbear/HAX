@@ -1190,3 +1190,44 @@ test('stopping a subject search before a missing Python executable starts keeps 
   );
   assert.equal(child.status, 0, child.signal ?? child.stderr);
 });
+
+test('Print Room recipes support finishing, gradients and tonal restrictions', async () => {
+  const { prints, finishes } = await call('print_recipe');
+  assert.equal(prints.length, 13);
+  assert.equal(finishes.length, 5);
+  for (const { id } of prints) {
+    const { recipe } = await call('print_recipe', { printId: id });
+    assert.deepEqual((await call('validate_recipe', { recipe })).recipe, recipe);
+  }
+  const mask = {
+    strokes: [],
+    inverted: false,
+    luma: { low: 0.21, high: 0.78, feather: 0.1 },
+    gradient: { kind: 'band', x: 0.2, y: 0.3, radius: 0.3, angle: -28, feather: 0.7 },
+  };
+  const { recipe } = await call('print_recipe', {
+    printId: 'flame',
+    first: 5,
+    second: 70,
+    recipe: { version: 1, layers: [{ effectId: 'invert', mask, locked: true }] },
+    finish: { effectId: 'linocut', blend: 'multiply', opacity: 0.45 },
+  });
+  assert.equal(recipe.layers.length, 4);
+  assert.equal(recipe.layers[0].locked, true);
+  assert.deepEqual(recipe.layers[0].mask, mask);
+  assert.equal(recipe.layers[3].blend, 'multiply');
+  await fails('print_recipe', { printId: 'unknown' }, /unknown print/i);
+  await fails('print_recipe', { printId: 'violet', first: 101 }, /invalid/i);
+  await fails(
+    'validate_recipe',
+    {
+      recipe: {
+        version: 1,
+        layers: [
+          { effectId: 'invert', mask: { ...mask, luma: { low: 0.8, high: 0.7, feather: 0 } } },
+        ],
+      },
+    },
+    /low tone/i
+  );
+});
