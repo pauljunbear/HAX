@@ -4,6 +4,24 @@ import { PrefixRenderCache } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
 import type { RenderWorkerClient } from '@/lib/effects/workerClient';
 
+export function isPhoto(file: File) {
+  return /^image\/(jpeg|png|webp|gif|avif|bmp)$/i.test(file.type);
+}
+
+export function loadImage(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  return new Promise((resolve, reject) => {
+    img.onload = () => {
+      const pixels = img.naturalWidth * img.naturalHeight;
+      if (!pixels) reject(new Error('The photo is empty.'));
+      else if (pixels > 48000000) reject(new Error('Use an image under 48 megapixels.'));
+      else resolve(img);
+    };
+    img.onerror = () => reject(new Error('Could not read the photo. Open a JPEG, PNG or WebP.'));
+    img.src = url;
+  });
+}
+
 export function raster(image: HTMLImageElement, edge: number) {
   const canvas = document.createElement('canvas');
   const scale = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
@@ -11,9 +29,13 @@ export function raster(image: HTMLImageElement, edge: number) {
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas is unavailable.');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  try {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  } finally {
+    canvas.width = 0;
+  }
 }
 
 export function draw(canvas: HTMLCanvasElement, frame: ImageData) {
@@ -86,6 +108,33 @@ export async function exportFrame(
   format: 'jpeg' | 'png',
   name: string
 ) {
+  const blob = await encodePhoto(image, recipe, format);
+  download(blob, name + '.' + (format === 'jpeg' ? 'jpg' : format));
+}
+
+export async function encodePhoto(
+  image: HTMLImageElement,
+  recipe: Recipe,
+  format: 'jpeg' | 'png',
+  signal?: AbortSignal
+) {
+  const source = await renderPhoto(image, recipe, signal);
+  const canvas = document.createElement('canvas');
+  try {
+    draw(canvas, source);
+    const blob = await new Promise<Blob | null>(resolve =>
+      canvas.toBlob(resolve, 'image/' + format, 0.95)
+    );
+    if (!blob?.size || blob.type !== 'image/' + format)
+      throw new Error('Export failed. Try a smaller source.');
+    return blob;
+  } finally {
+    canvas.width = 0;
+  }
+}
+
+export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   let source = raster(image, Infinity);
   let worker: RenderWorkerClient | undefined;
   try {
@@ -94,23 +143,22 @@ export async function exportFrame(
   } catch {
     // A browser may block worker chunks. The shared single-pass renderer also runs locally.
   }
+  signal?.throwIfAborted();
   if (worker) {
+    const abort = () => worker.terminate();
+    signal?.addEventListener('abort', abort, { once: true });
     try {
       source = await worker.exportFrame(source, recipe);
     } catch (error) {
+      signal?.throwIfAborted();
       if (!worker.isBroken() && source.data.byteLength === 0) throw error;
       source = raster(image, Infinity);
       await renderFullFrame(source, recipe);
     } finally {
+      signal?.removeEventListener('abort', abort);
       worker.terminate();
     }
   } else await renderFullFrame(source, recipe);
-  const { width, height } = source;
-  const canvas = document.createElement('canvas');
-  draw(canvas, source);
-  const blob = await new Promise<Blob | null>(resolve =>
-    canvas.toBlob(resolve, 'image/' + format, 0.95)
-  );
-  if (!blob || !width || !height) throw new Error('Export failed. Try a smaller source.');
-  download(blob, name + '.' + (format === 'jpeg' ? 'jpg' : format));
+  signal?.throwIfAborted();
+  return source;
 }

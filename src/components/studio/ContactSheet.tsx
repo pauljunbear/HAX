@@ -1,0 +1,584 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Grid2X2,
+  ImagePlus,
+  Plus,
+  RotateCcw,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { LOOKS } from '@/lib/looks/looks';
+import { parseRecipe, type Recipe } from '@/lib/recipe';
+import type { SavedLook } from './savedLooks';
+import { initial, type Edit } from './document';
+import { draw, blend, download } from './surface';
+import { Range } from './Controls';
+import { withPhoto, exportSheet } from './sheetExport';
+import {
+  adjust,
+  emptySheet,
+  MAX_PHOTOS,
+  proofPrint,
+  removePhoto,
+  selectedFrames,
+  type Preview,
+  type Sheet,
+} from './sheet';
+import { useSheetPreviews } from './useSheetPreviews';
+import Stage from './Stage';
+
+import { SheetLooks, studies } from './Library';
+
+function Miniature({ preview, mix }: { preview: Preview; mix: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    draw(ref.current!, blend(preview.source, preview.pixels, mix));
+  }, [preview, mix]);
+  return <canvas ref={ref} aria-hidden="true" />;
+}
+
+function Detail({
+  file,
+  recipe,
+  onError,
+}: {
+  file: File;
+  recipe: Recipe;
+  onError: (text: string) => void;
+}) {
+  const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void withPhoto(file, async image => {
+      if (live) setPhoto(image);
+    }).catch(() => {
+      if (live) onError('Could not open this frame.');
+    });
+    return () => {
+      live = false;
+    };
+  }, [file, onError]);
+  return <Stage image={photo} recipe={recipe} held={held} setHeld={setHeld} onError={onError} />;
+}
+
+type Props = {
+  edit: Edit;
+  apply: (next: Edit) => void;
+  undo: () => void;
+  canUndo: boolean;
+  looks: SavedLook[];
+  sheet: Sheet;
+  change: (value: Sheet) => void;
+  close: () => void;
+  onEditPhoto: (file: File) => void;
+  activeFile: File | null;
+  initialError: string;
+};
+
+export default function ContactSheet({
+  sheet,
+  change,
+  edit,
+  looks,
+  apply,
+  undo,
+  canUndo,
+  close,
+  activeFile,
+  initialError,
+  onEditPhoto,
+}: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const [message, setMessage] = useState(initialError);
+  const [detail, setDetail] = useState<File | null>(null);
+  const [originals, setOriginals] = useState(false);
+  const [clear, setClear] = useState(false);
+  const [format, setFormat] = useState<'jpeg' | 'png' | 'proof'>('jpeg');
+  const [progress, setProgress] = useState<number | null>(null);
+  const { files, settings } = sheet;
+  const { recipe } = edit;
+  const { preview, source } = useSheetPreviews(files, recipe.layers);
+  const selected = selectedFrames(sheet, recipe);
+  const working = progress !== null;
+  const ready =
+    selected.length > 0 && selected.every(({ file }) => typeof preview(file) === 'object');
+  const index = detail ? files.indexOf(detail) : -1;
+  const navigable = files.some(f => f !== detail && typeof preview(f) === 'object');
+  const completed = files.filter(file => preview(file) !== undefined).length;
+  const custom = files.filter(file => settings.get(file)?.mix !== undefined).length;
+  const grid = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => {
+      controller.current?.abort();
+      el.close();
+    };
+  }, []);
+  function leaveDetail() {
+    setDetail(null);
+    setMessage('');
+    requestAnimationFrame(() =>
+      grid.current?.querySelectorAll<HTMLButtonElement>('.hx-miniature')[index]?.focus()
+    );
+  }
+  function exit() {
+    if (working) controller.current?.abort();
+    else if (detail) leaveDetail();
+    else if (clear) setClear(false);
+    else close();
+  }
+  function add(incoming: File[]) {
+    if (!incoming.length || working) return;
+    if (files.length + incoming.length > MAX_PHOTOS) {
+      setMessage(
+        'Choose up to ' +
+          (MAX_PHOTOS - files.length) +
+          ' more photos. The sheet holds ' +
+          MAX_PHOTOS +
+          '.'
+      );
+      return;
+    }
+    setMessage('');
+    setClear(false);
+    setDetail(null);
+    change({ ...sheet, files: [...files, ...incoming] });
+  }
+  function choose(id: string) {
+    const saved = looks.find(l => 'saved:' + l.id === id);
+    const look = LOOKS.find(l => l.id === id);
+    if (saved) apply(initial(saved.versions[0], saved.name));
+    else if (look) apply(initial(parseRecipe({ version: 1, layers: look.layers }), look.name));
+    setOriginals(false);
+    setMessage('');
+  }
+  function navigate(by: number) {
+    for (let step = 1; step < files.length; step++) {
+      const next = files[(index + step * by + files.length) % files.length];
+      if (typeof preview(next) === 'object') {
+        setMessage('');
+        setDetail(next);
+        return;
+      }
+    }
+  }
+  async function save() {
+    if (!ready || controller.current) return;
+    const job = new AbortController();
+    controller.current = job;
+    setProgress(0);
+    setMessage('');
+    try {
+      const print = format === 'proof';
+      const data = print
+        ? await proofPrint(edit.name, selected, job.signal, setProgress)
+        : await exportSheet(selected, format, job.signal, setProgress);
+      job.signal.throwIfAborted();
+      download(data, print ? 'imhax-contact-sheet.jpg' : 'imhax-photos.zip');
+      setMessage(print ? 'Contact sheet ready.' : 'Photos and editable recipes exported.');
+    } catch (e) {
+      setMessage(
+        job.signal.aborted
+          ? 'Export canceled.'
+          : e instanceof Error
+            ? e.message
+            : 'Could not export photos.'
+      );
+    } finally {
+      controller.current = null;
+      setProgress(null);
+    }
+  }
+  function strength(file: File, i: number) {
+    const override = settings.get(file)?.mix;
+    const mix = override ?? recipe.mix;
+    return (
+      <div className="hx-row hx-strength">
+        {detail === file && <span>This photo</span>}
+        <Range
+          label={'Mix for frame ' + (i + 1)}
+          value={mix}
+          text={Math.round(mix * 100) + '%'}
+          change={value => {
+            change(adjust(sheet, file, { mix: value }));
+            setOriginals(false);
+          }}
+        />
+        <output>{Math.round(mix * 100)}%</output>
+        <button
+          title="Follow the shared mix"
+          aria-label={'Reset mix for frame ' + (i + 1)}
+          disabled={override === undefined}
+          onClick={() => {
+            setOriginals(false);
+            change(adjust(sheet, file, { mix: undefined }));
+          }}
+        >
+          <RotateCcw />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <dialog
+      className="hx-sheet"
+      ref={dialog}
+      aria-label="Contact sheet"
+      onDragOver={e => {
+        e.stopPropagation();
+        e.preventDefault();
+      }}
+      onDrop={e => {
+        e.stopPropagation();
+        e.preventDefault();
+        add(Array.from(e.dataTransfer.files));
+      }}
+      onCancel={e => {
+        e.preventDefault();
+        exit();
+      }}
+      onKeyDown={e => {
+        if (
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLSelectElement ||
+          working
+        )
+          return;
+        if (detail && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          navigate(e.key === 'ArrowLeft' ? -1 : 1);
+        }
+      }}
+    >
+      <div className={detail ? 'hx-sheet-bar hx-detail-bar' : 'hx-sheet-bar'}>
+        <button
+          ref={back}
+          disabled={working}
+          onClick={exit}
+          aria-label={detail ? 'Back to sheet' : 'Back to editor'}
+        >
+          <ArrowLeft />
+          {detail ? 'Sheet' : 'Editor'}
+        </button>
+        <h2>{detail ? detail.name : 'Contact sheet'}</h2>
+        {detail ? (
+          <>
+            <button
+              disabled={working}
+              onClick={() => onEditPhoto(detail)}
+              title="Use this photo in the editor to adjust the shared look"
+            >
+              Edit shared look
+            </button>
+            <button
+              disabled={working || !navigable}
+              aria-label="Previous frame"
+              onClick={() => navigate(-1)}
+            >
+              <ChevronLeft />
+            </button>
+            <small>
+              {index + 1} / {files.length}
+            </small>
+            <button
+              disabled={working || !navigable}
+              aria-label="Next frame"
+              onClick={() => navigate(1)}
+            >
+              <ChevronRight />
+            </button>
+          </>
+        ) : (
+          <>
+            <input
+              ref={input}
+              multiple
+              hidden
+              type="file"
+              accept="image/*"
+              aria-label="Add photos to sheet"
+              onChange={e => {
+                add(Array.from(e.target.files ?? []));
+                e.target.value = '';
+              }}
+            />
+            {!!files.length && (
+              <>
+                <button
+                  disabled={working}
+                  aria-pressed={originals}
+                  onClick={() => setOriginals(!originals)}
+                >
+                  <Eye />
+                  Originals
+                </button>
+                <button
+                  disabled={working || files.length >= MAX_PHOTOS}
+                  onClick={() => input.current?.click()}
+                >
+                  <Plus />
+                  Add photos
+                </button>
+              </>
+            )}
+          </>
+        )}
+      </div>
+      <fieldset className="hx-sheet-body" disabled={working}>
+        {!files.length ? (
+          <div className="hx-start-sheet">
+            <ImagePlus />
+            <h3>Try one look across a shoot</h3>
+            <p>
+              Drop up to {MAX_PHOTOS} photos here. Photos stay on your device. Reloading clears the
+              sheet.
+            </p>
+            <button className="hx-primary" onClick={() => input.current?.click()}>
+              Choose photos
+            </button>
+            {activeFile && (
+              <button onClick={() => add([activeFile])}>Start with the open photo</button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className={detail ? 'hx-sheet-tools hx-detail-tools' : 'hx-sheet-tools'}>
+              <select value="" aria-label="Sheet look" onChange={e => choose(e.target.value)}>
+                <option value="" disabled>
+                  {edit.name}
+                </option>
+                {!!looks.length && (
+                  <optgroup label="My looks">
+                    {looks.map(l => (
+                      <option key={l.id} value={'saved:' + l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Start here">
+                  {Array.from(studies).map(([id, hint]) => (
+                    <option key={id} value={id}>
+                      {LOOKS.find(l => l.id === id)?.name} / {hint}
+                    </option>
+                  ))}
+                </optgroup>
+                {['Looks', 'Mixes'].map(group => (
+                  <optgroup key={group} label={group}>
+                    {LOOKS.filter(
+                      l => !studies.has(l.id) && l.id.startsWith('mix-') === (group === 'Mixes')
+                    ).map(l => (
+                      <option key={l.id} value={l.id}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+              <button
+                disabled={!canUndo}
+                onClick={() => {
+                  setOriginals(false);
+                  undo();
+                }}
+                aria-label="Undo shared edit"
+                title="Undo the last shared edit"
+              >
+                <Undo2 />
+              </button>
+              <div className="hx-row hx-shared">
+                {detail ? 'All photos' : 'Mix'}
+                <Range
+                  label="Shared mix"
+                  value={recipe.mix}
+                  change={mix => {
+                    apply({ ...edit, recipe: { ...recipe, mix } });
+                    setOriginals(false);
+                  }}
+                />
+                <output>{Math.round(recipe.mix * 100)}%</output>
+              </div>
+              {!!custom && (
+                <button
+                  onClick={() => {
+                    const next = new Map(settings);
+                    next.forEach((value, file) => next.set(file, { excluded: value.excluded }));
+                    change({ ...sheet, settings: next });
+                  }}
+                >
+                  Reset {custom} {custom === 1 ? 'mix' : 'mixes'}
+                </button>
+              )}
+              {!detail && (
+                <div className="hx-pick">
+                  <button
+                    onClick={() => {
+                      const next = new Map(settings);
+                      files.forEach(file =>
+                        next.set(file, {
+                          ...next.get(file),
+                          excluded: selected.length === files.length,
+                        })
+                      );
+                      change({ ...sheet, settings: next });
+                    }}
+                  >
+                    {selected.length === files.length ? 'Select none' : 'Select all'}
+                  </button>
+                  <button onClick={() => setClear(!clear)}>Clear sheet</button>
+                </div>
+              )}
+            </div>
+            {clear && (
+              <div className="hx-row hx-clear">
+                <span>Remove all photos and frame edits from this sheet?</span>
+                <button onClick={() => setClear(false)}>Cancel</button>
+                <button
+                  className="hx-primary"
+                  onClick={() => {
+                    change(emptySheet());
+                    setClear(false);
+                    setMessage('');
+                  }}
+                >
+                  Remove all
+                </button>
+              </div>
+            )}
+            {detail && (
+              <div className="hx-detail-view">
+                <Detail
+                  key={index}
+                  file={detail}
+                  recipe={{ ...recipe, mix: settings.get(detail)?.mix ?? recipe.mix }}
+                  onError={setMessage}
+                />
+                {strength(detail, index)}
+              </div>
+            )}
+            <div
+              className="hx-sheet-grid"
+              ref={grid}
+              hidden={!!detail}
+              aria-busy={completed !== files.length}
+            >
+              {files.map((file, i) => {
+                const result = preview(file);
+                const options = settings.get(file);
+                const included = !options?.excluded;
+                return (
+                  <div className={'hx-shot' + (included ? '' : ' hx-omitted')} key={i}>
+                    <div className="hx-row hx-frame">
+                      <button
+                        aria-label={'Include frame ' + (i + 1)}
+                        aria-pressed={included}
+                        onClick={() => change(adjust(sheet, file, { excluded: included }))}
+                      >
+                        <span>{included && <Check />}</span>
+                        {String(i + 1).padStart(2, '0')}
+                      </button>
+                      <span title={file.name}>{file.name}</span>
+                      <button
+                        aria-label={'Remove frame ' + (i + 1)}
+                        title="Remove from sheet"
+                        onClick={() => change(removePhoto(sheet, file))}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    <button
+                      className="hx-miniature"
+                      disabled={typeof result !== 'object'}
+                      aria-label={'Inspect frame ' + (i + 1)}
+                      onClick={() => {
+                        setOriginals(false);
+                        setMessage('');
+                        setDetail(file);
+                        setClear(false);
+                        requestAnimationFrame(() => back.current?.focus());
+                      }}
+                    >
+                      {!result ? (
+                        'Rendering…'
+                      ) : typeof result === 'string' ? (
+                        result
+                      ) : (
+                        <Miniature
+                          preview={result}
+                          mix={originals ? 0 : (options?.mix ?? recipe.mix)}
+                        />
+                      )}
+                    </button>
+                    {strength(file, i)}
+                  </div>
+                );
+              })}
+            </div>
+            {!detail && <SheetLooks source={source} edit={edit} choose={choose} />}
+          </>
+        )}
+      </fieldset>
+      {message && (
+        <div role="status" className="hx-sheet-message">
+          {message}
+          <button aria-label="Dismiss message" onClick={() => setMessage('')}>
+            <X />
+          </button>
+        </div>
+      )}
+      {!!files.length && (
+        <div className="hx-sheet-bottom">
+          <span>
+            <Grid2X2 />
+            {selected.length} of {files.length} selected
+          </span>
+          {working ? (
+            <>
+              <progress value={progress ?? 0} max={selected.length} />
+              <span role="status">
+                Exporting {progress} / {selected.length}
+              </span>
+              <button onClick={() => controller.current?.abort()}>Cancel export</button>
+            </>
+          ) : (
+            <>
+              <p>
+                {completed < files.length
+                  ? 'Rendering ' + completed + ' / ' + files.length
+                  : selected.length && !ready
+                    ? 'Remove or deselect unreadable frames.'
+                    : originals
+                      ? 'Viewing originals. Export uses your edits.'
+                      : format === 'proof'
+                        ? 'One JPEG from the full-size edits'
+                        : 'Full size with editable recipes'}
+              </p>
+              <select
+                aria-label="Sheet format"
+                value={format}
+                onChange={e => setFormat(e.target.value as typeof format)}
+              >
+                <option value="jpeg">JPEG + JSON</option>
+                <option value="png">PNG + JSON</option>
+                <option value="proof">Contact sheet</option>
+              </select>
+              <button className="hx-primary" disabled={!ready} onClick={() => void save()}>
+                {format === 'proof' ? 'Save sheet' : 'Export ZIP'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </dialog>
+  );
+}

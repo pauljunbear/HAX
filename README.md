@@ -2,6 +2,7 @@
 
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
+- [Save a look and edit a shoot](docs/shoot.md)
 - [Audit and measurements](docs/studio-audit.md)
 - [Implementation and release plan](docs/studio-plan.md)
 - [Every filter, setting, stock and mix](docs/filter-catalog.md)
@@ -16,6 +17,14 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 4. Hold **Space** for the original, drag **Split**, or click **Inspect** and move the point with the arrow keys to see what each layer did. Undo and redo with Cmd/Ctrl-Z and Shift-Cmd/Ctrl-Z. A completed slider drag is one edit.
 5. Bookmark the version. Try **Night bus**, then use **Swap** to compare. In **Loop**, choose your saved version as the start, set the duration and scrub through. Save a GIF or an Origami kit.
 6. **Export → PNG** preserves the dimensions of your open photo. JPEG uses 95% quality. **Editable recipe** saves settings as JSON. To resume, open the photo, then open the JSON. Download your work before leaving. History and the bookmark belong to this session.
+
+## Carry a look through a shoot
+
+Choose **Save** beside the look name or press Command/Ctrl-S. Give it a name. **My looks** previews your saved edits on the current image. Select one to apply it, then use Undo to step back. **Manage looks** lets you rename a look, save a new version, revisit earlier versions, delete a look or back up the collection. A backup restores into the current collection. Duplicate entries are skipped and conflicting names get a numbered suffix. Download a backup before clearing site data, switching browsers or leaving a private window. Settings live in the current browser and site. Photos never enter the backup.
+
+Use **Sheet** or drop several photos onto Studio. The sheet holds up to 30 local photos until reload. Pick a look, compare originals, then click any frame to inspect it or use its photo to edit the shared layers in Studio. Arrow keys move between readable frames. Escape returns to the grid. The shared look and mix also change in the editor. Each frame can have its own mix. The reset arrow makes that frame follow the shared mix again.
+
+Uncheck any photos to leave them out. Choose **Contact sheet** to save one JPEG, or **PNG + JSON** or **JPEG + JSON** to download a ZIP of selected photos and their editable settings. Numbers pair each output with its settings. The small previews favor speed. For the contact print, imHAX renders each selected edit at source size before fitting it onto the page. Cancel stops the export without downloading a partial archive.
 
 ## What changes when you click
 
@@ -46,6 +55,8 @@ npm run review -- "$HOME/Pictures/imhax-studies"
 ```
 
 Open [the gallery](http://127.0.0.1:4317/examples/). Click a step of a look to open just that stage in Studio. The review process binds to loopback. Keep the folder out of the app's public directory. Stop the process with Ctrl-C.
+
+To enable a private demonstration, pass a second directory containing ten JPEG copies named `01.jpg` through `10.jpg` after the gallery directory. The review server accepts only those names under `/examples/shoot/`. Open [the ten-photo sheet](http://127.0.0.1:4317/?example=mix-signal-red&sheet=study). Keep both directories outside the repository.
 
 ### Connect Origami Studio
 

@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Search, ChevronsDown, ChevronsUp } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Plus,
+  FolderHeart,
+  ChevronsDown,
+  ChevronsUp,
+} from 'lucide-react';
 import { changes, variantNames } from '@/lib/presets';
 import { effectsConfig } from '@/lib/effects';
 import { effectCategories, getAllEffects } from '@/lib/effects/categories';
@@ -9,10 +17,19 @@ import { labelFor } from './Controls';
 import { pairings, type Edit } from './document';
 import { blend, draw, raster, Session } from './surface';
 
+import type { SavedLook } from './savedLooks';
+
 const all = getAllEffects();
-const tabs = ['Looks', 'Mixes', 'Effects', 'Film', 'Pairings'] as const;
+const tabs = ['Looks', 'My looks', 'Mixes', 'Effects', 'Film', 'Pairings'] as const;
 type Tab = (typeof tabs)[number];
-type Choice = { id: string; title: string; hint: string; layers: RecipeLayer[]; replace: boolean };
+type Choice = {
+  id: string;
+  title: string;
+  hint: string;
+  mix?: number;
+  layers: RecipeLayer[];
+  replace: boolean;
+};
 const looks = LOOKS.map(l => ({
   id: l.id,
   title: l.name,
@@ -41,22 +58,26 @@ class Thumbnails {
   private cache = new Map<string, ImageData>();
   private session: Session;
   private stopped = false;
-  constructor(image: HTMLImageElement) {
-    this.session = new Session(raster(image, 216));
+  constructor(image: HTMLImageElement | ImageData) {
+    this.session = new Session(image instanceof ImageData ? image : raster(image, 216));
   }
   show(choice: Choice, canvas: HTMLCanvasElement, base?: Recipe) {
     let cancelled = false;
     this.queue = this.queue
       .then(async () => {
         if (cancelled || this.stopped) return;
-        const key = base ? JSON.stringify([base.mix, base.layers, choice.id]) : choice.id;
+        const key = base
+          ? JSON.stringify([base.mix, base.layers, choice.id])
+          : choice.mix !== undefined
+            ? JSON.stringify([choice.id, choice.mix, choice.layers])
+            : choice.id;
         let frame = this.cache.get(key);
         if (!frame) {
           const result = await this.session.render(
             base ? [...base.layers, ...choice.layers] : choice.layers
           );
           if (this.stopped) return;
-          frame = blend(this.session.source, result.data, base?.mix ?? 1);
+          frame = blend(this.session.source, result.data, base?.mix ?? choice.mix ?? 1);
           if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value!);
           this.cache.set(key, frame);
         }
@@ -82,7 +103,9 @@ function Tile({
   base,
   apply,
   selected,
+  caption,
 }: {
+  caption?: string;
   choice: Choice;
   thumbs: Thumbnails | null;
   base?: Recipe;
@@ -135,6 +158,7 @@ function Tile({
     >
       <canvas ref={ref} aria-hidden="true" />
       <span>{choice.title}</span>
+      {caption && <small>{caption}</small>}
     </button>
   );
 }
@@ -144,7 +168,11 @@ export default function Library({
   image,
   apply,
   startEffects,
+  saved,
+  manage,
 }: {
+  saved: SavedLook[];
+  manage: () => void;
   edit: Edit;
   image: HTMLImageElement | null;
   apply: (choice: Choice) => void;
@@ -175,7 +203,16 @@ export default function Library({
       library?.close();
     };
   }, [image]);
-  const options = useMemo(() => {
+  const options = useMemo<Choice[]>(() => {
+    if (tab === 'My looks')
+      return saved.map(({ id, name, versions }) => ({
+        id,
+        title: name,
+        hint: name + ' / ' + versions.length + ' versions',
+        layers: versions[0].layers,
+        mix: versions[0].mix,
+        replace: true,
+      }));
     if (tab === 'Film') return film;
     if (tab === 'Looks' || tab === 'Mixes')
       return looks.filter(l => l.id.startsWith('mix-') === (tab === 'Mixes'));
@@ -186,7 +223,7 @@ export default function Library({
     return category === 'All'
       ? effects
       : effects.filter(e => effectCategories[category].effects.includes(e.id));
-  }, [category, edit, tab]);
+  }, [category, edit, tab, saved]);
   const q = query.toLowerCase().trim();
   const matching = options.filter(o => (o.title + ' ' + o.hint).toLowerCase().includes(q));
   if (tab === 'Effects' && q) {
@@ -210,7 +247,7 @@ export default function Library({
   }, [tab, category, query]);
   useEffect(() => {
     const list = scroller.current;
-    if (!list || !expanded || !['Looks', 'Mixes'].includes(tab)) return;
+    if (!list || !expanded || !['Looks', 'My looks', 'Mixes'].includes(tab)) return;
     const selected = list.querySelector<HTMLElement>('[aria-pressed=true]');
     if (selected) list.scrollLeft = Math.max(0, selected.offsetLeft - list.offsetLeft - 18);
   }, [tab, expanded, edit.name]);
@@ -286,6 +323,12 @@ export default function Library({
       </div>
       {expanded && (
         <div className="hx-filmstrip" ref={scroller}>
+          {tab === 'My looks' && (
+            <button className="hx-manage" onClick={manage}>
+              {saved.length ? <FolderHeart /> : <Plus />}
+              {saved.length ? 'Manage looks' : 'Save or restore'}
+            </button>
+          )}
           {matching.map(o => (
             <Tile
               key={o.id}
@@ -294,7 +337,10 @@ export default function Library({
               base={o.replace ? undefined : edit.recipe}
               selected={
                 o.replace
-                  ? edit.name === o.title
+                  ? edit.name === o.title &&
+                    (o.mix === undefined ||
+                      (o.mix === edit.recipe.mix &&
+                        JSON.stringify(o.layers) === JSON.stringify(edit.recipe.layers)))
                   : edit.recipe.layers.some(
                       l =>
                         l.effectId === o.layers[0].effectId &&
@@ -304,7 +350,7 @@ export default function Library({
               apply={() => apply(o)}
             />
           ))}
-          {matching.length === 0 && (
+          {matching.length === 0 && (tab !== 'My looks' || !!query) && (
             <p>
               {query
                 ? 'No matches in ' + tab.toLowerCase() + '.'
@@ -314,5 +360,50 @@ export default function Library({
         </div>
       )}
     </section>
+  );
+}
+
+export const studies = new Map([
+  ['portra-soft', 'Soft portraits'],
+  ['mix-signal-red', 'Graphic shapes'],
+  ['mix-blue-hour', 'Cool contrast'],
+  ['mix-shadow-ink', 'Blue shadows'],
+  ['mix-sun-print', 'Orange highlights'],
+]);
+
+const signatures = Array.from(studies.keys(), id => looks.find(look => look.id === id)!);
+
+export function SheetLooks({
+  source,
+  edit,
+  choose,
+}: {
+  source?: ImageData;
+  edit: Edit;
+  choose: (id: string) => void;
+}) {
+  const [thumbs, setThumbs] = useState<Thumbnails | null>(null);
+  useEffect(() => {
+    if (!source) return;
+    const library = new Thumbnails(source);
+    const handle = requestAnimationFrame(() => setThumbs(library));
+    return () => {
+      cancelAnimationFrame(handle);
+      library.close();
+    };
+  }, [source]);
+  return (
+    <div role="group" aria-label="Five looks on the first readable frame" className="hx-guides">
+      {signatures.map(choice => (
+        <Tile
+          key={choice.id}
+          choice={choice}
+          caption={studies.get(choice.id)}
+          thumbs={thumbs}
+          selected={edit.name === choice.title}
+          apply={() => choose(choice.id)}
+        />
+      ))}
+    </div>
   );
 }

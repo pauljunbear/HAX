@@ -32,6 +32,8 @@ Keep the main image large. Show real previews. Put controls beside their result.
 
 ### 16. Decide which looks deserve the first row
 
+**Local study ready.** The [shoot workflow](shoot.md) adds ten photos, five signature treatments and separate votes for whole frames and crops. Studio previews those treatments using the first readable frame in the sheet. The primary library order is unchanged pending human review.
+
 **Owner** Creative direction. **Effort** One short side-by-side session.
 
 Inspect Signal red, Shadow ink, Sun print, Blue hour and one quiet stock. Look at the cyclist, window edges, small type, highlights and deepest black. Hide the names during comparison. Record the best full image and the best detail separately. Save the exact JSON for every keeper. Do not reorder the whole library based on one photograph.
@@ -111,6 +113,8 @@ Resolve the MIT/ISC inconsistency before redistributing. Keep vendored notices a
 Move one cohesive group at a time out of the large effect file. Begin with point adjustments, then screens, film, geometry and simulation. Each family should own parameter definitions, input validation, activation rules, rendering and representative examples. Keep one public registry and static IDs. Move consumers and compare saved outputs before retiring the old path. Leave switch-only compatibility aliases and disabled 3D experiments isolated until a saved-file survey establishes their status.
 
 ### 26. Build a small personal library
+
+**Implemented locally.** My looks saves versioned settings and redraws previews on the current image. The [feature checks](../.agents/skills/verify-imhax/features/shoot.md) cover backup, restore, simultaneous edits and batch export. The original goal follows.
 
 Start with user-initiated import and export of favorite recipes, including optional preview thumbnails. Use new filenames and explicit duplicate handling. A saved recipe should remain useful without its source image. Add local persistence only with a clear restore and delete path. Test quota failure, private browsing and the same recipe on a very different image. Avoid accounts or cloud sync until people need the same edits across devices.
 

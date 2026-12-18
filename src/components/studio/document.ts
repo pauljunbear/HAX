@@ -80,6 +80,7 @@ export function moveLayer(edit: Edit, index: number, to: number): Edit {
 type Snapshot = { current: Edit; checkpoint: Edit | null };
 export type Timeline = Snapshot & { past: Snapshot[]; future: Snapshot[]; drag: Snapshot | null };
 type Action =
+  | { type: 'named'; name: string; recipe: Recipe }
   | { type: 'set' | 'reset'; value: Edit }
   | { type: 'select'; index: number }
   | { type: 'undo' | 'redo' | 'start' | 'end' | 'cancel' | 'bookmark' | 'swap' };
@@ -102,6 +103,10 @@ function commit(state: Timeline, next: Snapshot): Timeline {
 export function history(state: Timeline, action: Action): Timeline {
   const { past, current, future, drag, checkpoint } = state;
   switch (action.type) {
+    case 'named':
+      return current.recipe === action.recipe
+        ? { ...state, current: { ...current, name: action.name } }
+        : state;
     case 'reset':
       return timeline(action.value);
     case 'select':

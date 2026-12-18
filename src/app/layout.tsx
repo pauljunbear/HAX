@@ -2,7 +2,8 @@ import './globals.css';
 import '../styles/apple-colors.css';
 import '../styles/light-theme.css';
 import '../styles/hax-system.css';
-import '../styles/darkroom.css'; // void darkroom skin — imported last so it wins
+import '../styles/darkroom.css';
+import '../styles/shoot.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

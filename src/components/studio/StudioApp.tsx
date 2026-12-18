@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
   Play,
+  Grid2X2,
+  FolderHeart,
   ArrowDownToLine,
   ChevronDown,
   FileJson,
@@ -24,8 +26,12 @@ import { parseRecipe, MAX_LAYERS } from '@/lib/recipe';
 import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { randSeed } from '@/lib/randomizer/seed';
 import { timeline, history, initial, remix, type Edit } from './document';
-import { download, exportFrame } from './surface';
+import { loadImage, isPhoto, download, exportFrame } from './surface';
 import Library from './Library';
+import { useSavedLooks } from './savedLooks';
+import MyLooks from './MyLooks';
+import ContactSheet from './ContactSheet';
+import { emptySheet, MAX_PHOTOS } from './sheet';
 import Controls, { Range } from './Controls';
 import Stage from './Stage';
 import InspectDialog from './InspectDialog';
@@ -43,17 +49,6 @@ function defaultEdit(existing: string | null) {
   if (existing || demo === 'blank' || getParams().has('example')) return initial();
   return lookEdit(demo?.startsWith('look:') ? demo.slice(5) : 'kodachrome-summer');
 }
-function loadImage(url: string): Promise<HTMLImageElement> {
-  const img = new Image();
-  return new Promise((resolve, reject) => {
-    img.onload = () =>
-      img.naturalWidth * img.naturalHeight > 48000000
-        ? reject(new Error('Use an image under 48 megapixels.'))
-        : resolve(img);
-    img.onerror = () => reject(new Error('Could not read the photo. Open a JPEG, PNG or WebP.'));
-    img.src = url;
-  });
-}
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not complete this edit.');
 const isEditor = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -66,7 +61,13 @@ export default function StudioApp() {
   const { recipe } = edit;
   const { layers } = recipe;
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [activeFile, setActiveFile] = useState<File | null>(null);
   const [filename, setFilename] = useState('Studio sample');
+  const library = useSavedLooks();
+  const [myLooks, manage] = useState(false);
+  const [sheet, setSheet] = useState(emptySheet);
+  const [showSheet, openSheet] = useState(false);
+  const [sheetError, setSheetError] = useState('');
   const [inspect, setInspect] = useState(false);
   const [transition, setTransition] = useState(false);
   const [held, setHeld] = useState(false);
@@ -94,7 +95,7 @@ export default function StudioApp() {
   };
   const name = filename.replace(/\.[^.]+$/, '') + '-imhax';
   const show = useCallback(
-    async (url: string, label: string, task: number, document?: Edit) => {
+    async (url: string, label: string, task: number, document?: Edit, file?: File) => {
       const temporary = url.startsWith('blob:') && url !== existing;
       try {
         const img = await loadImage(url);
@@ -102,6 +103,7 @@ export default function StudioApp() {
         if (currentURL.current) URL.revokeObjectURL(currentURL.current);
         currentURL.current = temporary ? url : undefined;
         setImage(img);
+        setActiveFile(file ?? null);
         setFilename(label);
         setHeld(false);
         setNotice('');
@@ -177,13 +179,13 @@ export default function StudioApp() {
           setFocus(false);
           return;
         }
-        if (!/^image\/(jpeg|png|webp|gif|avif|bmp)$/i.test(file.type))
-          throw new Error('Open a photo or an imHAX JSON recipe.');
+        if (!isPhoto(file)) throw new Error('Open a photo or an imHAX JSON recipe.');
         pendingPhoto.current = show(
           URL.createObjectURL(file),
           file.name,
           ++revision.current,
-          initial()
+          initial(),
+          file
         );
         const pending = pendingPhoto.current;
         const loaded = await pending;
@@ -196,6 +198,51 @@ export default function StudioApp() {
     [show, set]
   );
 
+  function openFiles(list: FileList | null) {
+    if (!list?.length) return;
+    if (list.length === 1) {
+      void open(list[0]);
+      return;
+    }
+    if (list.length + sheet.files.length > MAX_PHOTOS) {
+      setSheetError(
+        'Choose up to ' +
+          (MAX_PHOTOS - sheet.files.length) +
+          ' more photos. The sheet holds ' +
+          MAX_PHOTOS +
+          '.'
+      );
+    } else {
+      setSheetError('');
+      setSheet({ ...sheet, files: [...sheet.files, ...Array.from(list)] });
+    }
+    openSheet(true);
+  }
+
+  useEffect(() => {
+    if (getParams().get('sheet') !== 'study') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function study() {
+      const files: File[] = [];
+      for (let i = 1; i <= 10; i++) {
+        const name = String(i).padStart(2, '0') + '.jpg';
+        const result = await fetch('/examples/shoot/' + name, { signal });
+        if (!result.ok || !result.headers.get('content-type')?.startsWith('image/jpeg'))
+          throw new Error();
+        files.push(new File([await result.blob()], name, { type: 'image/jpeg' }));
+      }
+      if (signal.aborted) return;
+      setSheet(current => (current.files.length ? current : { ...current, files }));
+      openSheet(true);
+    }
+    void study().catch(() => {
+      if (!signal.aborted)
+        setNotice('The photo study is only available on the local review server.');
+    });
+    return () => controller.abort();
+  }, []);
+
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
@@ -207,6 +254,11 @@ export default function StudioApp() {
     };
     const key = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]')) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        manage(true);
+        return;
+      }
       if (e.key === 'Escape') {
         if (menuRef.current?.contains(document.activeElement)) exportButton.current?.focus();
         setHeld(false);
@@ -316,13 +368,12 @@ export default function StudioApp() {
       }}
       onDrop={e => {
         e.preventDefault();
-        if (transition || inspect) {
+        if (transition || inspect || myLooks || showSheet) {
           setDragging(false);
           return;
         }
         setDragging(false);
-        const file = e.dataTransfer.files[0];
-        if (file) void open(file);
+        openFiles(e.dataTransfer.files);
       }}
     >
       <a href="#editor" className="hx-skip">
@@ -340,11 +391,11 @@ export default function StudioApp() {
           hidden
           data-testid="file-input"
           accept="image/*,.json"
+          multiple
           type="file"
           aria-label="Open photo or recipe"
           onChange={e => {
-            const f = e.target.files?.[0];
-            if (f) void open(f);
+            openFiles(e.target.files);
             e.target.value = '';
           }}
         />
@@ -355,6 +406,19 @@ export default function StudioApp() {
         >
           <FolderOpen />
           Open
+        </button>
+        <button
+          title="Contact sheet"
+          aria-label="Contact sheet"
+          className="hx-sheet-open"
+          onClick={() => {
+            setSheetError('');
+            openSheet(true);
+          }}
+        >
+          <Grid2X2 />
+          <span>Sheet</span>
+          {!!sheet.files.length && <small>{sheet.files.length}</small>}
         </button>
         {example && (
           <a href="/examples/" title="All photo studies" aria-label="All photo studies">
@@ -458,10 +522,14 @@ export default function StudioApp() {
             key={example ? 'study' : 'editor'}
             image={image}
             edit={edit}
+            saved={library.looks}
+            manage={() => manage(true)}
             startEffects={!!existing && getParams().get('tab') !== 'looks'}
             apply={choice => {
               if (choice.replace) {
-                apply(initial({ version: 1, layers: choice.layers, mix: 1 }, choice.title));
+                apply(
+                  initial({ version: 1, layers: choice.layers, mix: choice.mix ?? 1 }, choice.title)
+                );
                 return;
               }
               if (layers.length >= MAX_LAYERS) {
@@ -481,6 +549,14 @@ export default function StudioApp() {
           <div className="hx-title">
             <div className="hx-row">
               <h2 title={edit.name}>{edit.name}</h2>
+              <button
+                title="Save or manage looks (⌘S)"
+                aria-label="Save to My looks"
+                onClick={() => manage(true)}
+              >
+                <FolderHeart />
+                <span>Save</span>
+              </button>
               <button
                 title="Remember this version until you change photos"
                 aria-label="Bookmark version"
@@ -565,6 +641,44 @@ export default function StudioApp() {
           </div>
         </aside>
       </div>
+      {myLooks && (
+        <MyLooks
+          edit={edit}
+          library={library}
+          named={name => dispatch({ type: 'named', name, recipe })}
+          onClose={() => manage(false)}
+          onApply={next => {
+            manage(false);
+            apply(next);
+          }}
+        />
+      )}
+      {showSheet && (
+        <ContactSheet
+          sheet={sheet}
+          activeFile={activeFile}
+          change={setSheet}
+          onEditPhoto={file => {
+            recipeRevision.current++;
+            pendingPhoto.current = show(
+              URL.createObjectURL(file),
+              file.name,
+              ++revision.current,
+              undefined,
+              file
+            );
+            setFocus(false);
+            openSheet(false);
+          }}
+          edit={edit}
+          apply={apply}
+          looks={library.looks}
+          undo={() => dispatch({ type: 'undo' })}
+          canUndo={!!state.past.length}
+          initialError={sheetError}
+          close={() => openSheet(false)}
+        />
+      )}
       {inspect && image && (
         <InspectDialog
           image={image}
