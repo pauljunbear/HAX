@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { PRESS_PHASES, PRESS_PREVIEW_EDGE } from '../press';
-import type { Recipe } from '../recipe';
+import { stringifyRecipe, type Recipe } from '../recipe';
 
 // A 5 × 5 sheet holds all 21 phases without exceeding 4096 px on either axis.
 const grid = Math.ceil(Math.sqrt(PRESS_PHASES.length));
@@ -76,7 +76,7 @@ Press.png holds 21 rendered frames in reading order. The final four cells are em
   };
   recipes.forEach((recipe, i) => {
     const phase = String(PRESS_PHASES[i]).padStart(3, '0');
-    files['Recipes/' + phase + '.json'] = strToU8(JSON.stringify(recipe, null, 2));
+    files['Recipes/' + phase + '.json'] = strToU8(stringifyRecipe(recipe));
   });
   return new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' });
 }

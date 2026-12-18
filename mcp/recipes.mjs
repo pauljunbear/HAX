@@ -1,5 +1,17 @@
 import { z } from 'zod';
-import { BLENDS, TONES, MAX_LAYERS, parseLayer, parseRecipe } from './engine.mjs';
+import {
+  BLENDS,
+  TONES,
+  MAX_LAYERS,
+  MAX_MASK_POINTS,
+  MAX_MASK_STROKES,
+  MIN_BRUSH_RADIUS,
+  MAX_BRUSH_RADIUS,
+  parseLayer,
+  parseRecipe,
+  checkMaskUsage,
+  maskUsage,
+} from './engine.mjs';
 import { readLocal, RECIPE_LIMIT } from './files.mjs';
 
 export const amount = z.number().min(0).max(1);
@@ -10,6 +22,29 @@ export const filename = z
   .max(180)
   .describe('Filename in the workspace, no folders.');
 const settings = z.record(z.string().regex(/^[a-zA-Z]\w{0,79}$/), z.number());
+const stroke = z.strictObject({
+  mode: z.enum(['paint', 'erase']),
+  radius: z
+    .number()
+    .min(MIN_BRUSH_RADIUS)
+    .max(MAX_BRUSH_RADIUS)
+    .describe('Fraction of the shorter image edge.'),
+  softness: amount,
+  opacity: amount,
+  points: z
+    .array(z.array(amount).length(2))
+    .min(1)
+    .max(MAX_MASK_POINTS)
+    .describe('Pairs [x, y] from the left and top.'),
+});
+const mask = z
+  .strictObject({
+    inverted: z.boolean(),
+    strokes: z.array(stroke).max(MAX_MASK_STROKES),
+  })
+  .describe(
+    `Start empty, paint or erase in order, then invert if requested. Up to ${MAX_MASK_STROKES} strokes and ${MAX_MASK_POINTS} points across all layers.`
+  );
 const fields = {
   settings: settings.optional(),
   blend: z.enum(BLENDS).optional(),
@@ -17,7 +52,12 @@ const fields = {
   opacity: amount.optional(),
   visible: z.boolean().optional(),
 };
-const layer = z.strictObject({ effectId: id, ...fields, locked: z.boolean().optional() });
+const layer = z.strictObject({
+  effectId: id,
+  ...fields,
+  mask: mask.optional(),
+  locked: z.boolean().optional(),
+});
 export const inline = z.strictObject({
   version: z.literal(1),
   layers: z.array(layer).max(MAX_LAYERS),
@@ -34,7 +74,12 @@ export const edits = z
   .array(
     z.discriminatedUnion('op', [
       z.strictObject({ op: z.literal('append'), layer }),
-      z.strictObject({ op: z.literal('update'), index, ...fields }),
+      z.strictObject({
+        op: z.literal('update'),
+        index,
+        ...fields,
+        mask: mask.nullable().optional(),
+      }),
       z.strictObject({ op: z.literal('lock'), index, locked: z.boolean() }),
       z.strictObject({ op: z.literal('move'), index, to: index }),
       z.strictObject({ op: z.literal('remove'), index }),
@@ -63,6 +108,7 @@ export async function editRecipe({ recipe, operations = [], mix }) {
     if (edit.op === 'append') {
       if (layers.length >= MAX_LAYERS) throw new Error(`Maximum ${MAX_LAYERS} layers.`);
       layers.push(parseLayer(edit.layer));
+      if (edit.layer.mask) checkMaskUsage(maskUsage(layers));
       continue;
     }
     const current = layers[edit.index];
@@ -84,18 +130,23 @@ export async function editRecipe({ recipe, operations = [], mix }) {
         edit.opacity === undefined &&
         edit.visible === undefined &&
         edit.blend === undefined &&
-        edit.tone === undefined
+        edit.tone === undefined &&
+        edit.mask === undefined
       ) {
-        throw new Error('Supply settings, opacity, blend, tone or visibility for this update.');
+        throw new Error(
+          'Supply settings, opacity, blend, tone, mask or visibility for this update.'
+        );
       }
       layers[edit.index] = parseLayer({
         ...current,
         settings: { ...current.settings, ...edit.settings },
         blend: edit.blend ?? current.blend,
         tone: edit.tone ?? current.tone,
+        mask: edit.mask === null ? undefined : (edit.mask ?? current.mask),
         opacity: edit.opacity ?? current.opacity,
         visible: edit.visible ?? current.visible,
       });
+      if (edit.mask) checkMaskUsage(maskUsage(layers));
     }
   }
   return { recipe: next };

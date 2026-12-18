@@ -108,6 +108,35 @@ A layer can carry a blend mode and a tone selection. Omit them to keep the norma
 
 Ask for the [catalog](../docs/filter-catalog.md) to see legal names. To compare an exported pixel with an inspection, match the image, dimensions, recipe and decode path. Long stacks can use a smaller inspection plane to stay within the memory bound.
 
+## Paint a local effect
+
+Ask the assistant to apply a layer just to the subject or to protect a face from a texture. A brush mask starts empty. Each `paint` stroke reveals the effect and each `erase` stroke removes coverage. Set `inverted` to true to flip the completed mask. The layer’s opacity, tone and blend settings still apply.
+
+This `edit_recipe` call draws a soft spot in the center of the photo on the first layer. Use `inspect_pixel` to check the result inside and outside the spot before saving.
+
+```json
+{
+  "recipe": { "version": 1, "layers": [{ "effectId": "invert" }] },
+  "operations": [
+    {
+      "op": "update",
+      "index": 0,
+      "mask": {
+        "inverted": false,
+        "strokes": [
+          { "mode": "paint", "radius": 0.2, "softness": 0.6, "opacity": 1, "points": [[0.5, 0.5]] }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- Each point is an `[x, y]` pair from 0 to 1, measured from the left and top. A single point makes a dot. Additional points draw a connected path. The recipe keeps five decimal places.
+- The radius ranges from 0.001 to 0.5 of the shorter photo edge. Softness goes from 0 for a hard edge to 1 for a fully feathered edge. Opacity goes from 0 to 1.
+- An update replaces the entire mask. Omit `mask` to keep it. Use `"mask": null` in an update to restore a full-frame layer. Unlock the layer before changing it.
+- Each recipe can hold up to 256 strokes and 6,144 points combined across all layers. Masked recipes save as compact JSON.
+
 ## Local file boundary
 
 - Choose an existing, dedicated folder. The assistant sees candidate filenames, file sizes, settings and render metadata. The server returns no image bytes and makes no network requests.

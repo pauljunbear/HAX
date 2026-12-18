@@ -23,10 +23,13 @@ import {
   LOOKS,
   MOODS,
   MAX_LAYERS,
+  MAX_MASK_POINTS,
+  MAX_MASK_STROKES,
   PrefixRenderCache,
   parseRecipe,
   renderStackInto,
 } from './engine.mjs';
+import { RECIPE_LIMIT } from './files.mjs';
 
 const fixture = await mkdtemp(join(import.meta.dirname, '.smoke-'));
 const root = join(fixture, 'workspace');
@@ -233,6 +236,125 @@ test('edits are grouped, reversible by keeping the input, and stop on locked edi
   });
   assert.deepEqual(edited.layers, [locked.layers[1]]);
   assert.equal((await call('edit_recipe', { recipe: edited, mix: 0 })).recipe.mix, 0);
+});
+
+const stroke = { mode: 'paint', radius: 0.2, softness: 0, opacity: 1, points: [[0.5, 0.5]] };
+const mask = { inverted: false, strokes: [stroke] };
+const fullMask = {
+  inverted: false,
+  strokes: Array(MAX_MASK_STROKES).fill({
+    ...stroke,
+    points: Array(MAX_MASK_POINTS / MAX_MASK_STROKES).fill([0.12345, 0.98765]),
+  }),
+};
+
+test('brush masks follow layer locks through editing, saving and remixing', async () => {
+  const update = { op: 'update', index: 0, mask };
+  const { recipe: masked } = await call('edit_recipe', {
+    recipe,
+    operations: [
+      update,
+      { op: 'update', index: 0, opacity: 0.5 },
+      { op: 'lock', index: 0, locked: true },
+    ],
+  });
+  assert.deepEqual(masked.layers[0].mask, mask);
+  const output = 'locked-mask.json';
+  await call('save_recipe', { recipe: masked, output });
+  const remix = await call('compose_recipe', { recipe: output, moodId: 'neon', seed: 'brush' });
+  assert.deepEqual(
+    remix.recipe.layers.filter(l => l.locked),
+    masked.layers
+  );
+  const clear = { ...update, mask: null };
+  for (const edit of [clear, update]) {
+    await fails('edit_recipe', { recipe: output, operations: [edit] }, /unlock/i);
+  }
+  const { recipe: cleared } = await call('edit_recipe', {
+    recipe: output,
+    operations: [{ op: 'lock', index: 0, locked: false }, clear],
+  });
+  assert.equal(Object.hasOwn(cleared.layers[0], 'mask'), false);
+  assert.equal(cleared.layers[0].opacity, 0.5);
+  assert.deepEqual((await call('validate_recipe', { recipe: output })).recipe, masked);
+});
+
+test('brush updates and appends enforce a single recipe budget, including on disk', async () => {
+  const base = {
+    version: 1,
+    layers: [{ effectId: 'invert', mask: fullMask }, { effectId: 'contrast' }],
+  };
+  const output = 'full-mask.json';
+  await call('save_recipe', { recipe: base, output });
+  assert.ok((await stat(join(root, output))).size <= RECIPE_LIMIT);
+  const { recipe: loaded } = await call('validate_recipe', { recipe: output });
+  assert.deepEqual(loaded.layers[0].mask, fullMask);
+  for (const edit of [
+    { op: 'update', index: 1, mask },
+    { op: 'append', layer: { effectId: 'invert', mask } },
+  ]) {
+    await fails(
+      'edit_recipe',
+      { recipe: output, operations: [edit, { op: 'remove', index: 0 }] },
+      /strokes/i
+    );
+  }
+  const swapped = await call('edit_recipe', {
+    recipe: output,
+    operations: [
+      { op: 'update', index: 0, mask: null },
+      { op: 'update', index: 1, mask },
+    ],
+  });
+  assert.deepEqual(swapped.recipe.layers[1].mask, mask);
+  const invalid = { ...mask, strokes: [{ ...stroke, points: [[1.1, 0]] }] };
+  await fails(
+    'edit_recipe',
+    { recipe, operations: [{ op: 'update', index: 0, mask: invalid }] },
+    /invalid|big/i
+  );
+  const bad = { version: 1, layers: [{ effectId: 'invert', mask: invalid }] };
+  await writeFile(join(root, 'broken-mask.json'), JSON.stringify(bad));
+  await fails('validate_recipe', { recipe: 'broken-mask.json' }, /valid/i);
+});
+
+test('a full brush mask survives six inline texture variations and an editable Origami kit', async () => {
+  const source = sample.source;
+  const doc = { version: 1, layers: [{ effectId: 'invert', mask: fullMask }] };
+  const { entries } = await call('suggest_textures', { source, recipe: doc });
+  assert.equal(entries.length, 6);
+  for (const { recipe } of entries) assert.deepEqual(recipe.layers[0].mask, fullMask);
+  const sheet = await call('render_sheet', { source, entries, output: 'masked-sheet.png' });
+  assert.deepEqual(sheet.labels, ['Original', ...entries.map(entry => entry.name)]);
+  const end = entries[0].recipe;
+  const { output } = await call('export_origami', { source, end, output: 'masked.zip' });
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const file = unzipSync(await readFile(join(root, output)))['End.json'];
+  assert.ok(file.byteLength <= RECIPE_LIMIT);
+  assert.deepEqual(parseRecipe(JSON.parse(strFromU8(file))), end);
+});
+
+test('the brush applies the effect only inside a painted area in inspection and the saved PNG', async () => {
+  const painted = { version: 1, layers: [{ effectId: 'invert', mask }] };
+  const output = 'painted.json';
+  await call('save_recipe', { recipe: painted, output });
+  const read = async (recipe, x) =>
+    (await call('inspect_pixel', { source: sample.source, recipe, x, y: 0.5 })).result;
+  assert.equal(await read(output, 0.5), '#DBC78F');
+  assert.equal(await read(output, 0), '#243870');
+  const inverted = { ...mask, inverted: true };
+  const { recipe: outside } = await call('edit_recipe', {
+    recipe: output,
+    operations: [{ op: 'update', index: 0, mask: inverted }],
+  });
+  assert.equal(await read(outside, 0.5), '#243870');
+  assert.equal(await read(outside, 0), '#DBC78F');
+  const rendered = await call('render_image', { ...sample, output: 'painted.png', recipe: output });
+  const decoded = await loadImage(await readFile(join(root, rendered.output)));
+  const c = createCanvas(32, 24).getContext('2d');
+  c.drawImage(decoded, 0, 0);
+  assert.deepEqual([...c.getImageData(16, 12, 1, 1).data], [219, 199, 143, 255]);
+  assert.deepEqual([...c.getImageData(0, 12, 1, 1).data], [36, 56, 112, 255]);
 });
 
 test('invalid IDs, unknown fields, invalid values and oversized recipes are rejected', async () => {

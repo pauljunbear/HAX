@@ -2,6 +2,7 @@ import React, { useId, useRef } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Brush,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -181,10 +182,12 @@ export default function Controls({
   edit,
   set,
   select,
+  openMask,
 }: {
   edit: Edit;
   set: (e: Edit) => void;
   select: (i: number) => void;
+  openMask: (i: number, trigger: HTMLButtonElement) => void;
 }) {
   const layers = edit.recipe.layers;
   return (
@@ -215,6 +218,16 @@ export default function Controls({
                 <span aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
                 {label}
                 {active ? <ChevronDown /> : <ChevronRight />}
+              </button>
+              <button
+                className={l.mask ? 'hx-masked' : undefined}
+                aria-label={(l.mask ? 'Edit mask on ' : 'Paint mask on ') + label}
+                aria-haspopup="dialog"
+                title={l.mask ? 'Edit layer mask' : 'Paint this effect onto the photo'}
+                onClick={event => openMask(i, event.currentTarget)}
+              >
+                <Brush />
+                {active && <span className="hx-mask-label">Mask</span>}
               </button>
               <button
                 title="Keep this layer when remixing"

@@ -22,10 +22,18 @@ export const { LOOKS, getLook, lookToStackLayers } = load(
   '../src/lib/looks/looks.ts',
   import.meta.url
 );
-export const { parseLayer, parseRecipe, mixPixels, MAX_LAYERS } = load(
+export const { parseLayer, parseRecipe, stringifyRecipe, mixPixels, MAX_LAYERS } = load(
   '../src/lib/recipe.ts',
   import.meta.url
 );
+export const {
+  MAX_MASK_POINTS,
+  MAX_MASK_STROKES,
+  MIN_BRUSH_RADIUS,
+  MAX_BRUSH_RADIUS,
+  checkMaskUsage,
+  maskUsage,
+} = load('../src/lib/mask.ts', import.meta.url);
 export const { origamiKit } = load('../src/lib/export/origami.ts', import.meta.url);
 export const { traceEdge, traceLayers, pixelHex } = load(
   '../src/lib/effects/trace.ts',

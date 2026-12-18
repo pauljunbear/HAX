@@ -1,4 +1,4 @@
-import type { Recipe } from '@/lib/recipe';
+import { stringifyRecipe, type Recipe } from '@/lib/recipe';
 import { encodePhoto, isPhoto, loadImage } from './surface';
 
 export async function withPhoto<T>(
@@ -62,7 +62,7 @@ export async function exportSheet(
       }
       const settings = new ZipPassThrough(name + '.json');
       archive.add(settings);
-      settings.push(strToU8(JSON.stringify(recipe, null, 2)), true);
+      settings.push(strToU8(stringifyRecipe(recipe)), true);
     } catch (error) {
       signal.throwIfAborted();
       const detail = error instanceof Error ? error.message : 'Could not export this photo.';

@@ -27,9 +27,7 @@ export type ClosureResult = [PipelineFilter | null, Record<string, number> | nul
  * LayerSpec array. `closureCache` (optional) memoizes built closures keyed by
  * effectId+settings, exactly like ImageEditor's effectCacheRef did.
  *
- * The spec `sig` matches ImageEditor's previous inline format
- * (`${effectId}:${JSON.stringify(settings)}|o${opacity}`) so prefix-cache keys
- * are identical whichever caller built them.
+ * Composite edits invalidate the rendered prefix but reuse the filter closure.
  */
 export async function buildSpecs(
   layers: SerializableLayer[],
@@ -59,10 +57,11 @@ export async function buildSpecs(
     const [filter, params] = cached;
     if (!filter) continue;
     const opacity = layer.opacity ?? 1;
-    const { blend, tone } = layer;
+    const { blend, tone, mask } = layer;
     const composite = blend || tone ? '|' + (blend ?? 'normal') + '|' + (tone ?? 'all') : '';
     specs.push({
-      sig: `${cacheKey}|o${opacity}${composite}`,
+      sig: `${cacheKey}|o${opacity}${composite}${mask ? '|m' + JSON.stringify(mask) : ''}`,
+      mask,
       blend,
       tone,
       effectId: layer.effectId,

@@ -1,5 +1,14 @@
 import { BLENDS, TONES, type Compositing, type BlendMode, type Tone } from './effects/blend';
 import { effectsConfig } from './effects';
+import {
+  MAX_BRUSH_RADIUS,
+  MIN_BRUSH_RADIUS,
+  checkMaskUsage,
+  roundMaskCoordinate,
+  type BrushMask,
+  type BrushStroke,
+  type MaskUsage,
+} from './mask';
 
 export const MAX_LAYERS = 64;
 export interface RecipeLayer extends Compositing {
@@ -36,13 +45,54 @@ function flag(value: unknown, name: string, fallback: boolean) {
   return value;
 }
 
-export function parseLayer(input: unknown): RecipeLayer {
+function coordinate(value: unknown) {
+  return roundMaskCoordinate(bounded(value, 'Mask coordinate'));
+}
+
+function parseMask(input: unknown, used: MaskUsage): BrushMask {
+  const { inverted, strokes } = record(input, 'mask', ['inverted', 'strokes']);
+  if (typeof inverted !== 'boolean') throw new Error('Mask inverted must be true or false');
+  if (!Array.isArray(strokes)) throw new Error('Expected a mask strokes array');
+  used.strokes += strokes.length;
+  checkMaskUsage(used);
+  return {
+    inverted,
+    strokes: Array.from(strokes, (stroke): BrushStroke => {
+      const { mode, radius, softness, opacity, points } = record(stroke, 'stroke', [
+        'mode',
+        'radius',
+        'softness',
+        'opacity',
+        'points',
+      ]);
+      if (mode !== 'paint' && mode !== 'erase') throw new Error('Unknown brush mode');
+      if (!Array.isArray(points) || points.length === 0)
+        throw new Error('Expected at least one mask point per stroke');
+      used.points += points.length;
+      checkMaskUsage(used);
+      return {
+        mode,
+        radius: bounded(radius, 'Brush radius', MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS),
+        softness: bounded(softness, 'Brush softness'),
+        opacity: bounded(opacity, 'Brush opacity'),
+        points: Array.from(points, (point): [number, number] => {
+          if (!Array.isArray(point) || point.length !== 2)
+            throw new Error('Expected an [x, y] point');
+          return [coordinate(point[0]), coordinate(point[1])];
+        }),
+      };
+    }),
+  };
+}
+
+function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
   const {
     effectId,
     settings = {},
     opacity = 1,
     blend,
     tone,
+    mask,
     visible,
     locked,
   } = record(input, 'layer', [
@@ -53,6 +103,7 @@ export function parseLayer(input: unknown): RecipeLayer {
     'locked',
     'blend',
     'tone',
+    'mask',
   ]);
   if (
     typeof effectId !== 'string' ||
@@ -94,10 +145,15 @@ export function parseLayer(input: unknown): RecipeLayer {
     settings: normalized,
     ...(blend === undefined || blend === 'normal' ? {} : { blend: blend as BlendMode }),
     ...(tone === undefined || tone === 'all' ? {} : { tone: tone as Tone }),
+    ...(mask === undefined ? {} : { mask: parseMask(mask, used) }),
     opacity: bounded(opacity, 'Opacity'),
     visible: flag(visible, 'Visible', true),
     locked: flag(locked, 'Locked', false),
   };
+}
+
+export function parseLayer(input: unknown): RecipeLayer {
+  return readLayer(input, { points: 0, strokes: 0 });
 }
 
 /** Shared trust boundary for drag/drop, saved looks and the local MCP server. */
@@ -106,7 +162,17 @@ export function parseRecipe(input: unknown): Recipe {
   if (version !== 1) throw new Error('Expected imHAX recipe version 1');
   if (!Array.isArray(layers) || layers.length > MAX_LAYERS)
     throw new Error(`Expected at most ${MAX_LAYERS} layers`);
-  return { version, layers: Array.from(layers, parseLayer), mix: bounded(mix, 'Mix') };
+  const used = { points: 0, strokes: 0 };
+  return {
+    version,
+    layers: Array.from(layers, layer => readLayer(layer, used)),
+    mix: bounded(mix, 'Mix'),
+  };
+}
+
+/** Indenting every coordinate pair would push dense masks over the import limit. */
+export function stringifyRecipe(recipe: Recipe): string {
+  return JSON.stringify(recipe, null, recipe.layers.some(layer => layer.mask) ? undefined : 2);
 }
 
 /** Blend once after the full stack, never into a cached intermediate frame. */

@@ -340,7 +340,8 @@ export default function Library({
                   ? edit.name === o.title &&
                     (o.mix === undefined ||
                       (o.mix === edit.recipe.mix &&
-                        JSON.stringify(o.layers) === JSON.stringify(edit.recipe.layers)))
+                        JSON.stringify(o.layers) ===
+                          JSON.stringify(edit.recipe.layers.map(parseLayer))))
                   : edit.recipe.layers.some(
                       l =>
                         l.effectId === o.layers[0].effectId &&

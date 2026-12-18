@@ -1,3 +1,5 @@
+import type { BrushMask } from '../mask';
+
 // Separable channel functions from W3C Compositing and Blending Level 1, §10.1.
 // Layers are adjustments to one photo, so the photo's alpha is not stacked twice.
 export const BLENDS = [
@@ -18,6 +20,7 @@ export type Tone = (typeof TONES)[number];
 export interface Compositing {
   blend?: BlendMode;
   tone?: Tone;
+  mask?: BrushMask;
 }
 
 function softLight(a: number, b: number) {

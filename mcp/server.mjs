@@ -20,8 +20,16 @@ import {
   lookToStackLayers,
   parseRecipe,
   randSeed,
+  stringifyRecipe,
 } from './engine.mjs';
-import { checkFile, enterWorkspace, writeNew, listWorkspace, IMAGE_EXTENSIONS } from './files.mjs';
+import {
+  checkFile,
+  enterWorkspace,
+  writeNew,
+  listWorkspace,
+  IMAGE_EXTENSIONS,
+  RECIPE_LIMIT,
+} from './files.mjs';
 import {
   amount,
   editRecipe,
@@ -41,6 +49,7 @@ try {
 }
 
 const server = new McpServer({ name: 'imhax', version: '1.0.0' });
+const MAX_SHEET_ENTRIES = 12;
 
 function tool(name, description, fields, run, writes = false) {
   server.registerTool(
@@ -141,7 +150,7 @@ tool(
 
 tool(
   'edit_recipe',
-  'Apply one batch to a copy. Indices start at 0 and follow each edit. Explicitly unlock before changing a locked layer.',
+  'Apply one batch to a copy. Indices start at 0 and follow each edit. Explicitly unlock before changing a locked layer. Update with mask to replace a brush mask or mask: null to remove it.',
   { recipe: recipeInput, operations: edits.optional(), mix: amount.optional() },
   editRecipe
 );
@@ -152,7 +161,7 @@ tool(
   { recipe: inline, output: filename },
   async ({ recipe, output }) => {
     const normalized = parseRecipe(recipe);
-    await writeNew(output, '.json', JSON.stringify(normalized, null, 2) + '\n');
+    await writeNew(output, '.json', stringifyRecipe(normalized) + '\n');
     return { output, layers: normalized.layers.length, mix: normalized.mix };
   },
   true
@@ -244,7 +253,7 @@ tool(
 
 tool(
   'render_sheet',
-  'Compare the original with up to 12 looks or named recipes on one labeled PNG contact sheet. Entries follow row order.',
+  `Compare the original with up to ${MAX_SHEET_ENTRIES} looks or named recipes on one labeled PNG contact sheet. Entries follow row order.`,
   {
     source: filename,
     output: filename,
@@ -270,7 +279,7 @@ tool(
         ])
       )
       .min(1)
-      .max(12),
+      .max(MAX_SHEET_ENTRIES),
   },
   async ({ entries, maxEdge = 480, ...args }, extra) => {
     const sheet = [];
@@ -321,6 +330,6 @@ tool(
     render({ source, recipe: await readRecipe(recipe), point: { x, y } }, extra)
 );
 
-await server.connect(
-  new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize: 512 * 1024 })
-);
+// A contact sheet can carry a full inline recipe per entry, plus labels and RPC metadata.
+const maxBufferSize = MAX_SHEET_ENTRIES * RECIPE_LIMIT + 16 * 1024;
+await server.connect(new StdioServerTransport(process.stdin, process.stdout, { maxBufferSize }));

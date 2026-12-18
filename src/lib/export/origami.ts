@@ -1,5 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
-import type { Recipe } from '../recipe';
+import { stringifyRecipe, type Recipe } from '../recipe';
 
 type Endpoint = { png: Uint8Array; recipe: Recipe };
 
@@ -42,8 +42,8 @@ The kit contains rendered images with transparency composited on black and two e
     {
       'Start.png': start.png,
       'End.png': end.png,
-      'Start.json': strToU8(JSON.stringify(start.recipe, null, 2)),
-      'End.json': strToU8(JSON.stringify(end.recipe, null, 2)),
+      'Start.json': strToU8(stringifyRecipe(start.recipe)),
+      'End.json': strToU8(stringifyRecipe(end.recipe)),
       'imHAX.js': strToU8(script),
       'README.txt': strToU8(guide),
     },

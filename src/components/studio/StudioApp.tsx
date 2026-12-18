@@ -23,10 +23,10 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { getLook } from '@/lib/looks/looks';
-import { parseRecipe, MAX_LAYERS } from '@/lib/recipe';
+import { parseRecipe, stringifyRecipe, MAX_LAYERS } from '@/lib/recipe';
 import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { randSeed } from '@/lib/randomizer/seed';
-import { timeline, history, initial, remix, type Edit } from './document';
+import { timeline, history, initial, remix, replaceLayer, type Edit } from './document';
 import { loadImage, isPhoto, download, exportFrame } from './surface';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
@@ -36,6 +36,7 @@ import { emptySheet, MAX_PHOTOS } from './sheet';
 import Controls, { Range } from './Controls';
 import Stage from './Stage';
 import InspectDialog from './InspectDialog';
+import BrushDialog from './BrushDialog';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
@@ -74,6 +75,16 @@ export default function StudioApp() {
   const [inspect, setInspect] = useState(false);
   const [transition, setTransition] = useState(false);
   const [lab, openLab] = useState(false);
+  const [brush, setBrush] = useState<{
+    index: number;
+    trigger: HTMLButtonElement;
+    photo: HTMLImageElement;
+    stack: Edit['recipe'];
+  }>();
+  const closeBrush = () => {
+    setBrush(undefined);
+    requestAnimationFrame(() => brush?.trigger.focus());
+  };
   const labButton = useRef<HTMLButtonElement>(null);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -107,6 +118,7 @@ export default function StudioApp() {
         if (task !== revision.current) return false;
         if (currentURL.current) URL.revokeObjectURL(currentURL.current);
         currentURL.current = temporary ? url : undefined;
+        setBrush(undefined);
         setImage(img);
         setActiveFile(file ?? null);
         setFilename(label);
@@ -187,6 +199,7 @@ export default function StudioApp() {
           const [text, loaded] = await Promise.all([file.text(), pendingPhoto.current]);
           if (!loaded || task !== revision.current || selection !== recipeRevision.current) return;
           const next = parseRecipe(JSON.parse(text));
+          setBrush(undefined);
           set(initial(next, file.name.replace(/\.json$/i, '')));
           setNotice('');
           setFocus(false);
@@ -342,7 +355,7 @@ export default function StudioApp() {
     exportButton.current?.focus();
     if (format === 'json') {
       download(
-        new Blob([JSON.stringify(recipe, null, 2)], { type: 'application/json' }),
+        new Blob([stringifyRecipe(recipe)], { type: 'application/json' }),
         'imhax-recipe.json'
       );
       return;
@@ -376,7 +389,7 @@ export default function StudioApp() {
         if (
           e.target instanceof HTMLInputElement &&
           e.target.type === 'range' &&
-          !e.target.closest('.hx-press')
+          !e.target.closest('.hx-press, .hx-mask')
         )
           dispatch({ type: 'start' });
       }}
@@ -389,7 +402,7 @@ export default function StudioApp() {
       }}
       onDrop={e => {
         e.preventDefault();
-        if (lab || transition || inspect || myLooks || showSheet) {
+        if (document.querySelector('dialog[open]')) {
           setDragging(false);
           return;
         }
@@ -639,7 +652,19 @@ export default function StudioApp() {
             </button>
           </div>
           <div className="hx-scroll" ref={stack}>
-            <Controls edit={edit} set={set} select={index => dispatch({ type: 'select', index })} />
+            <Controls
+              edit={edit}
+              set={set}
+              select={index => dispatch({ type: 'select', index })}
+              openMask={(index, trigger) => {
+                if (!image) return setNotice('Open a photo first.');
+                if (!layers[index].visible) return setNotice('Show this layer before painting.');
+                if (!layers[index].opacity || !recipe.mix)
+                  return setNotice('Raise Opacity and Mix above zero to see this layer.');
+                setHeld(false);
+                setBrush({ index, trigger, photo: image, stack: recipe });
+              }}
+            />
             {!layers.length && (
               <p className="hx-empty">Choose a look below or add your first effect.</p>
             )}
@@ -724,6 +749,22 @@ export default function StudioApp() {
           onEdit={index => {
             setInspect(false);
             dispatch({ type: 'select', index });
+          }}
+        />
+      )}
+      {brush && brush.stack === recipe && brush.photo === image && (
+        <BrushDialog
+          image={image}
+          recipe={recipe}
+          index={brush.index}
+          close={closeBrush}
+          apply={mask => {
+            apply({
+              ...replaceLayer(edit, brush.index, { mask }),
+              active: brush.index,
+              name: 'Custom stack',
+            });
+            closeBrush();
           }}
         />
       )}

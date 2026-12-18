@@ -56,6 +56,7 @@ export async function prepare(session: Session, recipe: Recipe) {
     phase: previous?.settings.phase ?? 50,
     keepColor: previous?.settings.keepColor !== 0,
     replacing: !!previous,
+    mask: previous?.mask,
   };
 }
 
@@ -94,7 +95,7 @@ export function useSequence(proof: Proof, style: PressStyle, keepColor: boolean,
   const target = useRef(phase);
   const active = useRef<Promise<void>>(Promise.resolve());
   const recipes = useMemo(
-    () => PRESS_PHASES.map(value => pressRecipe(proof.base, style, keepColor, value)),
+    () => PRESS_PHASES.map(value => pressRecipe(proof.base, style, keepColor, value, proof.mask)),
     [proof, style, keepColor]
   );
   const [sequence, finish] = useState<Sequence>();
@@ -114,7 +115,7 @@ export function useSequence(proof: Proof, style: PressStyle, keepColor: boolean,
     const load = async (value: number) => {
       const i = value / phaseStep;
       // An imported layer can have a phase between the 21 playback samples.
-      const recipe = recipes[i] ?? pressRecipe(proof.base, style, keepColor, value);
+      const recipe = recipes[i] ?? pressRecipe(proof.base, style, keepColor, value, proof.mask);
       const frame = await proofFrame(proof, recipe);
       if (stopped) return;
       if (Number.isInteger(i)) frames[i] = frame;

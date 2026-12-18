@@ -46,7 +46,18 @@ test.each([
 
 test('hold preserves pinned settings, mix and visibility through every mood and wildness, in either exclusion direction', () => {
   const pins = ['noise', 'unifiedFilm'].map(effectId =>
-    parseLayer({ effectId, locked: true, visible: false, opacity: 0.42 })
+    parseLayer({
+      effectId,
+      locked: true,
+      visible: false,
+      opacity: 0.42,
+      mask: {
+        inverted: true,
+        strokes: [
+          { mode: 'paint', points: [[0.54, 0.48]], opacity: 0.5, softness: 0.1, radius: 0.04 },
+        ],
+      },
+    })
   );
   for (const pin of pins) {
     const other = pin === pins[0] ? 'unifiedFilm' : 'noise';

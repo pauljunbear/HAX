@@ -37,7 +37,7 @@ export default function Stage({
         edge,
         recipe.layers
           .filter(l => l.visible)
-          .map(l => [l.effectId, l.settings, l.opacity, l.blend, l.tone]),
+          .map(l => [l.effectId, l.settings, l.opacity, l.blend, l.tone, l.mask]),
       ]),
     [edge, recipe.layers]
   );

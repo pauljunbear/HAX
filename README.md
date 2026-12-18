@@ -2,6 +2,7 @@
 
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
+- [Paint an effect onto part of a photo](docs/brush-masks.md)
 - [Explore textures and animate a print](docs/texture-lab.md)
 - [Save a look and edit a shoot](docs/shoot.md)
 - [Audit and measurements](docs/studio-audit.md)
@@ -18,6 +19,10 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 4. Hold **Space** for the original, drag **Split**, or click **Inspect** and move the point with the arrow keys to see what each layer did. Undo and redo with Cmd/Ctrl-Z and Shift-Cmd/Ctrl-Z. A completed slider drag is one edit.
 5. Bookmark the version. Try **Night bus**, then use **Swap** to compare. In **Loop**, choose your saved version as the start, set the duration and scrub through. Save a GIF or an Origami kit.
 6. **Export → PNG** preserves the dimensions of your open photo. JPEG uses 95% quality. **Editable recipe** saves settings as JSON. To resume, open the photo, then open the JSON. Download your work before leaving. History and the bookmark belong to this session.
+
+## Paint a layer
+
+Choose the brush beside a layer. Paint to reveal the effect or begin with Erase to brush it away. Use Overlay to check the edges. Apply the mask, open a second layer’s brush and choose **Copy mask from…** to reuse the painted shape. Saved looks and printed frames retain their masks.
 
 ## Keep the colors and move the ink
 

@@ -14,6 +14,7 @@
  */
 
 import { blendAdjustment, type Compositing } from '../effects/blend';
+import { mixMask, rasterMask } from '../effects/maskRaster';
 import { getBufferPool } from './BufferPool';
 
 export interface PipelineImage {
@@ -27,7 +28,7 @@ export interface PipelineImage {
 export type PipelineFilter = (img: PipelineImage) => void;
 
 export interface LayerSpec extends Compositing {
-  /** Stable identity of this layer (effectId + serialized settings + opacity). */
+  /** Stable identity of the filter, settings and compositing controls. */
   sig: string;
   /** Effect id, used to route a layer to the GPU path when supported. */
   effectId?: string;
@@ -60,36 +61,47 @@ export function filterThis(params: Record<string, number>): unknown {
 export function withOpacity(filter: PipelineFilter, opacity = 1): PipelineFilter {
   if (opacity >= 1) return filter;
   return function (this: unknown, img) {
-    if (opacity <= 0) return;
-    const pool = getBufferPool();
-    const before = pool.acquireFrom(img.data);
-    try {
-      filter.call(this, img);
+    composite(img, filter, this, opacity);
+  };
+}
+
+function composite(
+  img: PipelineImage,
+  filter: PipelineFilter,
+  context: unknown,
+  opacity: number,
+  { blend = 'normal', tone = 'all', mask }: Compositing = {}
+): void {
+  if (opacity <= 0) return;
+  if (mask && !mask.strokes.some(stroke => stroke.mode === 'paint' && stroke.opacity > 0)) {
+    if (!mask.inverted) return;
+    mask = undefined;
+  }
+  const plain = blend === 'normal' && tone === 'all';
+  if (plain && opacity >= 1 && !mask) {
+    filter.call(context, img);
+    return;
+  }
+  const pool = getBufferPool();
+  const before = pool.acquireFrom(img.data);
+  try {
+    filter.call(context, img);
+    if (!plain) {
+      blendAdjustment(before, img.data, blend, tone, opacity);
+    } else if (opacity < 1) {
       const inv = 1 - opacity;
       for (let i = 0; i < before.length; i++) {
         img.data[i] = img.data[i] * opacity + before[i] * inv;
       }
-    } finally {
-      pool.release(before);
     }
-  };
-}
-
-export function applyLayer(img: PipelineImage, spec: LayerSpec): void {
-  const { blend = 'normal', tone = 'all', opacity = 1 } = spec;
-  if (blend === 'normal' && tone === 'all') {
-    withOpacity(spec.filter, opacity).call(filterThis(spec.params), img);
-    return;
-  }
-  if (opacity <= 0) return;
-  const pool = getBufferPool();
-  const before = pool.acquireFrom(img.data);
-  try {
-    spec.filter.call(filterThis(spec.params), img);
-    blendAdjustment(before, img.data, blend, tone, opacity);
+    if (mask) mixMask(before, img.data, rasterMask(mask, img.width, img.height));
   } finally {
     pool.release(before);
   }
+}
+
+export function applyLayer(img: PipelineImage, spec: LayerSpec): void {
+  composite(img, spec.filter, filterThis(spec.params), spec.opacity ?? 1, spec);
 }
 
 function cloneImage(img: PipelineImage): PipelineImage {

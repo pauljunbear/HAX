@@ -123,7 +123,8 @@ export function pressRecipe(
   base: Recipe,
   { style, density, angle, opacity }: PressStyle,
   keepColor: boolean,
-  phase: number
+  phase: number,
+  mask?: Recipe['layers'][number]['mask']
 ): Recipe {
   return parseRecipe({
     ...base,
@@ -131,6 +132,7 @@ export function pressRecipe(
       ...base.layers,
       {
         effectId: 'pressScreen',
+        ...(mask && { mask }),
         settings: { style, density, angle, keepColor: Number(keepColor), phase },
         opacity,
       },

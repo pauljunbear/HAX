@@ -22,6 +22,12 @@ function recipe(mix = 0.25) {
         settings: { value: -22 },
         tone: 'shadows',
         blend: 'multiply',
+        mask: {
+          inverted: false,
+          strokes: [
+            { mode: 'paint', radius: 0.06, softness: 0.25, opacity: 1, points: [[0.75, 0.25]] },
+          ],
+        },
         locked: true,
         opacity: 0.4,
       },
@@ -34,6 +40,7 @@ test('a saved look holds a full copy of its layers, even after the original edit
   const edit = recipe();
   const first = saveLook([], '  Blue  hour ', edit);
   edit.layers[0].settings.value = 40;
+  edit.layers[0].mask!.strokes[0].points[0][0] = 0;
   const { id } = first[0];
   expect(first[0]).toEqual({ id, name: 'Blue hour', versions: [recipe()] });
   const revised = reviseLook(first, id, recipe(0));

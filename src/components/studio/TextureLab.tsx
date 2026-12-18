@@ -95,7 +95,7 @@ const ProofTile = memo(function ProofTile({
     const canvas = ref.current!;
     canvas.hidden = true;
     const timer = setTimeout(() => {
-      const recipe = pressRecipe(proof.base, option, keepColor, 50);
+      const recipe = pressRecipe(proof.base, option, keepColor, 50, proof.mask);
       void proofFrame(proof, recipe)
         .then(frame => {
           if (!alive) return;
@@ -435,7 +435,10 @@ function Workspace({
           className="hx-primary"
           disabled={!frame || busy || compare || !style.opacity}
           onClick={() =>
-            onApply(pressRecipe(proof.base, style, keepColor, phase), PRESS_STYLES[selected])
+            onApply(
+              pressRecipe(proof.base, style, keepColor, phase, proof.mask),
+              PRESS_STYLES[selected]
+            )
           }
         >
           <Check />
