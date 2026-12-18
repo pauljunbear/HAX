@@ -142,6 +142,63 @@ test('seeded remixes keep a hidden, locked layer, custom values and the final mi
   }
 });
 
+test('texture suggestions analyze the visible grade and pass straight into a contact sheet', async () => {
+  const args = { source: sample.source };
+  const before = await call('list_workspace');
+  const ungraded = await call('suggest_textures', args);
+  assert.deepEqual(Object.keys(ungraded).sort(), ['entries', 'seed', 'suggestion']);
+  assert.equal(ungraded.seed, 'PRESS');
+  assert.match(ungraded.suggestion, /Engraving/);
+  assert.equal(ungraded.entries[0].name, 'Engraving');
+  assert.deepEqual(ungraded.entries.map(e => e.name).sort(), [
+    'Contour',
+    'Engraving',
+    'Halftone',
+    'Mezzotint',
+    'Ripple',
+    'Weave',
+  ]);
+  for (const { recipe } of ungraded.entries) {
+    assert.equal(recipe.layers.length, 1);
+    const [print] = recipe.layers;
+    assert.equal(print.effectId, 'pressScreen');
+    assert.equal(print.settings.keepColor, 1);
+    assert.equal(print.settings.phase, 50);
+  }
+  const base = parseRecipe({ version: 1, layers: [{ effectId: 'invert', locked: true }] });
+  const negative = await call('suggest_textures', { ...args, recipe: base });
+  assert.equal(negative.entries[0].name, 'Ripple');
+  const mixed = { ...base, mix: 0.5 };
+  const custom = { ...args, recipe: mixed, seed: 'proof', phase: 60, keepColor: false };
+  const reroll = await call('suggest_textures', custom);
+  assert.deepEqual(await call('suggest_textures', custom), reroll);
+  assert.equal(reroll.seed, 'proof');
+  assert.equal(reroll.entries[0].name, 'Weave');
+  for (const { recipe } of reroll.entries) {
+    assert.deepEqual(recipe.layers.slice(0, -1), mixed.layers);
+    assert.equal(recipe.mix, mixed.mix);
+    assert.equal(recipe.layers.at(-1).settings.keepColor, 0);
+    assert.equal(recipe.layers.at(-1).settings.phase, 60);
+  }
+  await fails('suggest_textures', { ...args, recipe: { ...base, mix: 0 } }, /mix/i);
+  await fails(
+    'suggest_textures',
+    { ...args, recipe: { ...base, layers: Array(MAX_LAYERS).fill(base.layers[0]) } },
+    /remove a layer/i
+  );
+  await fails('suggest_textures', { ...args, phase: 101 }, /invalid|big/i);
+  await fails('suggest_textures', { ...args, output: 'untouched.png' }, /unrecognized|invalid/i);
+  await fails('suggest_textures', { source: 'link.png' }, /existing/);
+  assert.deepEqual(await call('list_workspace'), before);
+  assert.deepEqual(await readFile(join(root, args.source)), original);
+  const sheet = await call('render_sheet', {
+    ...args,
+    output: 'prints.png',
+    entries: ungraded.entries,
+  });
+  assert.deepEqual(sheet.labels, ['Original', ...ungraded.entries.map(entry => entry.name)]);
+});
+
 test('edits are grouped, reversible by keeping the input, and stop on locked edits', async () => {
   const { recipe: locked } = await call('edit_recipe', {
     recipe,

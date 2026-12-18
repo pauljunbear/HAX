@@ -31,20 +31,21 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 
 ## Tool guide
 
-| Tool              | What it does                                                                                                                                                                                                         |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_workspace`  | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
-| `list_catalog`    | Lists effect IDs, hidden legacy filters, curated looks and moods.                                                                                                                                                    |
-| `describe_effect` | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
-| `get_look`        | Returns a named look as an editable recipe.                                                                                                                                                                          |
-| `compose_recipe`  | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
-| `validate_recipe` | Checks a recipe or loads a JSON file and fills omitted settings with defaults.                                                                                                                                       |
-| `edit_recipe`     | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
-| `save_recipe`     | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
-| `render_image`    | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
-| `inspect_pixel`   | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
-| `export_origami`  | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
-| `render_sheet`    | Writes a labeled grid with the original and up to 12 looks or custom recipes.                                                                                                                                        |
+| Tool               | What it does                                                                                                                                                                                                         |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_workspace`   | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
+| `list_catalog`     | Lists effect IDs, hidden legacy filters, curated looks and moods.                                                                                                                                                    |
+| `describe_effect`  | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
+| `get_look`         | Returns a named look as an editable recipe.                                                                                                                                                                          |
+| `compose_recipe`   | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
+| `suggest_textures` | Ranks six print textures based on light and detail in the current edit. Takes `source` and an optional `recipe`. Returns a reason and six editable `entries` ready for `render_sheet`. Reads only.                   |
+| `validate_recipe`  | Checks a recipe or loads a JSON file and fills omitted settings with defaults.                                                                                                                                       |
+| `edit_recipe`      | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
+| `save_recipe`      | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
+| `render_image`     | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
+| `inspect_pixel`    | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
+| `export_origami`   | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
+| `render_sheet`     | Writes a labeled grid with the original and up to 12 looks or custom recipes.                                                                                                                                        |
 
 Use `recipe` with an inline object or an existing JSON filename when reading. The shortest usable inline recipe specifies a version and layers. This example inverts a photo at 25% overall mix.
 
@@ -79,6 +80,18 @@ A contact sheet can combine built-in looks and saved recipes.
   ]
 }
 ```
+
+## Compare textures
+
+> Keep the colors in bay.json. Suggest textures for bay.jpg and show all six beside the original in bay-textures.png. Save the recommended version as bay-print.json.
+
+Call `suggest_textures` with the photo and any existing grade. The tool checks shadows, highlights, contrast and local detail in a preview up to 720 pixels on its longest side. It includes the final mix in that preview. Each variation adds one Press Screen layer and keeps existing layers intact. Leave room for it and raise Mix above zero before comparing.
+
+```json
+{ "source": "bay.jpg", "recipe": "bay.json", "seed": "PRESS", "keepColor": true, "phase": 50 }
+```
+
+The example shows the default texture controls. A new seed varies the spacing, angle and amount. Set `keepColor` to false for colored inks. Change `phase` from 0 to 100 to move the pattern. Pass `entries` from the result to `render_sheet` with the same photo and a new output filename. Send the first entry’s `recipe` to `save_recipe` to keep the suggestion.
 
 ## Control the blend
 

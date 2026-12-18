@@ -290,3 +290,54 @@ test('an empty sheet can recover from a failed import and leaves the active edit
   click('Back to editor');
   await pixels(inverted);
 });
+
+test('texture tuning stays local until Apply, then updates exactly one editable layer', async () => {
+  load(file(negative));
+  await pixels(inverted);
+  click('Lock Invert for remix');
+  click('Texture lab');
+  await screen.findByLabelText('Texture phase');
+  click('Ripple');
+  await waitFor(() => expect(button('Apply texture')).toBeEnabled());
+  click('Before');
+  expect(button('Apply texture')).toBeDisabled();
+  click('Before');
+  click('Keep color');
+  click('Shuffle');
+  change('Texture angle', '72');
+  change('Texture density', '56');
+  change('Texture amount', '45');
+  change('Texture duration', '3');
+  await waitFor(() => expect(screen.getByLabelText('Play texture')).toBeEnabled(), {
+    timeout: 3000,
+  });
+  click('Play texture');
+  click('Pause texture');
+  change('Texture phase', '70');
+  change('Motion format', 'zip');
+  click('Download motion');
+  await waitFor(() => expect(downloads).toContain('imhax-ripple.zip'));
+  click('Apply texture');
+  expect(button('Lock Invert for remix')).toHaveAttribute('aria-pressed', 'true');
+  click('Texture lab');
+  await screen.findByLabelText('Texture phase');
+  expect(screen.getByLabelText('Texture phase')).toHaveValue('70');
+  expect(screen.getByLabelText('Texture angle')).toHaveValue('72');
+  expect(screen.getByLabelText('Texture density')).toHaveValue('56');
+  expect(screen.getByLabelText('Texture amount')).toHaveValue('45');
+  expect(button('Keep color')).toHaveAttribute('aria-pressed', 'false');
+  click('Engraving');
+  await waitFor(() => expect(button('Update texture')).toBeEnabled());
+  click('Update texture');
+  expect(screen.getAllByLabelText('Remove Press Screen')).toHaveLength(1);
+  click('Undo');
+  expect(screen.getByRole('heading', { name: 'Ripple' })).toBeInTheDocument();
+  click('Undo');
+  await pixels(inverted);
+  expect(screen.queryByLabelText('Remove Press Screen')).not.toBeInTheDocument();
+  click('Texture lab');
+  await screen.findByLabelText('Texture phase');
+  click('Close texture lab');
+  click('Redo');
+  expect(screen.getByRole('heading', { name: 'Ripple' })).toBeInTheDocument();
+});

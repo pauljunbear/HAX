@@ -77,6 +77,7 @@ exports[`golden-image regression harness effect output signatures are stable: ef
   "pixelate": "24x24:2304:ba7f5445",
   "posterEdges": "24x24:2304:c2e452fa",
   "posterize": "24x24:2304:9cccca0d",
+  "pressScreen": "24x24:2304:b92847d7",
   "proMist": "24x24:2304:1f42f217",
   "relight": "24x24:2304:6037455a",
   "retroDithering": "24x24:2304:ac91e80a",

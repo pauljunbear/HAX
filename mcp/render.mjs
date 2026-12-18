@@ -2,6 +2,9 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { createCanvas, loadImage } from 'canvas';
 import { imageSize } from 'image-size';
 import {
+  PRESS_STYLES,
+  pressRecipe,
+  suggestPress,
   traceLayers,
   pixelHex,
   traceEdge,
@@ -89,7 +92,16 @@ async function renderSheet(image, width, height, sheet) {
   };
 }
 
-async function render({ source, recipe, maxEdge, compare = false, sheet, transition, point }) {
+async function render({
+  source,
+  recipe,
+  maxEdge,
+  compare = false,
+  sheet,
+  transition,
+  point,
+  press,
+}) {
   const image = await decode(source);
   const longest = Math.max(image.width, image.height);
   const scale = Math.min(1, (point ? traceEdge(recipe) : (maxEdge ?? longest)) / longest);
@@ -101,7 +113,7 @@ async function render({ source, recipe, maxEdge, compare = false, sheet, transit
   }
   const output = createCanvas(compare ? 2 * width : width, height);
   const ctx = output.getContext('2d');
-  if (point) ctx.patternQuality = 'best';
+  if (point || press) ctx.patternQuality = 'best';
   ctx.drawImage(image, 0, 0, width, height);
   const pixels = ctx.getImageData(0, 0, width, height);
   if (point) {
@@ -145,6 +157,15 @@ async function render({ source, recipe, maxEdge, compare = false, sheet, transit
     };
   }
   const applied = await apply(pixels, recipe);
+  if (press) {
+    const { seed, keepColor, phase } = press;
+    const { suggestion, styles } = suggestPress(pixels, seed);
+    const entries = styles.map(style => ({
+      name: PRESS_STYLES[style.style],
+      recipe: pressRecipe(recipe, style, keepColor, phase),
+    }));
+    return { seed, suggestion, entries };
+  }
   ctx.putImageData(pixels, compare ? width : 0, 0);
   return {
     width: output.width,

@@ -32,3 +32,8 @@ export const { traceEdge, traceLayers, pixelHex } = load(
   import.meta.url
 );
 export const { BLENDS, TONES } = load('../src/lib/effects/blend.ts', import.meta.url);
+export const { suggestPress, pressRecipe, PRESS_PREVIEW_EDGE } = load(
+  '../src/lib/press.ts',
+  import.meta.url
+);
+export const { PRESS_STYLES } = load('../src/lib/effects/pressScreen.ts', import.meta.url);

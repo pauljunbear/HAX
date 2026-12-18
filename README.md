@@ -2,6 +2,7 @@
 
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
+- [Explore textures and animate a print](docs/texture-lab.md)
 - [Save a look and edit a shoot](docs/shoot.md)
 - [Audit and measurements](docs/studio-audit.md)
 - [Implementation and release plan](docs/studio-plan.md)
@@ -17,6 +18,14 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 4. Hold **Space** for the original, drag **Split**, or click **Inspect** and move the point with the arrow keys to see what each layer did. Undo and redo with Cmd/Ctrl-Z and Shift-Cmd/Ctrl-Z. A completed slider drag is one edit.
 5. Bookmark the version. Try **Night bus**, then use **Swap** to compare. In **Loop**, choose your saved version as the start, set the duration and scrub through. Save a GIF or an Origami kit.
 6. **Export → PNG** preserves the dimensions of your open photo. JPEG uses 95% quality. **Editable recipe** saves settings as JSON. To resume, open the photo, then open the JSON. Download your work before leaving. History and the bookmark belong to this session.
+
+## Keep the colors and move the ink
+
+Open **Texture lab** above the layers. The first of six prints is suggested from your photo’s light and detail. Select a crop to see it full size. Try **Shuffle** for another set of settings. **Keep color** preserves hue while the ink changes brightness. Turn it off to try each print’s ink and paper colors. Use **Before** to compare.
+
+Drag across the photo to move the ink, use the arrow keys on the slider or press Play. Choose **Interactive HTML** for an offline piece, **Loop GIF** for a silent loop, or **Origami kit** for an image sheet, editable frame settings and a JavaScript patch. Each download includes rendered images. Motion has 21 positions and a maximum long edge of 720 pixels.
+
+**Apply texture** keeps the visible frame as one editable Press Screen layer. Save the look or export the photo at full size. Reopening the lab updates a visible, unlocked final Press Screen with normal blending and all tones. Lock it to build a second print layer on top.
 
 ## Carry a look through a shoot
 

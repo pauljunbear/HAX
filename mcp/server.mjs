@@ -8,6 +8,8 @@ import {
   BLENDS,
   TONES,
   MOODS,
+  MAX_LAYERS,
+  PRESS_PREVIEW_EDGE,
   EFFECT_META,
   LOOKS,
   compose,
@@ -162,7 +164,8 @@ let rendering = false;
 async function render({ source, output, ...job }, { signal }) {
   checkFile(source, IMAGE_EXTENSIONS);
   const extension = job.transition ? '.zip' : '.png';
-  if (!job.point) checkFile(output, [extension]);
+  const readOnly = job.point || job.press;
+  if (!readOnly) checkFile(output, [extension]);
   if (rendering) throw new Error('A render is in progress. Retry after it finishes.');
   signal.throwIfAborted();
   const worker = new Worker(new URL('./render.mjs', import.meta.url), {
@@ -175,7 +178,7 @@ async function render({ source, output, ...job }, { signal }) {
     const [{ bytes, error, ...details }] = await once(worker, 'message', { signal: deadline });
     if (error) throw new Error(error);
     deadline.throwIfAborted();
-    if (job.point) return details;
+    if (readOnly) return details;
     await writeNew(output, extension, bytes);
     return {
       output,
@@ -210,6 +213,33 @@ tool(
   async ({ recipe, ...args }, extra) =>
     render({ ...args, recipe: await readRecipe(recipe) }, extra),
   true
+);
+
+tool(
+  'suggest_textures',
+  'Read a local photo with its optional grade and rank six editable print textures. Each preserves existing layers, locks and mix. Pass the returned entries directly to render_sheet. No files are written.',
+  {
+    source: filename,
+    recipe: recipeInput.optional(),
+    seed: id.optional().describe('Seed for texture settings. Defaults to PRESS.'),
+    keepColor: z.boolean().optional().describe('Preserve hue. Defaults to true.'),
+    phase: z
+      .int()
+      .min(0)
+      .max(100)
+      .optional()
+      .describe('Position in the print motion. Defaults to 50.'),
+  },
+  async ({ source, recipe, seed = 'PRESS', keepColor = true, phase = 50 }, extra) => {
+    const base = recipe ? await readRecipe(recipe) : parseRecipe({ version: 1, layers: [] });
+    if (!base.mix) throw new Error('Raise Mix above zero to see a texture.');
+    if (base.layers.length >= MAX_LAYERS)
+      throw new Error('Remove a layer to make room for a texture.');
+    return render(
+      { source, maxEdge: PRESS_PREVIEW_EDGE, recipe: base, press: { seed, keepColor, phase } },
+      extra
+    );
+  }
 );
 
 tool(

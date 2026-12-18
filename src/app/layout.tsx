@@ -4,6 +4,7 @@ import '../styles/light-theme.css';
 import '../styles/hax-system.css';
 import '../styles/darkroom.css';
 import '../styles/shoot.css';
+import '../styles/press.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

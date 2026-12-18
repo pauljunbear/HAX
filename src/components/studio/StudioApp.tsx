@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
   Play,
+  Fingerprint,
   Grid2X2,
   FolderHeart,
   ArrowDownToLine,
@@ -35,6 +36,8 @@ import { emptySheet, MAX_PHOTOS } from './sheet';
 import Controls, { Range } from './Controls';
 import Stage from './Stage';
 import InspectDialog from './InspectDialog';
+import TextureLab from './TextureLab';
+import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
 
 function lookEdit(id: string) {
@@ -70,6 +73,8 @@ export default function StudioApp() {
   const [sheetError, setSheetError] = useState('');
   const [inspect, setInspect] = useState(false);
   const [transition, setTransition] = useState(false);
+  const [lab, openLab] = useState(false);
+  const labButton = useRef<HTMLButtonElement>(null);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState(false);
   const [focus, setFocus] = useState(false);
@@ -141,7 +146,15 @@ export default function StudioApp() {
             getLook(slug)?.name || getLook(slug.slice(5))?.name || title
           );
           return show('/examples/source.jpg', 'Study photo', task, doc).then(ok => {
-            if (ok) setExample(true);
+            if (ok) {
+              setExample(true);
+              if (
+                getParams().get('lab') === 'texture' &&
+                getParams().get('sheet') !== 'study' &&
+                !blockedPress(doc.recipe)
+              )
+                openLab(true);
+            }
             return ok;
           });
         })
@@ -345,6 +358,10 @@ export default function StudioApp() {
       setSaving(false);
     }
   };
+  const closeLab = () => {
+    openLab(false);
+    requestAnimationFrame(() => labButton.current?.focus());
+  };
   const roll = (mood = edit.mood, wildness = edit.wildness, seed = randSeed()) => {
     if (pins > MAX_LAYERS - 6) {
       setNotice('Unlock a few layers to leave room for a remix.');
@@ -356,7 +373,11 @@ export default function StudioApp() {
     <div
       className={'hx' + (focus ? ' hx-focus' : '')}
       onPointerDownCapture={e => {
-        if (e.target instanceof HTMLInputElement && e.target.type === 'range')
+        if (
+          e.target instanceof HTMLInputElement &&
+          e.target.type === 'range' &&
+          !e.target.closest('.hx-press')
+        )
           dispatch({ type: 'start' });
       }}
       onDragOver={e => {
@@ -368,7 +389,7 @@ export default function StudioApp() {
       }}
       onDrop={e => {
         e.preventDefault();
-        if (transition || inspect || myLooks || showSheet) {
+        if (lab || transition || inspect || myLooks || showSheet) {
           setDragging(false);
           return;
         }
@@ -591,6 +612,22 @@ export default function StudioApp() {
             <h3>Layers</h3>
             <small>{layers.length}</small>
             <button
+              ref={labButton}
+              className="hx-lab-open"
+              disabled={!image}
+              onClick={() => {
+                const reason = blockedPress(recipe);
+                if (reason) setNotice(reason);
+                else {
+                  setNotice('');
+                  openLab(true);
+                }
+              }}
+            >
+              <Fingerprint />
+              Texture lab
+            </button>
+            <button
               disabled={!image || !layers.length}
               title="See what each layer changes at any point in the photo"
               onClick={() => setInspect(true)}
@@ -687,6 +724,18 @@ export default function StudioApp() {
           onEdit={index => {
             setInspect(false);
             dispatch({ type: 'select', index });
+          }}
+        />
+      )}
+      {lab && image && (
+        <TextureLab
+          image={image}
+          recipe={recipe}
+          name={edit.name}
+          onClose={closeLab}
+          onApply={(next, title) => {
+            apply({ ...edit, name: title, recipe: next, active: next.layers.length - 1 });
+            closeLab();
           }}
         />
       )}

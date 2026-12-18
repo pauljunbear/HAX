@@ -91,6 +91,7 @@ export const effectCategories: Record<string, EffectCategory> = {
       'noise',
       'fractalNoise',
       'chromaticGrain',
+      'pressScreen',
       'paperRelief',
       'weavePattern',
       'topographicContours',

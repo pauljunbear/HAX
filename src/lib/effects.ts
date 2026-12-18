@@ -49,6 +49,7 @@ import { applyHslSecondary, HSLSECONDARY_EFFECT } from './effects/pro/hslSeconda
 import { applyExposure, EXPOSURE_EFFECT } from './effects/pro/exposure';
 import { applyChannelMixer, CHANNELMIXER_EFFECT } from './effects/pro/channelMixer';
 import { applyBleachBypass, BLEACHBYPASS_EFFECT } from './effects/pro/bleachBypass';
+import { createPressScreen, PRESS_EFFECT } from './effects/pressScreen';
 import { applySurfaceBlur, SURFACEBLUR_EFFECT } from './effects/pro/surfaceBlur';
 
 // Ordered catalog of all emulated film stocks. The `preset` index of the
@@ -479,6 +480,8 @@ export const applyEffect = async (
         return [createCrystalFacetEffect(settings), {}];
       case 'thermalPalette':
         return [createThermalPaletteEffect(settings), {}];
+      case 'pressScreen':
+        return [createPressScreen(settings), {}];
       case 'paperRelief':
         return [createPaperReliefEffect(settings), {}];
       case 'inkOutlinePop':
@@ -5684,6 +5687,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
       seedSetting,
     ],
   },
+  pressScreen: PRESS_EFFECT,
   paperRelief: {
     label: 'Paper Relief',
     category: 'Texture',

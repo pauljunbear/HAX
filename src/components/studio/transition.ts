@@ -18,13 +18,40 @@ export async function encodeLoop(
   update: (v: number) => void,
   signal: AbortSignal
 ) {
+  return encodeFrames(t => blend(a, b.data, t), seconds, update, signal);
+}
+
+// GIF has no partial opacity. Match the black matte in the Origami transition
+// instead of letting the encoder treat hidden RGB as a visible color.
+export function gifPixels(frame: ImageData) {
+  const { data, width, height } = frame;
+  let opaque: ImageData | undefined;
+  for (let i = 3; i < data.length; i += 4) {
+    if (data[i] === 255) continue;
+    if (!opaque) {
+      opaque = new ImageData(width, height);
+      opaque.data.set(data);
+    }
+    for (let c = i - 3; c < i; c++) opaque.data[c] = (data[c] * data[i]) / 255;
+    opaque.data[i] = 255;
+  }
+  return opaque ?? frame;
+}
+
+export async function encodeFrames(
+  at: (progress: number) => ImageData,
+  seconds: number,
+  update: (v: number) => void,
+  signal: AbortSignal
+) {
   const { default: GIF } = await import('gif.js');
   signal.throwIfAborted();
+  const first = at(0);
   const encoder = new GIF({
     workers: 2,
     workerScript: '/gif.worker.js',
-    width: a.width,
-    height: a.height,
+    width: first.width,
+    height: first.height,
     quality: gifSampleIntervalFromQuality(7),
     repeat: 0,
   });
@@ -32,7 +59,7 @@ export async function encodeLoop(
   for (let i = 0; i < frames; i++) {
     // GIF delays are centiseconds. Rounding the boundaries keeps total duration exact.
     const delay = 10 * (Math.round((100 * (i + 1)) / 12) - Math.round((100 * i) / 12));
-    encoder.addFrame(blend(a, b.data, loopPhase(i, frames)), { delay });
+    encoder.addFrame(gifPixels(i === 0 ? first : at(loopPhase(i, frames))), { delay });
   }
   return new Promise<Blob>((resolve, reject) => {
     const timer = setTimeout(

@@ -120,9 +120,13 @@ Start with user-initiated import and export of favorite recipes, including optio
 
 ### 27. Improve suggestions through deliberate comparisons
 
+**Implemented locally for print textures.** [Texture lab](texture-lab.md) ranks six treatments using the photo after grading. The same measurements power the assistant’s `suggest_textures` tool. Broader Pairings and visual acceptance are still open.
+
 Compare current slot-based Pairings with a short list informed by clipped highlights, dominant colors and texture. Use the actual image locally. Show a reason such as “Adds grain without replacing the grade.” Measure how often a suggestion survives the next three edits and whether the user saves it. In a private dry run, score choices manually. Do not infer visual quality from Origami wiring frequencies or send photos to a model.
 
 ### 28. Extend motion where it changes the outcome
+
+**Implemented locally for Press Screen.** Dragging changes the spatial phase of the selected texture. Each exported stop has its own recipe. Browser playback and the Origami JavaScript definitions are covered in [the verification recipe](../.agents/skills/verify-imhax/features/texture.md). Native placement still needs an Origami Studio check.
 
 First try one editable parameter over time. Use a bounded continuous field such as opacity. Keep randomness fixed and evaluate frames from the original at an absolute time, including scrubbing backwards. Treat discrete palette and algorithm changes as cuts. Compare a live parameter animation against the existing two-frame dissolve. Continue only if it creates visibly different intermediate detail worth the added render time. Keep the existing inexpensive dissolve available.
 

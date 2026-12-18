@@ -1,6 +1,6 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { origamiKit } from '@/lib/export/origami';
-import { loopPhase } from './transition';
+import { gifPixels, loopPhase } from './transition';
 import { initial } from './document';
 
 class Input {
@@ -49,4 +49,14 @@ test.each([1, 2, 3, 4])(
 test('invalid duration cannot become patch code', () => {
   for (const invalid of [NaN, Infinity, 0, 1.4, 5])
     expect(() => origamiKit(endpoint, endpoint, invalid)).toThrow();
+});
+
+test('the GIF encoder never shows hidden RGB, or mutates reusable texture frames', () => {
+  const frame = new ImageData(3, 1);
+  frame.data.set([92, 240, 37, 0, 255, 60, 0, 128, 12, 30, 70, 255]);
+  const before = frame.data.slice();
+  const visible = gifPixels(frame);
+  expect(Array.from(visible.data)).toEqual([0, 0, 0, 255, 128, 30, 0, 255, 12, 30, 70, 255]);
+  expect(frame.data).toEqual(before);
+  expect(gifPixels(visible)).toBe(visible);
 });
