@@ -1,0 +1,146 @@
+.hx .hx-print-tools button.hx-stages-open {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  padding-inline: 9px;
+}
+.hx .hx-stages-open svg {
+  color: var(--hot);
+}
+.hx .hx-print-tools button {
+  min-width: 0;
+}
+.hx .hx-print-tools button:first-child {
+  padding-inline: 8px;
+  gap: 5px;
+  white-space: nowrap;
+}
+.hx .hx-stocks-open {
+  padding-inline: 8px;
+}
+.fs-tabs,
+.fs-finishes {
+  display: flex;
+  border-radius: 9px;
+  background: #101011;
+  padding: 3px;
+  gap: 2px;
+}
+.fs-tabs button,
+.fs-finishes button {
+  flex: 1;
+  padding-inline: 4px;
+}
+.hx .fs-tabs button[aria-pressed='true'],
+.hx .fs-finishes button[aria-pressed='true'] {
+  background: #373738;
+  color: var(--ink);
+}
+.hx .fs-finishes button[aria-pressed='true'] {
+  background: #422c23;
+  color: #ffad87;
+}
+.fs-print {
+  display: grid;
+  gap: 12px;
+}
+.fs-print .fs-row {
+  justify-content: space-between;
+  align-items: center;
+}
+.fs-print p {
+  font-size: 13px;
+}
+.fs-print p[role='status'] {
+  min-height: 0;
+  color: var(--ink);
+  margin: 0;
+}
+.fs-print .fs-finishes button {
+  font-size: 13px;
+  padding: 4px 6px;
+}
+.fs-print output {
+  white-space: nowrap;
+}
+.fs-develop .fs-controls .fs-tabs ~ p {
+  margin: 0;
+}
+@media (max-width: 1090px) {
+  .hx .hx-stages-open span {
+    display: none;
+  }
+}
+@media (min-width: 611px) and (max-width: 950px) {
+  .hx .hx-print-tools button:first-child svg {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .fs-print {
+    gap: 9px;
+  }
+  .fs-print .fs-finishes button {
+    padding-inline: 3px;
+  }
+  .fs-print p {
+    font-size: 12px;
+  }
+}
+
+.hx .fs-print .fs-finishes button {
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 3px 6px;
+  border-radius: 6px;
+}
+.fs-finishes canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5/4;
+  object-fit: cover;
+  background: var(--plate);
+  border-radius: 3px;
+}
+.fs-finishes canvas[aria-label] {
+  display: none;
+}
+@media (max-width: 610px) {
+  .hx .hx-print-tools button,
+  .hx .hx-print-tools button.hx-stages-open,
+  .hx .hx-print-tools button:first-child {
+    padding-inline: 5px;
+    min-width: 26px;
+  }
+  .hx .hx-print-tools {
+    gap: 3px;
+  }
+}
+@media (max-height: 680px) {
+  .fs-finishes canvas {
+    display: none;
+  }
+}
+
+@media (max-width: 800px) {
+  .hx-scroll {
+    scroll-padding-block: 12px;
+  }
+  .hx-layer:focus-within .hx-property:focus-within {
+    scroll-margin-block: 14px;
+  }
+}
+
+.fs-developing {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #101011d9;
+  color: #f8f4ef;
+  font-size: 13px;
+  border-radius: 6px;
+  padding: 5px 10px;
+  pointer-events: none;
+}

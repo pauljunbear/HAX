@@ -12,6 +12,9 @@ import '../styles/subject.css';
 import '../styles/spatial.css';
 import '../styles/print-room.css';
 import '../styles/stocks.css';
+import '../styles/taste.css';
+import '../styles/recipeExplorer.css';
+import '../styles/development.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

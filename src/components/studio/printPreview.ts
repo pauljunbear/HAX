@@ -57,7 +57,12 @@ export function usePrintPreview(image: HTMLImageElement, recipe?: Recipe) {
       return undefined;
     }
   }, [image]);
-  const [shown, show] = useState<{ recipe: Recipe; frame?: ImageData; error?: string }>();
+  const [shown, show] = useState<{
+    original: ImageData;
+    recipe: Recipe;
+    frame?: ImageData;
+    error?: string;
+  }>();
   useEffect(() => {
     if (!original) return;
     const preview = (queue.current = new PrintPreview(new Session(original)));
@@ -67,28 +72,31 @@ export function usePrintPreview(image: HTMLImageElement, recipe?: Recipe) {
     };
   }, [original]);
   useEffect(() => {
-    if (!recipe || !queue.current) return;
+    if (!original || !recipe || !queue.current) return;
     let current = true;
-    const update = requestAnimationFrame(() =>
-      queue.current?.request(
-        recipe,
-        frame => {
-          if (current) show({ recipe, frame });
-        },
-        error => {
-          if (current) show({ recipe, error });
-        }
-      )
+    queue.current.request(
+      recipe,
+      frame => {
+        if (current) show({ original, recipe, frame });
+      },
+      error => {
+        if (current) show({ original, recipe, error });
+      }
     );
     return () => {
       current = false;
-      cancelAnimationFrame(update);
     };
   }, [recipe, original]);
+  const visible = shown?.original === original ? shown : undefined;
   const error = !original
     ? 'Cannot read this image. Open a smaller photo.'
-    : shown?.recipe === recipe
-      ? shown?.error
+    : visible?.recipe === recipe
+      ? visible?.error
       : undefined;
-  return { original, frame: shown?.frame, ready: !!shown?.frame && shown.recipe === recipe, error };
+  return {
+    original,
+    frame: visible?.frame,
+    ready: !!visible?.frame && visible.recipe === recipe,
+    error,
+  };
 }

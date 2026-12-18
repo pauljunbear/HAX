@@ -173,3 +173,28 @@ export const STARTER_STOCKS: FilmStock[] = [
     }
   ),
 ];
+
+export function filmLayer(recipe: Recipe) {
+  return recipe.layers.find(
+    l => l.effectId === 'unifiedFilm' && l.visible && l.opacity && l.settings.strength
+  );
+}
+
+export function stockIssue(recipe: Recipe) {
+  if (!recipe.mix || !filmLayer(recipe))
+    return 'Start with a visible Film layer and raise Mix to save a stock.';
+  if (
+    recipe.layers.some(
+      l => l.animation || l.mask?.motion || l.mask?.subject || l.mask?.strokes.length
+    )
+  )
+    return 'Keep photo-specific shapes, brush strokes and animation in My looks. Remove them to save a reusable stock.';
+  return '';
+}
+
+export function stockSignature(recipe: Recipe) {
+  return JSON.stringify([
+    recipe.mix,
+    recipe.layers.filter(l => l.visible && l.opacity).map(l => ({ ...l, locked: false })),
+  ]);
+}

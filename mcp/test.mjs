@@ -1243,3 +1243,95 @@ test('all starter stocks open as editable film layers from the catalog', async (
     await call('validate_recipe', { recipe: result.recipe });
   }
 });
+
+test('develop_shoot meters the original and passes personal prints through to sheets and image exports', async () => {
+  const sources = ['in.png', 'Båy 01.jpg'];
+  const profile = 'taste.json';
+  const rows = [
+    { stock: 'film-iris', wins: 2, losses: 0, ties: 1 },
+    { stock: 'film-linen', wins: 0, losses: 2, ties: 1 },
+  ];
+  const taste = { format: 'imhax-taste-1', samples: [{ rows }] };
+  await writeFile(join(root, profile), JSON.stringify(taste));
+  const result = await call('develop_shoot', { sources, profile });
+  assert.deepEqual(result.picks, [
+    { id: 'film-iris', name: 'Iris', wins: 2, losses: 0, ties: 1, finish: 'Metered' },
+  ]);
+  assert.deepEqual(
+    result.photos.map(p => p.source),
+    sources
+  );
+  const { reading, entries } = result.photos[0];
+  assert.ok(reading.mid < 80);
+  const entry = entries[0];
+  const iris = await call('get_look', { lookId: 'film-iris' });
+  assert.deepEqual(entry.recipe.layers.slice(0, -1), iris.recipe.layers);
+  assert.equal(entry.recipe.layers.at(-1).effectId, 'darkroom');
+  assert.ok(entry.recipe.layers.at(-1).settings.push > 0);
+  await call('render_sheet', { source: sources[0], output: 'taste-sheet.png', entries });
+  const print = await call('render_image', {
+    source: sources[0],
+    output: 'taste-print.png',
+    recipe: entry.recipe,
+  });
+  const rerun = await call('develop_shoot', { sources: [sources[0]], recipe: entry.recipe });
+  assert.deepEqual(rerun.photos[0].entries[0].recipe, entry.recipe);
+  const replay = await call('render_image', {
+    source: sources[0],
+    output: 'taste-replay.png',
+    recipe: rerun.photos[0].entries[0].recipe,
+  });
+  assert.equal(print.sha256, replay.sha256);
+  assert.deepEqual(await readFile(join(root, sample.source)), original);
+  await fails('develop_shoot', { sources, recipe, profile }, /either/);
+  await fails('develop_shoot', { sources: [sources[0], sources[0]] }, /only once/);
+  await fails('develop_shoot', { sources, profile: '../taste.json' }, /name|invalid|path|file/i);
+  await writeFile(
+    join(root, 'invalid-profile.json'),
+    JSON.stringify({ ...taste, photos: sources })
+  );
+  await fails('develop_shoot', { sources, profile: 'invalid-profile.json' }, /taste|profile/i);
+  const tied = rows.map(row => ({ ...row, wins: 0, losses: 0 }));
+  await writeFile(join(root, 'tie.json'), JSON.stringify({ ...taste, samples: [{ rows: tied }] }));
+  await fails('develop_shoot', { sources, profile: 'tie.json' }, /more wins/);
+});
+
+test('a personal paper treatment survives default development and is replaced only by an explicit finish', async () => {
+  const sources = [sample.source];
+  const { recipe: base } = await call('get_look', { lookId: 'film-iris' });
+  const rows = [-60, 48].map((paper, i) => ({
+    stock: {
+      id: 'saved-' + i,
+      name: 'Iris',
+      description: 'My stock / Version ' + (i + 1),
+      recipe: { ...base, layers: [...base.layers, { effectId: 'darkroom', settings: { paper } }] },
+    },
+    wins: 2,
+    losses: 0,
+    ties: 0,
+  }));
+  rows.push({ stock: 'film-iris', wins: 0, losses: 4, ties: 0 });
+  const profile = 'paper.json';
+  await writeFile(
+    join(root, profile),
+    JSON.stringify({ format: 'imhax-taste-1', samples: [{ rows }] })
+  );
+  const saved = await call('develop_shoot', { sources, profile });
+  assert.deepEqual(
+    saved.picks.map(s => s.id),
+    ['saved-0', 'saved-1']
+  );
+  assert.deepEqual(
+    saved.picks.map(s => s.name),
+    ['My stock / Version 1 / Iris', 'My stock / Version 2 / Iris']
+  );
+  assert.deepEqual(
+    saved.photos[0].entries.map(e => e.recipe.layers.at(-1).settings.paper),
+    [-60, 48]
+  );
+  const fixed = await call('develop_shoot', { sources, profile, finish: 'Ember' });
+  assert.deepEqual(
+    fixed.photos[0].entries.map(e => e.recipe.layers.at(-1).settings.paper),
+    [46, 46]
+  );
+});

@@ -2,6 +2,8 @@
 
 Pick the treatment that fits the photograph before you see its name. Develop your choice, save a version and try it across a different shoot. The editor and assistant use the same still recipes. The twelve starters are creative interpretations of film. They do not predict the exact response of a physical emulsion, scanner or printer.
 
+See [development and personal preferences](development.md) for the Print controls, recipe explorer and optional My taste profile.
+
 ## Start a comparison
 
 1. Open a photo or add a group to **Sheet**. Close the sheet and choose **Stocks** beside Print room. **Current** uses the active image. **Sheet** uses included photos from the sheet. Comparisons always develop the source directly so every candidate starts with the same pixels.

@@ -2,6 +2,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { createCanvas, loadImage } from 'canvas';
 import { imageSize } from 'image-size';
 import {
+  meterPhoto,
   PRESS_STYLES,
   PRESS_PHASES,
   PRESS_GRID,
@@ -181,6 +182,7 @@ async function render({
   pick,
   maskMotion,
   subjectFrame,
+  meter,
   timeline,
 }) {
   const image = await decode(source);
@@ -193,6 +195,11 @@ async function render({
     throw new Error('Render limit is 8 megapixels per panel. Try maxEdge 2400.');
   }
   const { output, ctx, pixels } = raster(image, width, height, compare);
+  if (meter) {
+    const reading = meterPhoto(pixels);
+    if (!reading) throw new Error('This photo has no visible samples.');
+    return { reading };
+  }
   if (subjectFrame) return { width, height, rgba: pixels.data };
   if (timeline) return renderTimeline(pixels, recipe, timeline);
   if (maskMotion) return renderMaskMotion(pixels, recipe, maskMotion);

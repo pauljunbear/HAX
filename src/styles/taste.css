@@ -1,0 +1,138 @@
+.fs-learn,
+.fs-taste-actions,
+.fs-taste > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.fs-learn {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.fs-learn span[role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 270px;
+}
+.fs-learn svg,
+.fs-learn span[role='alert'],
+.fs-taste p[role='alert'] {
+  color: #ffaf91;
+}
+.hx .fs-learn button,
+.hx .fs-taste-actions button:first-child {
+  background: #333336;
+  font-weight: 650;
+}
+.fs-taste {
+  padding-bottom: 22px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.fs-taste > header {
+  margin-bottom: 10px;
+}
+.hx .fs-taste h3 {
+  font-size: clamp(22px, 2vw, 28px);
+}
+.fs-taste > header button,
+.fs-taste p {
+  color: var(--dim);
+  font-size: 14px;
+}
+.fs-taste [aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.fs-favorites {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.hx .fs-favorites button {
+  display: grid;
+  grid-template-columns: minmax(90px, 40%) minmax(0, 1fr);
+  gap: 14px;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 2px;
+}
+.fs-favorites .fs-sample {
+  position: relative;
+  display: block;
+}
+.fs-favorites strong,
+.fs-taste small {
+  display: block;
+}
+.fs-favorites strong {
+  letter-spacing: -0.02em;
+  font-size: 17px;
+}
+.fs-taste small {
+  margin-top: 2px;
+  font:
+    500 14px/1.25 var(--font-hanken),
+    sans-serif;
+}
+.fs-taste .fs-early {
+  color: #ffaf91;
+}
+.fs-taste-details {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  max-width: 660px;
+}
+.fs-taste table {
+  width: 100%;
+  font-size: 14px;
+}
+.fs-taste th,
+.fs-taste td {
+  padding: 7px 4px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.fs-taste th:first-child {
+  overflow-wrap: anywhere;
+  text-align: left;
+  padding-left: 0;
+  width: 100%;
+}
+.fs-taste thead th {
+  color: var(--dim);
+  font-weight: 500;
+}
+.fs-taste td {
+  font: 13px var(--mono);
+}
+.fs-taste-actions {
+  justify-content: flex-start;
+}
+@media (max-width: 740px) {
+  .fs-favorites {
+    gap: 10px;
+  }
+  .hx .fs-favorites button {
+    grid-template-columns: 100%;
+    align-content: start;
+    gap: 7px;
+  }
+  .fs-favorites strong {
+    font-size: 15px;
+  }
+  .fs-taste small,
+  .fs-taste table,
+  .fs-learn {
+    font-size: 13px;
+  }
+  .fs-taste {
+    margin-bottom: 16px;
+    padding-bottom: 16px;
+  }
+}

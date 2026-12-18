@@ -34,6 +34,7 @@ import {
 import { sampleBilinear } from './effects/sampling';
 // Real film emulation: documented characteristic-curve substrate + per-stock recipes.
 import { applyFilmStock } from './effects/film/substrate';
+import { createDarkroom, DARKROOM_EFFECT } from './effects/film/development';
 import { KODAK_NEGATIVE_STOCKS } from './effects/film/stocks/kodak-negative';
 import { KODAK_SLIDE_STOCKS } from './effects/film/stocks/kodak-slide';
 import { FUJI_STOCKS } from './effects/film/stocks/fuji';
@@ -494,6 +495,8 @@ export const applyEffect = async (
         return [createCrystalFacetEffect(settings), {}];
       case 'thermalPalette':
         return [createThermalPaletteEffect(settings), {}];
+      case 'darkroom':
+        return [createDarkroom(settings), {}];
       case 'dyeTransfer':
         return [createDyeTransfer(settings), {}];
       case 'crossScreen':
@@ -5711,6 +5714,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
       seedSetting,
     ],
   },
+  darkroom: DARKROOM_EFFECT,
   dyeTransfer: DYE_TRANSFER_EFFECT,
   crossScreen: CROSS_SCREEN_EFFECT,
   silverPrint: SILVER_PRINT_EFFECT,

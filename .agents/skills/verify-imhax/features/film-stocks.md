@@ -9,3 +9,14 @@ Use the [Studio launch recipe](studio.md), production assets, a fresh profile an
 5. Inspect at 320px, phone landscape and desktop widths. Exercise keyboard focus, scroll, long names, loading and empty states. Ensure a portrait cannot cover Reveal, the vote bar or the close button. Exercise a local fixed roll, then verify a normal photo outside the study. Check paper page order, scale, resolution and both decoded images against the printed pair numbers if delivering proofs.
 
 This workflow was exercised locally in December 2026. Native phone gesture behavior, printed color, long-term browser storage and human taste require separate checks. The code owners are StudioApp, StockLibrary, BlindStudy, stockStudy, usePairFrames, personalStocks and blindPairs.
+
+## Development, versions and taste
+
+Follow the same isolated profile and private source rules. Use the new test modules in addition to the checks above. Read [Developing a photograph](../../../../docs/development.md) and the [MCP guide](../../../../mcp/README.md#develop-a-shoot). Record the build ID, actual dimensions, recipe, rendered pixel hashes and network requests. Local study data is optional in the deployed editor.
+
+1. In the review server, open `/?sheet=study&lab=develop&stock=film-iris&frame=2`. A small first image can appear during development. Wait for the ready canvas and enabled Apply. Check each finish against the same source and recipe in the local renderer. **Film** as a query value for `finish` opens the film alone. Change Paper and switch frames. Fixed settings must stay fixed. Metered must read the new source. Remove the print and make sure Film is unchanged.
+2. Save the result and apply. Check that the displayed photo follows the selected frame. Export PNG and JSON and compare decoded pixels and settings. Choose Stages, branch at an earlier layer and compare with Studio. Check that pinned layers stay visible, Cancel leaves the document unchanged and Apply version is fully undone in one step. Test a narrow portrait and verify the last thumbnail can be reached.
+3. From a fresh **Blind comparison** choose both sides, skip and tie. Check hidden names before reveal. Reveal alone must leave My taste empty. Learn, inspect raw counts, reload, export, then clear. The underlying ballot must still exist. A repeated save from the same study replaces the contribution. No synthetic votes in a user's profile.
+4. Put the test export and two photo copies in a dedicated assistant workspace. Use `develop_shoot`, then render the returned sheet entries. Require untouched inputs, two different personal finishes retained by default, a clear failure on malformed input, and no writes until explicitly rendering. The browser never sends a profile to the assistant automatically.
+
+Executed locally on 18 December 2026. Desktop browser and emulated widths only. No physical phone, calibrated monitor or paper acceptance.

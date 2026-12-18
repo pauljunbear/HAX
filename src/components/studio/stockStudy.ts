@@ -1,6 +1,5 @@
-import type { Recipe } from '@/lib/recipe';
 import type { Pair } from '@/lib/blindPairs';
-import { STARTER_STOCKS, type FilmStock } from '@/lib/personalStocks';
+import { stockSignature, stockIssue, STARTER_STOCKS, type FilmStock } from '@/lib/personalStocks';
 import type { SavedLook } from './savedLooks';
 
 export type PickSide = 'A' | 'B' | 'Tie' | 'Skip';
@@ -14,23 +13,7 @@ export function displayStock(stock: FilmStock) {
     : stock.name;
 }
 
-export function filmLayer(recipe: Recipe) {
-  return recipe.layers.find(
-    l => l.effectId === 'unifiedFilm' && l.visible && l.opacity && l.settings.strength
-  );
-}
-
-export function stockIssue(recipe: Recipe) {
-  if (!recipe.mix || !filmLayer(recipe))
-    return 'Start with a visible Film layer and raise Mix to save a stock.';
-  if (
-    recipe.layers.some(
-      l => l.animation || l.mask?.motion || l.mask?.subject || l.mask?.strokes.length
-    )
-  )
-    return 'Keep photo-specific shapes, brush strokes and animation in My looks. Remove them to save a reusable stock.';
-  return '';
-}
+export { filmLayer, stockIssue } from '@/lib/personalStocks';
 
 export function personalFilms(looks: SavedLook[]): FilmStock[] {
   return looks.flatMap(({ id, name, versions }) =>
@@ -54,10 +37,7 @@ export function uniqueFilms(stocks: FilmStock[]) {
     .sort((a, b) => (a.id < b.id ? -1 : a.id === b.id ? 0 : 1));
   const starters = stocks.filter(s => !s.id.startsWith('saved-'));
   return [...personal, ...starters].filter(({ recipe }) => {
-    const signature = JSON.stringify([
-      recipe.mix,
-      recipe.layers.filter(l => l.visible && l.opacity).map(l => ({ ...l, locked: false })),
-    ]);
+    const signature = stockSignature(recipe);
     if (used.has(signature)) return false;
     used.add(signature);
     return true;

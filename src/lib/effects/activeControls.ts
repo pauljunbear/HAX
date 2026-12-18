@@ -111,6 +111,9 @@ export function inactiveReason(
       )
         return 'Increase Paper Texture.';
       break;
+    case 'darkroom':
+      if (property === 'seed' && read('silver') === 0) return 'Increase Silver grain.';
+      break;
     case 'unifiedFilm': {
       const stock = FILM_STOCKS[read('preset')] ?? FILM_STOCKS[0];
       if (property === 'halation' && !stock.halation?.intensity)

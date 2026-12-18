@@ -36,6 +36,7 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 | `list_workspace`     | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
 | `list_catalog`       | Lists effect IDs, hidden legacy filters, curated looks, starter film stocks and moods.                                                                                                                               |
 | `describe_effect`    | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
+| `develop_shoot`      | Meters one to ten photos. Returns editable print recipes from an optional taste profile or one base recipe. Reads local files only.                                                                                  |
 | `get_look`           | Returns a named look or starter film stock as an editable recipe.                                                                                                                                                    |
 | `compose_recipe`     | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
 | `print_recipe`       | Lists still treatments or creates editable layers with linked controls and an optional finish.                                                                                                                       |
@@ -86,6 +87,25 @@ A contact sheet can combine built-in looks and saved recipes.
   ]
 }
 ```
+
+## Develop a shoot
+
+To start from personal choices, reveal a blind comparison in Studio, choose **Learn from these picks**, then **All stocks → My taste → Details → Export taste**. Put the exported profile and photos in the dedicated assistant workspace. The tool never reads browser storage. Use the actual file names in your folder.
+
+```json
+{
+  "sources": ["window.jpg", "pavement.png"],
+  "profile": "taste.json",
+  "limit": 3
+}
+```
+
+Call `develop_shoot` with those arguments. Pass each result's `source` and `entries` to `render_sheet` and choose a new output PNG. Pass a selected entry's `recipe` to `render_image` or `save_recipe`. The profile includes personal stock names, recipe settings and counts. Clear it from the workspace when you no longer want it available there.
+
+- Use either a profile file or a `recipe` (inline or file). Omitting both starts from the original.
+- Profile choices need more picks than losses. The default limit is three suggestions and the maximum is six. A saved personal finish takes precedence unless you explicitly choose a finish. Check `picks` for the effective finish and version.
+- `Metered` adapts to each source. `Pearl`, `Ember` and `Slate` set fixed values. A replacement updates the last editable plain Darkroom Print layer. A locked, hidden or selective layer remains intact.
+- The tool checks filenames, profile size and recipe limits before returning. Split large shoots or complex recipes into smaller groups. It writes no files. Restart an older assistant connection to refresh its list of tools.
 
 ## Work with film stocks
 

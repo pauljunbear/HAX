@@ -11,16 +11,28 @@ import {
   X,
 } from 'lucide-react';
 import { effectsConfig } from '@/lib/effects';
-import { type Recipe, stringifyRecipe } from '@/lib/recipe';
+import { MAX_LAYERS, type Recipe, stringifyRecipe } from '@/lib/recipe';
 import { STARTER_STOCKS, type FilmStock } from '@/lib/personalStocks';
 import { type Edit } from './document';
 import { MAX_LOOK_NAME, reviseLook, saveLook, type useSavedLooks } from './savedLooks';
-import { draw, download } from './surface';
+import { draw, download, raster } from './surface';
+import { renderFullFrame } from '@/lib/export/fullFrame';
 import { withPhoto } from './sheetExport';
 import { Thumbnails } from './Library';
 import { usePrintPreview } from './printPreview';
 import { Range } from './Controls';
 import { personalFilms, uniqueFilms, stockIssue, displayStock, filmLayer } from './stockStudy';
+import {
+  meterPhoto,
+  finishSettings,
+  PRINT_FINISHES,
+  printLayer,
+  setPrint,
+  type Reading,
+  type PrintFinish,
+} from '@/lib/development';
+import { Taste } from './Taste';
+import { PrintControls } from './PrintControls';
 import BlindStudy, { type Study } from './BlindStudy';
 
 type Photo = File | HTMLImageElement;
@@ -31,9 +43,12 @@ type Props = {
   edit: Edit;
   library: ReturnType<typeof useSavedLooks>;
   blind: boolean;
+  initialStock?: string;
+  initialFinish?: string;
+  firstFrame?: number;
   roll?: number;
   close: () => void;
-  apply: (stock: FilmStock, file?: File) => void;
+  apply: (stock: FilmStock, decoded: HTMLImageElement, file?: File) => void;
   manage: () => void;
 };
 
@@ -119,18 +134,41 @@ function StockGrid({
 }
 
 function Proof({
+  quick,
   image,
   recipe,
   onReady,
+  read,
 }: {
   image: HTMLImageElement;
-  recipe: Recipe;
+  recipe?: Recipe;
+  quick: boolean;
   onReady: () => void;
+  read: (image: HTMLImageElement, reading: Reading | null) => void;
 }) {
   const [held, hold] = useState(false);
   const { frame, ready, original, error } = usePrintPreview(image, recipe);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const view = held ? original : frame;
+  useLayoutEffect(() => {
+    if (original) read(image, meterPhoto(original));
+  }, [image, original, read]);
+  const [draft, preview] = useState<{ recipe: Recipe; frame: ImageData }>();
+  useEffect(() => {
+    if (!quick || frame || !recipe || error) return;
+    let current = true;
+    async function develop(active: Recipe) {
+      const small = raster(image, 420);
+      await renderFullFrame(small, active);
+      if (current) preview({ recipe: active, frame: small });
+    }
+    void develop(recipe).catch(() => {
+      if (current) preview(undefined);
+    });
+    return () => {
+      current = false;
+    };
+  }, [quick, image, recipe, frame, error]);
+  const view = held ? original : (frame ?? (draft?.recipe === recipe ? draft?.frame : undefined));
   useLayoutEffect(() => {
     if (view) draw(canvas.current!, view);
   }, [view]);
@@ -140,6 +178,11 @@ function Proof({
   return (
     <div className="fs-proof" aria-busy={!ready && !error}>
       <canvas ref={canvas} aria-label="Stock preview" />
+      {!held && !frame && !error && (
+        <span className="fs-developing" role="status">
+          Developing…
+        </span>
+      )}
       {error && <p role="alert">{error}</p>}
       <button aria-pressed={held} onClick={() => hold(!held)}>
         <Eye />
@@ -151,19 +194,43 @@ function Proof({
 function Develop({
   photo,
   stock,
+  startWith,
   library,
   apply,
 }: {
   photo: Photo;
   stock: FilmStock;
+  startWith?: PrintFinish;
   library: Props['library'];
-  apply: (s: FilmStock) => void;
+  apply: Props['apply'];
 }) {
-  const [recipe, set] = useState(stock.recipe);
+  const [base, set] = useState(stock.recipe);
+  const [printing, print] = useState(!!startWith);
+  const [mode, chooseFinish] = useState<PrintFinish | undefined>(startWith);
+  const [meter, record] = useState<{
+    photo: Photo;
+    image: HTMLImageElement;
+    reading: Reading | null;
+  }>();
+  const read = React.useCallback(
+    (image: HTMLImageElement, reading: Reading | null) => record({ photo, image, reading }),
+    [photo]
+  );
+  const reading = meter?.photo === photo ? meter.reading : undefined;
+  const recipe = useMemo(
+    () => (mode && reading ? setPrint(base, finishSettings(mode, reading)) : base),
+    [mode, reading, base]
+  );
+  const finish = printLayer(recipe);
+  const full = !finish && recipe.layers.length >= MAX_LAYERS;
   const [seen, confirm] = useState<{ photo: Photo; recipe: Recipe }>();
   const onReady = React.useCallback(() => confirm({ photo, recipe }), [photo, recipe]);
-  const ready = seen?.photo === photo && seen.recipe === recipe;
-  const [feedback, say] = useState('');
+  const ready = seen?.photo === photo && seen.recipe === recipe && (!mode || !!reading);
+  const [report, reportOn] = useState<{ recipe: Recipe; photo: Photo; message: string }>();
+  const feedback = report?.recipe === recipe && report.photo === photo ? report.message : '';
+  function say(message: string) {
+    reportOn(message ? { recipe, photo, message } : undefined);
+  }
   const [busy, wait] = useState(false);
 
   const [name, rename] = useState(() =>
@@ -172,12 +239,12 @@ function Develop({
   const [id, identify] = useState(stock.id.startsWith('saved-') ? stock.id.slice(6) : '');
   const existing = library.looks.find(l => l.id === id);
   const update = existing && existing.name === name.trim();
-  const layer = filmLayer(recipe)!;
+  const layer = filmLayer(base)!;
   const preset = effectsConfig.unifiedFilm.presetNames![layer.settings.preset];
   function adjust(key: string, value: number) {
     set({
-      ...recipe,
-      layers: recipe.layers.map(l =>
+      ...base,
+      layers: base.layers.map(l =>
         l === layer ? { ...l, settings: { ...l.settings, [key]: value } } : l
       ),
     });
@@ -202,54 +269,107 @@ function Develop({
   return (
     <div className="fs-develop">
       <Photograph source={photo}>
-        {img => <Proof key={img.src} image={img} recipe={recipe} onReady={onReady} />}
+        {img => (
+          <Proof
+            key={img.src}
+            image={img}
+            quick={stock.id.startsWith('film-')}
+            recipe={mode && reading === undefined ? undefined : recipe}
+            read={read}
+            onReady={onReady}
+          />
+        )}
       </Photograph>
       <div className="fs-controls">
         <h3>{displayStock(stock)}</h3>
-        <p>{stock.description}</p>
-        <label className="fs-label">
-          Film base
-          <select
-            value={layer.settings.preset}
-            onChange={e => adjust('preset', Number(e.target.value))}
-          >
-            {effectsConfig.unifiedFilm.presetNames!.map((name, i) => (
-              <option key={i} value={i}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {(['exposure', 'strength', 'grain', 'halation'] as const).map(key => {
-          const { min, max, step } = effectsConfig.unifiedFilm.settings!.find(s => s.id === key)!;
-          const label = {
-            exposure: 'Exposure',
-            strength: 'Strength',
-            grain: 'Grain',
-            halation: 'Halation',
-          }[key];
-          const value = layer.settings[key];
-          return (
-            <label key={key} className="fs-range">
-              <span>{label}</span>
-              <Range
-                label={label}
-                value={value}
-                min={key === 'strength' ? Math.min(1, value) : min}
-                max={max}
-                step={step}
-                change={v => adjust(key, v)}
-              />
-              <output>
-                {value}
-                {key === 'exposure' ? ' EV' : '%'}
-              </output>
+        <div className="fs-tabs" role="group" aria-label="Development controls">
+          <button aria-pressed={!printing} onClick={() => print(false)}>
+            Film
+          </button>
+          <button aria-pressed={printing} onClick={() => print(true)}>
+            Print{finish && !printing ? ' ✓' : ''}
+          </button>
+        </div>
+        {printing ? (
+          full ? (
+            <p>Make room for one more layer before developing.</p>
+          ) : (
+            <PrintControls
+              image={meter?.photo === photo ? meter.image : undefined}
+              recipe={base}
+              reading={reading}
+              mode={mode}
+              settings={finish?.settings}
+              pick={next => {
+                chooseFinish(next);
+                if (!next) set(setPrint(base, null));
+                say('');
+              }}
+              update={(key, value) => {
+                if (!finish) return;
+                set(setPrint(recipe, { ...finish.settings, [key]: value }));
+                chooseFinish(undefined);
+                say('');
+              }}
+            />
+          )
+        ) : (
+          <>
+            <p>
+              {layer.locked
+                ? 'Unlock the Film layer in Studio to change its settings.'
+                : stock.description}
+            </p>
+            <label className="fs-label">
+              Film base
+              <select
+                disabled={layer.locked}
+                value={layer.settings.preset}
+                onChange={e => adjust('preset', Number(e.target.value))}
+              >
+                {effectsConfig.unifiedFilm.presetNames!.map((name, i) => (
+                  <option key={i} value={i}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </label>
-          );
-        })}
+            {(['exposure', 'strength', 'grain', 'halation'] as const).map(key => {
+              const { min, max, step } = effectsConfig.unifiedFilm.settings!.find(
+                s => s.id === key
+              )!;
+              const label = {
+                exposure: 'Exposure',
+                strength: 'Strength',
+                grain: 'Grain',
+                halation: 'Halation',
+              }[key];
+              const value = layer.settings[key];
+              return (
+                <label key={key} className="fs-range">
+                  <span>{label}</span>
+                  <Range
+                    label={label}
+                    disabled={layer.locked}
+                    value={value}
+                    min={key === 'strength' ? Math.min(1, value) : min}
+                    max={max}
+                    step={step}
+                    change={v => adjust(key, v)}
+                  />
+                  <output>
+                    {value}
+                    {key === 'exposure' ? ' EV' : '%'}
+                  </output>
+                </label>
+              );
+            })}
+          </>
+        )}
         <div className="fs-row">
           <button
             onClick={() => {
+              chooseFinish(undefined);
               set(stock.recipe);
               say('');
             }}
@@ -258,6 +378,7 @@ function Develop({
             Reset
           </button>
           <button
+            disabled={!ready}
             onClick={() =>
               download(
                 new Blob([stringifyRecipe(recipe)], { type: 'application/json' }),
@@ -284,7 +405,7 @@ function Develop({
           <button
             className="fs-save"
             onClick={keep}
-            disabled={!!library.error || busy || !name.trim()}
+            disabled={!!library.error || busy || !name.trim() || !ready}
           >
             {update ? 'Save new version' : 'Save to My stocks'}
           </button>
@@ -292,7 +413,14 @@ function Develop({
           <button
             className="fs-go"
             disabled={!ready || busy}
-            onClick={() => apply({ ...stock, name: name.trim() || preset, recipe })}
+            onClick={() =>
+              meter?.photo === photo &&
+              apply(
+                { ...stock, name: name.trim() || preset, recipe },
+                meter.image,
+                photo instanceof File ? photo : undefined
+              )
+            }
           >
             Apply to photo <ChevronRight />
           </button>
@@ -319,14 +447,21 @@ export default function StockLibrary({
   manage,
   roll,
   blind,
+  initialStock,
+  initialFinish,
+  firstFrame = 0,
 }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [useSheet, setSheet] = useState(!!files.length);
   const photos: Photo[] = useSheet ? files : [activeFile ?? image];
-  const [index, choose] = useState(activeFile ? Math.max(0, files.indexOf(activeFile)) : 0);
+  const [index, choose] = useState(
+    activeFile ? Math.max(0, files.indexOf(activeFile)) : photos[firstFrame] ? firstFrame : 0
+  );
   const [filter, filterBy] = useState<'all' | 'personal'>('all');
   const [selected, pick] = useState(() => new Set(starterIDs));
-  const [detail, open] = useState<FilmStock>();
+  const [detail, open] = useState<FilmStock | undefined>(() =>
+    STARTER_STOCKS.find(stock => stock.id === initialStock)
+  );
   const [study, start] = useState<Study | undefined>(() =>
     blind ? { photos, stocks: STARTER_STOCKS, roll } : undefined
   );
@@ -437,8 +572,13 @@ export default function StockLibrary({
               key={detail.id}
               photo={photo}
               stock={detail}
+              startWith={
+                detail.id === initialStock && initialFinish !== 'Film'
+                  ? (PRINT_FINISHES.find(f => f === initialFinish) ?? 'Metered')
+                  : undefined
+              }
               library={library}
-              apply={s => apply(s, photo instanceof File ? photo : undefined)}
+              apply={apply}
             />
           ) : (
             <>
@@ -481,17 +621,20 @@ export default function StockLibrary({
                 ) : (
                   <Photograph source={photo}>
                     {img => (
-                      <StockGrid
-                        image={img}
-                        items={filter === 'all' ? all : personal}
-                        selected={selected}
-                        toggle={id => {
-                          const next = new Set(selected);
-                          if (!next.delete(id)) next.add(id);
-                          pick(next);
-                        }}
-                        open={open}
-                      />
+                      <>
+                        {filter === 'all' && <Taste image={img} open={open} />}
+                        <StockGrid
+                          image={img}
+                          items={filter === 'all' ? all : personal}
+                          selected={selected}
+                          toggle={id => {
+                            const next = new Set(selected);
+                            if (!next.delete(id)) next.add(id);
+                            pick(next);
+                          }}
+                          open={open}
+                        />
+                      </>
                     )}
                   </Photograph>
                 )}

@@ -78,3 +78,8 @@ export const { PRINT_CATALOG, PRINT_EFFECTS, printRecipe } = load(
   '../src/lib/printRoom.ts',
   import.meta.url
 );
+export const { parseTaste, recommendStocks } = load('../src/lib/taste.ts', import.meta.url);
+export const { PRINT_FINISHES, meterPhoto, finishSettings, setPrint } = load(
+  '../src/lib/development.ts',
+  import.meta.url
+);

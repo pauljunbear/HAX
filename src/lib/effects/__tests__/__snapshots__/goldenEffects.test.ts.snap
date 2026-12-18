@@ -31,6 +31,7 @@ exports[`golden-image regression harness effect output signatures are stable: ef
   "crosshatch": "24x24:2304:bd162ed4",
   "crystalFacet": "24x24:2304:ccc04f45",
   "cutout": "24x24:2304:9954e967",
+  "darkroom": "24x24:2304:62eb340e",
   "databending": "24x24:2304:63707f85",
   "dehaze": "24x24:2304:8e764cd5",
   "depthBlur": "24x24:2304:d038be5f",

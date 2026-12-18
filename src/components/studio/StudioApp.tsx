@@ -6,6 +6,7 @@ import {
   ListVideo,
   Aperture,
   Film,
+  GalleryHorizontalEnd,
   Fingerprint,
   Grid2X2,
   FolderHeart,
@@ -52,6 +53,7 @@ import MaskMotionDialog from './MaskMotionDialog';
 import BrushDialog from './BrushDialog';
 import PrintRoom from './PrintRoom';
 import StockLibrary from './StockLibrary';
+import RecipeExplorer from './RecipeExplorer';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
@@ -100,7 +102,13 @@ export default function StudioApp() {
     openTimeline(false);
     requestAnimationFrame(() => timelineButton.current?.focus());
   };
-  const [stocks, openStocks] = useState<'library' | 'blind'>();
+  const [exploring, explore] = useState(false);
+  const explorerButton = useRef<HTMLButtonElement>(null);
+  function closeExplorer() {
+    explore(false);
+    requestAnimationFrame(() => explorerButton.current?.focus());
+  }
+  const [stocks, openStocks] = useState<'library' | 'blind' | 'develop'>();
   const stockButton = useRef<HTMLButtonElement>(null);
   const stockRoll = getParams().get('roll');
   const closeStocks = () => {
@@ -154,15 +162,23 @@ export default function StudioApp() {
   };
   const name = filename.replace(/\.[^.]+$/, '') + '-imhax';
   const show = useCallback(
-    async (url: string, label: string, task: number, document?: Edit, file?: File) => {
+    async (
+      source: string | HTMLImageElement,
+      label: string,
+      task: number,
+      document?: Edit,
+      file?: File
+    ) => {
+      const url = typeof source === 'string' ? source : '';
       const temporary = url.startsWith('blob:') && url !== existing;
       try {
-        const img = await loadImage(url);
+        const img = typeof source === 'string' ? await loadImage(source) : source;
         if (task !== revision.current) return false;
         if (currentURL.current) URL.revokeObjectURL(currentURL.current);
         currentURL.current = temporary ? url : undefined;
         setBrush(undefined);
         openTimeline(false);
+        explore(false);
         setFullSize(false);
         setImage(img);
         setActiveFile(file ?? null);
@@ -265,6 +281,7 @@ export default function StudioApp() {
           const next = parseRecipe(JSON.parse(text));
           setBrush(undefined);
           openTimeline(false);
+          explore(false);
           set(initial(next, file.name.replace(/\.json$/i, '')));
           setNotice('');
           setFocus(false);
@@ -339,9 +356,9 @@ export default function StudioApp() {
       if (signal.aborted) return;
       setSheet(current => (current.files.length ? current : { ...current, files }));
       const lab = getParams().get('lab');
-      if (lab === 'blind' || lab === 'stocks') {
+      if (lab === 'blind' || lab === 'stocks' || lab === 'develop') {
         const ready = await pendingPhoto.current;
-        if (ready && !signal.aborted) openStocks(lab === 'blind' ? 'blind' : 'library');
+        if (ready && !signal.aborted) openStocks(lab === 'stocks' ? 'library' : lab);
       } else openSheet(true);
     }
     void study().catch(() => {
@@ -725,6 +742,18 @@ export default function StudioApp() {
                 <Film />
                 <span>Stocks</span>
               </button>
+              <button
+                className="hx-stages-open"
+                aria-label="Explore recipe"
+                title="Explore stages and compare versions"
+                aria-haspopup="dialog"
+                ref={explorerButton}
+                disabled={!image || !layers.length}
+                onClick={() => explore(true)}
+              >
+                <GalleryHorizontalEnd />
+                <span>Stages</span>
+              </button>
               {!!layers.length && (
                 <button
                   aria-label="Motion timeline"
@@ -823,6 +852,21 @@ export default function StudioApp() {
           </div>
         </aside>
       </div>
+      {exploring && image && (
+        <RecipeExplorer
+          image={image}
+          recipe={recipe}
+          close={closeExplorer}
+          apply={next => {
+            apply({
+              ...edit,
+              recipe: preserveLayerKeys(recipe, next, recipe.layers.length),
+              active: Math.min(edit.active, next.layers.length - 1),
+            });
+            closeExplorer();
+          }}
+        />
+      )}
       {stocks && image && (
         <StockLibrary
           image={image}
@@ -832,14 +876,20 @@ export default function StudioApp() {
           library={library}
           roll={stockRoll && /^\d{1,9}$/.test(stockRoll) ? Number(stockRoll) : undefined}
           blind={stocks === 'blind'}
+          initialFinish={getParams().get('finish') ?? undefined}
+          initialStock={stocks === 'develop' ? getParams().get('stock') || 'film-iris' : undefined}
+          firstFrame={stocks === 'develop' ? Number(getParams().get('frame')) - 1 : 0}
           close={closeStocks}
           manage={() => {
             openStocks(undefined);
             manage(true);
           }}
-          apply={async (stock, file) => {
+          apply={(stock, decoded, file) => {
+            if (file && file !== activeFile) {
+              recipeRevision.current++;
+              pendingPhoto.current = show(decoded, file.name, ++revision.current, undefined, file);
+            }
             closeStocks();
-            if (file && file !== activeFile && !(await editFile(file))) return;
             apply(initial(stock.recipe, stock.name));
           }}
         />

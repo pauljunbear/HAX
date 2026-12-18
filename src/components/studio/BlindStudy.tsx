@@ -23,6 +23,7 @@ import {
 } from './stockStudy';
 import { download, draw } from './surface';
 import { usePairFrames } from './usePairFrames';
+import { LearnTaste } from './Taste';
 
 export type Study = { stocks: FilmStock[]; photos: (File | HTMLImageElement)[]; roll?: number };
 type Props = Study & {
@@ -197,6 +198,7 @@ export default function BlindStudy(props: Props) {
   const pair = pairs[index];
   const ballot = saved?.ballot;
   const votes = ballot?.votes ?? [];
+  const results = screen === 'summary' ? tally(stocks, pairs, votes) : [];
   const review = screen === 'review';
   const canVote = screen === 'pair' && !!pair;
   const frames = usePairFrames(
@@ -305,6 +307,9 @@ export default function BlindStudy(props: Props) {
               {votes.length} of {count(total, 'pair')} recorded, {ties} tied, {skips} skipped.
               Counts reflect these photographs and the opponents each stock faced.
             </p>
+            {ballot.revealed && saved.key && (
+              <LearnTaste ballotKey={saved.key} previous={saved.previous} rows={results} />
+            )}
             <div className="fs-score">
               <span>Film stock</span>
               <span>Picked</span>
@@ -312,7 +317,7 @@ export default function BlindStudy(props: Props) {
               <span>Tied</span>
               <span />
             </div>
-            {tally(stocks, pairs, votes).map(({ stock, index: i, wins, losses, ties }) => {
+            {results.map(({ stock, index: i, wins, losses, ties }) => {
               const best = votes.findIndex(
                 (v, n) => (v === 'A' && pairs[n].a === i) || (v === 'B' && pairs[n].b === i)
               );
@@ -357,7 +362,9 @@ export default function BlindStudy(props: Props) {
       ) : screen === 'restart' ? (
         <div className="fs-center">
           <h3>Clear these choices?</h3>
-          <p>Download results first to keep a copy. Saved film stocks stay in your library.</p>
+          <p>
+            Download results first to keep a copy. Saved stocks and My taste stay in your library.
+          </p>
           <div>
             <button onClick={() => show('summary')}>Cancel</button>
             <button

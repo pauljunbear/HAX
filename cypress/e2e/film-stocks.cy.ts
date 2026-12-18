@@ -53,4 +53,36 @@ describe('Personal film stocks', () => {
       .click();
     button('Paint mask on Film').should('exist');
   });
+  it('learns only after reveal and keeps alternatives reversible', () => {
+    visitStudio();
+    button('Film stocks').click();
+    choose('Blind comparison');
+    ready();
+    cy.get('.fs-learn').should('not.exist');
+    button('Choose A').click();
+    ready();
+    choose('Reveal');
+    choose('Reveal results');
+    choose('Learn from these picks');
+    cy.contains('Saved to My taste');
+    button('Browse named stocks').click();
+    cy.get('.fs-favorites button').first().click();
+    choose('Print');
+    choose('Metered');
+    cy.get('.fs-print input[aria-label=Paper]').should('exist');
+    cy.contains('.fs-controls button', 'Apply to photo', { timeout: 25000 })
+      .should('be.enabled')
+      .click();
+    button('Paint mask on Darkroom Print').should('exist');
+    button('Explore recipe').click();
+    cy.get('.re-tray[aria-busy=false]', { timeout: 25000 }).should('be.visible');
+    button('Stage 1, Film').click();
+    cy.contains('.hx-explorer button', 'Branch here').click();
+    cy.contains('.hx-explorer button', 'Apply version', { timeout: 25000 })
+      .should('be.enabled')
+      .click();
+    button('Explore recipe').should('have.focus');
+    button('Undo').click();
+    button('Paint mask on Darkroom Print').should('exist');
+  });
 });

@@ -67,6 +67,7 @@ export const effectCategories: Record<string, EffectCategory> = {
     effects: [
       'invert',
       'toneCurve',
+      'darkroom',
       'dyeTransfer',
       'silverPrint',
       'gradientMap',
