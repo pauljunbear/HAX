@@ -16,6 +16,19 @@ export function usePreviewSize(image: HTMLImageElement | null) {
   return { fullSize, setFullSize, canProof, edge };
 }
 
+// Only the plain, solitary layer has the original as its exact blend input.
+// Never move masks, tone ranges, blend modes or intervening effects across this boundary.
+export function localStrength(layers: Recipe['layers']) {
+  const layer = layers[0];
+  return (
+    layers.length === 1 &&
+    layer.visible &&
+    !layer.mask &&
+    (!layer.blend || layer.blend === 'normal') &&
+    (!layer.tone || layer.tone === 'all')
+  );
+}
+
 export default function Stage({
   resolution,
   image,
@@ -23,7 +36,11 @@ export default function Stage({
   held,
   setHeld,
   onError,
+  quiet,
+  children,
 }: {
+  quiet?: boolean;
+  children?: React.ReactNode;
   resolution: ReturnType<typeof usePreviewSize>;
   image: HTMLImageElement | null;
   recipe: Recipe;
@@ -38,21 +55,25 @@ export default function Stage({
   const { fullSize, setFullSize, canProof, edge } = resolution;
   // A newly selected stack is pending even before the next animation frame.
   const [settled, setSettled] = useState('');
+  const direct = !!quiet && edge <= 1440 && localStrength(recipe.layers);
+  const strength = direct ? recipe.layers[0].opacity : 1;
   const key = useMemo(
     () =>
       JSON.stringify([
         edge,
         recipe.layers
           .filter(l => l.visible)
-          .map(l => [l.effectId, l.settings, l.opacity, l.blend, l.tone, l.mask]),
+          .map(l => [l.effectId, l.settings, direct ? 1 : l.opacity, l.blend, l.tone, l.mask]),
       ]),
-    [edge, recipe.layers]
+    [edge, recipe.layers, direct]
   );
   const busy = settled !== key;
   const [split, setSplit] = useState(false);
   const [cut, setCut] = useState(50);
   const [zoom, setZoom] = useState(1);
-  const [frame, setFrame] = useState<{ source: ImageData; result: Result } | null>(null);
+  const [frame, setFrame] = useState<{ source: ImageData; result: Result; key: string } | null>(
+    null
+  );
   const enqueue = useRef<((req: Request) => void) | null>(null);
   useEffect(() => {
     if (!image) return;
@@ -61,6 +82,7 @@ export default function Stage({
     let pending: Request | undefined;
     let running = false;
     let last = '';
+    let inFlight = '';
     try {
       const source = raster(image, edge);
       session = new Session(source);
@@ -80,14 +102,14 @@ export default function Stage({
       try {
         while (pending && alive) {
           const current = pending;
-          attempted = current.key;
+          inFlight = attempted = current.key;
           pending = undefined;
           const start = performance.now();
           const result = await session.render(current.layers);
           if (!alive || pending) continue;
           last = current.key;
           setSettled(current.key);
-          setFrame({ source: session.source, result });
+          setFrame({ source: session.source, result, key: current.key });
           const timing = Math.round(performance.now() - start);
           const n = result.recomputed;
           setSummary(
@@ -118,6 +140,10 @@ export default function Stage({
     }
     enqueue.current = req => {
       if (!running && last === req.key) return;
+      if (running && inFlight === req.key) {
+        pending = undefined;
+        return;
+      }
       pending = req;
       if (!running) void run();
     };
@@ -129,14 +155,14 @@ export default function Stage({
   }, [image, onError, edge]);
   useEffect(() => {
     if (!image) return;
-    const layers = recipe.layers;
+    const layers = direct ? [{ ...recipe.layers[0], opacity: 1 }] : recipe.layers;
     const id = requestAnimationFrame(() => enqueue.current?.({ key, layers }));
     return () => cancelAnimationFrame(id);
-  }, [image, recipe.layers, key]);
+  }, [image, recipe.layers, key, direct]);
   useLayoutEffect(() => {
-    if (canvas.current && frame)
-      draw(canvas.current, blend(frame.source, frame.result.data, recipe.mix));
-  }, [frame, recipe.mix]);
+    if (canvas.current && frame && frame.key === key)
+      draw(canvas.current, blend(frame.source, frame.result.data, recipe.mix, strength));
+  }, [frame, recipe.mix, strength, key]);
 
   useEffect(() => {
     if (before.current && frame) draw(before.current, frame.source);
@@ -180,70 +206,75 @@ export default function Stage({
                   />
                 </>
               )}
+              {children}
               {(split || held) && <span className="hx-caption">Original</span>}
               {split && !held && <span className="hx-caption end">Edited</span>}
             </div>
           )}
         </div>
       </div>
-      <div className="hx-controls">
-        <button
-          aria-pressed={split}
-          onClick={() => setSplit(!split)}
-          title="Slide between original and edit"
-        >
-          <Columns2 />
-          Split
-        </button>
-        <button
-          className="hx-hold"
-          aria-pressed={held}
-          title="Hold to see the original (Space)"
-          onPointerDown={e => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            setHeld(true);
-          }}
-          onLostPointerCapture={() => setHeld(false)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') setHeld(true);
-          }}
-          onKeyUp={() => setHeld(false)}
-          onBlur={() => setHeld(false)}
-        >
-          <Eye />
-          Hold<span> original</span>
-        </button>
-        {canProof && (
+      {!quiet && (
+        <div className="hx-controls">
           <button
-            className="hx-detail"
-            aria-label="Full resolution preview"
-            aria-pressed={fullSize}
-            title={
-              fullSize ? 'Return to quick preview' : 'Check effects and masks at export resolution'
-            }
-            onClick={() => {
-              setSettled('');
-              setFrame(null);
-              setFullSize(v => !v);
-            }}
+            aria-pressed={split}
+            onClick={() => setSplit(!split)}
+            title="Slide between original and edit"
           >
-            Full res
+            <Columns2 />
+            Split
           </button>
-        )}
-        <div className="hx-readout" title={status}>
-          {busy ? 'Rendering…' : summary}
+          <button
+            className="hx-hold"
+            aria-pressed={held}
+            title="Hold to see the original (Space)"
+            onPointerDown={e => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setHeld(true);
+            }}
+            onLostPointerCapture={() => setHeld(false)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') setHeld(true);
+            }}
+            onKeyUp={() => setHeld(false)}
+            onBlur={() => setHeld(false)}
+          >
+            <Eye />
+            Hold<span> original</span>
+          </button>
+          {canProof && (
+            <button
+              className="hx-detail"
+              aria-label="Full resolution preview"
+              aria-pressed={fullSize}
+              title={
+                fullSize
+                  ? 'Return to quick preview'
+                  : 'Check effects and masks at export resolution'
+              }
+              onClick={() => {
+                setSettled('');
+                setFrame(null);
+                setFullSize(v => !v);
+              }}
+            >
+              Full res
+            </button>
+          )}
+          <div className="hx-readout" title={status}>
+            {busy ? 'Rendering…' : summary}
+          </div>
+          <button aria-label="Zoom out" disabled={zoom === 1} onClick={() => setZoom(zoom - 0.5)}>
+            <ZoomOut />
+          </button>
+          <button onClick={() => setZoom(1)} title="Fit photo">
+            <Maximize />
+            {zoom === 1 ? 'Fit' : zoom + '×'}
+          </button>
+          <button aria-label="Zoom in" disabled={zoom === 4} onClick={() => setZoom(zoom + 0.5)}>
+            <ZoomIn />
+          </button>
         </div>
-        <button aria-label="Zoom out" disabled={zoom === 1} onClick={() => setZoom(zoom - 0.5)}>
-          <ZoomOut />
-        </button>
-        <button onClick={() => setZoom(1)} title="Fit photo">
-          <Maximize />
-          {zoom === 1 ? 'Fit' : zoom + '×'}
-        </button>
-        <button aria-label="Zoom in" disabled={zoom === 4} onClick={() => setZoom(zoom + 0.5)}>
-          <ZoomIn />
-        </button>
-      </div>
+      )}
     </section>
   );
 }

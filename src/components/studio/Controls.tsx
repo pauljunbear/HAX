@@ -19,7 +19,7 @@ import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { variantNames } from '@/lib/presets';
 import { effectsConfig, getEffectSettings } from '@/lib/effects';
 import { hasSelection } from '@/lib/mask';
-import { type Edit, moveLayer, replaceLayer } from './document';
+import { type Edit, moveLayer, removeLayer, replaceLayer } from './document';
 
 type Property = ReturnType<typeof getEffectSettings>[number];
 export const labelFor = (id: string) => effectsConfig[id].label;
@@ -209,14 +209,7 @@ export default function Controls({
             warn(error instanceof Error ? error.message : 'Could not edit this keyframe.');
           }
         };
-        const remove = () => {
-          const next = layers.filter((_, j) => j !== i);
-          set({
-            ...edit,
-            active: edit.active > i ? edit.active - 1 : Math.min(edit.active, next.length - 1),
-            recipe: { ...edit.recipe, layers: next },
-          });
-        };
+        const remove = () => set(removeLayer(edit, i));
         return (
           <div
             className={'hx-layer' + (active ? ' selected' : '') + (l.visible ? '' : ' muted')}

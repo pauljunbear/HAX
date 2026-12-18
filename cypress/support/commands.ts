@@ -1,6 +1,6 @@
 export const preview = 'canvas[aria-label="Edited preview"]';
 
-export function visitStudio(path = '/') {
+export function visitStudio(path = '/studio') {
   cy.visit(path);
   cy.get(preview, { timeout: 45000 }).should('be.visible').and('have.attr', 'aria-busy', 'false');
   cy.get(preview)

@@ -23,6 +23,21 @@ function checkAccessibility() {
   });
 }
 
+describe('Simple editor accessibility', () => {
+  it('has one main landmark and a keyboard accessible effects gallery', () => {
+    visitStudio('/');
+    cy.get('main').should('have.length', 1);
+    cy.get('.q-dial-ruler').should('be.visible');
+    checkAccessibility();
+    cy.get('button[aria-label="All effects"]').focus();
+    activateKey('Enter');
+    cy.get('input[type="search"]').should('have.focus');
+    checkAccessibility();
+    activateKey('Escape');
+    cy.get('button[aria-label="All effects"]').should('have.focus');
+  });
+});
+
 describe('Studio accessibility', () => {
   beforeEach(() => visitStudio());
 

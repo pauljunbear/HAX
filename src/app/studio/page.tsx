@@ -1,5 +1,6 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import dynamic from 'next/dynamic';
 
 const StudioApp = dynamic(() => import('@/components/studio/StudioApp'), {
@@ -12,5 +13,5 @@ const StudioApp = dynamic(() => import('@/components/studio/StudioApp'), {
 });
 
 export default function StudioPage() {
-  return <StudioApp />;
+  return <StudioApp startSimple={usePathname() !== '/studio'} />;
 }

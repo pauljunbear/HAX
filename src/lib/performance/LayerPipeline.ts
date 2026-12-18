@@ -66,6 +66,19 @@ export function withOpacity(filter: PipelineFilter, opacity = 1): PipelineFilter
   };
 }
 
+// Share the operation order with interactive previews, including half-byte rounding and alpha.
+export function mixLayerStrength(
+  before: Uint8ClampedArray,
+  filtered: Uint8ClampedArray,
+  opacity: number,
+  target = filtered
+) {
+  const inv = 1 - opacity;
+  for (let i = 0; i < before.length; i++) {
+    target[i] = filtered[i] * opacity + before[i] * inv;
+  }
+}
+
 function composite(
   img: PipelineImage,
   filter: PipelineFilter,
@@ -94,10 +107,7 @@ function composite(
     if (!plain) {
       blendAdjustment(before, img.data, blend, tone, opacity);
     } else if (opacity < 1) {
-      const inv = 1 - opacity;
-      for (let i = 0; i < before.length; i++) {
-        img.data[i] = img.data[i] * opacity + before[i] * inv;
-      }
+      mixLayerStrength(before, img.data, opacity);
     }
     if (mask) mixMask(before, img.data, rasterMask(mask, img.width, img.height, before));
   } finally {

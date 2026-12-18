@@ -1,0 +1,170 @@
+.hx .q-editor .q-dial {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: min(100%, 364px);
+  height: 44px;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--q-ink);
+}
+.hx .q-editor .q-dial-picker {
+  min-width: 0;
+  max-width: 42%;
+}
+.hx .q-editor .q-dial .q-dial-label {
+  max-width: 100%;
+  padding: 0 7px;
+  gap: 4px;
+  height: 38px;
+  color: var(--q-sub);
+}
+.hx .q-editor .q-dial span.q-dial-label {
+  display: inline-flex;
+  align-items: center;
+}
+.hx .q-editor .q-dial-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hx .q-editor .q-dial svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.9;
+}
+.hx .q-editor .q-dial-menu,
+.hx .q-editor .q-dial [role='alert'] {
+  position: absolute;
+  z-index: 15;
+  bottom: 100%;
+  left: 0;
+  background: var(--q-panel);
+  color: var(--q-ink);
+  padding: 5px;
+  border-radius: 15px;
+  box-shadow:
+    0 0 0 1px #00000010,
+    0 3px 6px #0000000d,
+    0 14px 44px #00000021;
+}
+.hx .q-editor .q-dial-menu {
+  width: min(100%, 232px);
+  max-height: min(42dvh, 356px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.hx .q-editor .q-dial [role='alert'] {
+  padding: 14px;
+}
+.hx .q-editor .q-dial-menu button {
+  width: 100%;
+  padding: 8px 11px;
+  white-space: normal;
+  justify-content: space-between;
+  text-align: left;
+  border-radius: 10px;
+}
+.hx .q-editor .q-dial-menu svg {
+  color: var(--q-accent);
+  stroke-width: 2.4;
+}
+.hx .q-editor .q-dial :is(button, select):hover:not(:disabled),
+.hx .q-editor .q-dial .q-dial-label[aria-expanded='true'] {
+  background: var(--q-hover);
+  color: var(--q-ink);
+}
+.hx .q-editor .q-dial :focus-visible,
+.hx .q-editor .q-dial-ruler:has(:focus-visible) {
+  outline: 2px solid var(--q-accent);
+  outline-offset: -2px;
+}
+.hx .q-editor .q-dial-ruler {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border-radius: 6px;
+}
+.hx .q-editor .q-dial-ruler::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  color: var(--q-sub);
+  opacity: 0.66;
+  background:
+    repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 10%) left center / 100%
+      16px no-repeat,
+    repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 2.5%) left center / 100%
+      8px no-repeat,
+    linear-gradient(currentColor, currentColor) right center / 1px 16px no-repeat;
+}
+.hx .q-editor .q-dial-ruler span {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 24px;
+  background: var(--q-accent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 2px var(--q-bg);
+}
+/* Align the centre of the native thumb with the first and last ticks. */
+.hx .q-editor .q-dial-ruler input {
+  appearance: none;
+  position: absolute;
+  inset: 0 -10px;
+  margin: 0;
+  padding: 0;
+  width: calc(100% + 20px);
+  height: 100%;
+  opacity: 0;
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+.hx .q-editor .q-dial-ruler input::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 44px;
+}
+.hx .q-editor .q-dial-ruler input::-moz-range-thumb {
+  border: 0;
+  width: 20px;
+  height: 44px;
+}
+.hx .q-editor .q-dial select,
+.hx .q-editor .q-dial-color {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  gap: 10px;
+  background: transparent;
+  color: var(--q-ink);
+}
+.hx .q-editor .q-dial-color {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.hx .q-editor .q-dial-color input {
+  padding: 0;
+  width: 36px;
+  height: 32px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.hx .q-editor .q-dial .q-dial-reset {
+  font-size: 13px;
+  color: var(--q-ink);
+  min-width: 44px;
+  height: 38px;
+  padding: 0 4px;
+}
+.hx .q-editor .q-dial .q-dial-reset:disabled {
+  opacity: 1;
+}
+.hx .q-editor .q-dial .q-dial-reset:disabled svg {
+  visibility: hidden;
+}

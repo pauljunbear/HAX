@@ -22,7 +22,7 @@ import type { SavedLook } from './savedLooks';
 const all = getAllEffects();
 const tabs = ['Looks', 'My looks', 'Mixes', 'Effects', 'Film', 'Pairings'] as const;
 type Tab = (typeof tabs)[number];
-type Choice = {
+export type Choice = {
   id: string;
   title: string;
   hint: string;
@@ -44,7 +44,7 @@ const film = effectsConfig.unifiedFilm.presetNames!.map((title, preset) => ({
   layers: [parseLayer({ effectId: 'unifiedFilm', settings: { preset } })],
   replace: false,
 }));
-const effects = all.map(id => ({
+export const effects: Choice[] = all.map(id => ({
   id,
   title: labelFor(id),
   hint: 'Add ' + labelFor(id) + (changes[id] ? ' with example settings' : ''),
@@ -57,25 +57,41 @@ export class Thumbnails {
   private queue = Promise.resolve();
   private cache = new Map<string, ImageData>();
   private session: Session;
+  // Recipe snapshots are immutable. Do not serialize or retain every brush stroke per thumbnail.
+  private bases = new WeakMap<Recipe, number>();
+  private snapshot = 0;
   private stopped = false;
   constructor(image: HTMLImageElement | ImageData) {
     this.session = new Session(image instanceof ImageData ? image : raster(image, 216));
   }
-  show(choice: Pick<Choice, 'mix' | 'id' | 'layers'>, canvas: HTMLCanvasElement, base?: Recipe) {
+  show(
+    choice: Pick<Choice, 'mix' | 'id' | 'layers'>,
+    canvas: HTMLCanvasElement,
+    base?: Recipe,
+    replaceAt?: number
+  ) {
     let cancelled = false;
     this.queue = this.queue
       .then(async () => {
         if (cancelled || this.stopped) return;
+        if (base && !this.bases.has(base)) this.bases.set(base, ++this.snapshot);
         const key = base
-          ? JSON.stringify([base.mix, base.layers, choice.id])
+          ? JSON.stringify([this.bases.get(base), replaceAt, choice.id])
           : choice.mix !== undefined
             ? JSON.stringify([choice.id, choice.mix, choice.layers])
             : choice.id;
         let frame = this.cache.get(key);
         if (!frame) {
-          const result = await this.session.render(
-            base ? [...base.layers, ...choice.layers] : choice.layers
-          );
+          let layers = choice.layers;
+          if (base) {
+            if (replaceAt === undefined) layers = [...base.layers, ...choice.layers];
+            else {
+              layers = base.layers.slice();
+              const { effectId, settings } = choice.layers[0];
+              layers[replaceAt] = { ...layers[replaceAt], effectId, settings };
+            }
+          }
+          const result = await this.session.render(layers);
           if (this.stopped) return;
           frame = blend(this.session.source, result.data, base?.mix ?? choice.mix ?? 1);
           if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value!);
@@ -97,18 +113,22 @@ export class Thumbnails {
   }
 }
 
-function Tile({
+export function Tile({
   choice,
   thumbs,
   base,
+  replaceAt,
   apply,
   selected,
   caption,
+  title,
 }: {
+  title?: string;
   caption?: string;
   choice: Choice;
   thumbs: Thumbnails | null;
   base?: Recipe;
+  replaceAt?: number;
   apply: () => void;
   selected: boolean;
 }) {
@@ -120,7 +140,7 @@ function Tile({
     let timer: number | undefined;
     const schedule = () => {
       const render = () => {
-        cancel = thumbs.show(choice, el, base);
+        cancel = thumbs.show(choice, el, base, replaceAt);
       };
       if (base) timer = window.setTimeout(render, 130);
       else render();
@@ -147,11 +167,11 @@ function Tile({
       observer.disconnect();
       stop();
     };
-  }, [thumbs, choice, base]);
+  }, [thumbs, choice, base, replaceAt]);
   return (
     <button
       className="hx-tile"
-      title={choice.hint}
+      title={title ?? choice.hint}
       aria-label={choice.title}
       aria-pressed={selected}
       onClick={apply}
@@ -161,6 +181,24 @@ function Tile({
       {caption && <small>{caption}</small>}
     </button>
   );
+}
+
+export function useThumbnails(image: HTMLImageElement | null) {
+  const [pool, setPool] = useState<{ image: HTMLImageElement; library: Thumbnails }>();
+  useEffect(() => {
+    if (!image) return;
+    // Prioritize the first full preview over allocating the thumbnail worker.
+    let library: Thumbnails | undefined;
+    const handle = requestAnimationFrame(() => {
+      library = new Thumbnails(image);
+      setPool({ image, library });
+    });
+    return () => {
+      cancelAnimationFrame(handle);
+      library?.close();
+    };
+  }, [image]);
+  return pool?.image === image ? pool.library : null;
 }
 
 export default function Library({
@@ -188,21 +226,8 @@ export default function Library({
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All');
   const [expanded, setExpanded] = useState(true);
-  const [thumbs, setThumbs] = useState<Thumbnails | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!image) return;
-    // Prioritize the first full preview over allocating the thumbnail worker.
-    let library: Thumbnails | undefined;
-    const handle = requestAnimationFrame(() => {
-      library = new Thumbnails(image);
-      setThumbs(library);
-    });
-    return () => {
-      cancelAnimationFrame(handle);
-      library?.close();
-    };
-  }, [image]);
+  const thumbs = useThumbnails(image);
   const options = useMemo<Choice[]>(() => {
     if (tab === 'My looks')
       return saved.map(({ id, name, versions }) => ({

@@ -1,6 +1,6 @@
 import { renderFullFrame } from '@/lib/export/fullFrame';
 import { renderStackInto } from '@/lib/effects/renderStack';
-import { PrefixRenderCache } from '@/lib/performance/LayerPipeline';
+import { PrefixRenderCache, mixLayerStrength } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
 import type { RenderWorkerClient } from '@/lib/effects/workerClient';
 
@@ -46,10 +46,11 @@ export function draw(canvas: HTMLCanvasElement, frame: ImageData) {
   ctx.putImageData(frame, 0, 0);
 }
 
-export function blend(source: ImageData, pixels: Uint8ClampedArray, mix: number) {
-  if (!mix || pixels === source.data) return source;
+export function blend(source: ImageData, pixels: Uint8ClampedArray, mix: number, strength = 1) {
+  if (!mix || !strength || pixels === source.data) return source;
   const frame = new ImageData(source.width, source.height);
-  frame.data.set(pixels);
+  if (strength === 1) frame.data.set(pixels);
+  else mixLayerStrength(source.data, pixels, strength, frame.data);
   mixPixels(source.data, frame.data, mix);
   return frame;
 }

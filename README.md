@@ -17,9 +17,19 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 - [Local assistant setup and tools](mcp/README.md)
 - [Verification map](.agents/skills/verify-imhax/features/README.md)
 
+## Try an effect
+
+Open `/` to work on a single photo. The sample starts with dithering. Opening your own picture starts with the original.
+
+- Choose a print below the photo to replace the selected effect. Swipe the prints or use the arrow keys to explore. Open the grid to search by effect or variant, such as Atkinson.
+- Drag across the photo to adjust layer strength. Hold still for the original. Click the name of the adjustment to change a different setting. Click the number to reset just that setting.
+- Use **+** to preview a new effect on top of the current edit. **Layers** lets you switch, reorder, hide, remove and mask effects.
+- Choose **More options → Full studio** for all controls. **Simple** returns to the photo with the same layers and undo history. The direct link `/studio` opens Full studio.
+- **Export** offers the full-size photo or the editable recipe. Keep the original photo with the recipe to reopen the edit.
+
 ## Try a print in a minute
 
-1. Start Studio at `/` or `/studio`. Use the sample or drop a JPEG, PNG or WebP on the editor. `/classic` retains the earlier editor.
+1. Start Full studio at `/studio`. Use the sample or drop a JPEG, PNG or WebP on the editor. `/classic` retains the earlier editor.
 2. Open **Print room**. Choose **Violet wash** for a portrait, **Petrol blue** for street reflections or **Citron** for architecture.
 3. Adjust the two controls. Choose **Pin print** to hold a version, then compare it against a second print. Try a finishing effect at low opacity.
 4. **Apply print** keeps each layer editable. Use the brush on any layer to select a brightness range, drag a gradient or paint the effect by hand.

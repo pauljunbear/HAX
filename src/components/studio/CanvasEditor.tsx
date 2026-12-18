@@ -1,0 +1,605 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Brush,
+  Check,
+  ChevronDown,
+  Ellipsis,
+  Eye,
+  EyeOff,
+  FolderHeart,
+  FolderOpen,
+  Grid2X2,
+  Layers,
+  LayoutGrid,
+  PanelsTopLeft,
+  Plus,
+  Redo2,
+  Scan,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { MAX_LAYERS, parseLayer } from '@/lib/recipe';
+import { hasSelection } from '@/lib/mask';
+import { labelFor } from './Controls';
+import { moveLayer, removeLayer, replaceLayer, type Edit } from './document';
+import { effects, Tile, useThumbnails, type Choice } from './Library';
+import { EffectPicker } from './EffectPicker';
+import { QuickDial } from './QuickDial';
+import Stage, { type usePreviewSize } from './Stage';
+
+const featured = [
+  'unifiedGlitch',
+  'linocut',
+  'gradientMap',
+  'unifiedPrint',
+  'advancedDithering',
+  'heatmap',
+  'unifiedPattern',
+  'cutout',
+  'unifiedWarp',
+].map(id => effects.find(item => item.id === id)!);
+const catalog = [...featured, ...effects.filter(item => !featured.includes(item))];
+
+type Props = {
+  brand: React.ReactNode;
+  exportMenu: React.ReactNode;
+  filename: string;
+  image: HTMLImageElement | null;
+  resolution: ReturnType<typeof usePreviewSize>;
+  edit: Edit;
+  previewRecipe?: Edit['recipe'];
+  set: (edit: Edit) => void;
+  warn: (text: string) => void;
+  held: boolean;
+  setHeld: (held: boolean) => void;
+  begin: () => void;
+  select: (index: number) => void;
+  undo?: () => void;
+  redo?: () => void;
+  open: () => void;
+  studio: () => void;
+  sheet: () => void;
+  looks: () => void;
+  mask: (index: number, trigger: HTMLButtonElement) => void;
+};
+
+function PhotoGesture({
+  edit,
+  set,
+  held,
+  setHeld,
+  begin,
+}: Pick<Props, 'edit' | 'set' | 'held' | 'setHeld' | 'begin'>) {
+  const layer = edit.recipe.layers[edit.active];
+  const canDrag = layer?.visible && !layer.animation;
+  const drag = useRef<{
+    id: number;
+    x: number;
+    opacity: number;
+    span: number;
+    moved: boolean;
+    timer: number;
+  } | null>(null);
+  const [adjusting, show] = useState(false);
+  useEffect(() => {
+    const release = () => {
+      window.clearTimeout(drag.current?.timer);
+      drag.current = null;
+      setHeld(false);
+      show(false);
+    };
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z'))
+        release();
+    };
+    window.addEventListener('blur', release);
+    window.addEventListener('keydown', cancel);
+    return () => {
+      window.removeEventListener('blur', release);
+      window.removeEventListener('keydown', cancel);
+      window.clearTimeout(drag.current?.timer);
+    };
+  }, [setHeld]);
+  const hint = canDrag
+    ? 'Drag left or right for strength. Hold for original.'
+    : 'Hold for original';
+  return (
+    <button
+      className="q-touch"
+      aria-label={hint}
+      title={hint}
+      onPointerDown={event => {
+        if (!event.isPrimary || event.button !== 0 || drag.current) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = {
+          id: event.pointerId,
+          x: event.clientX,
+          opacity: layer?.opacity ?? 0,
+          span: Math.min(360, event.currentTarget.clientWidth * 0.72),
+          moved: false,
+          timer: window.setTimeout(() => setHeld(true), 160),
+        };
+      }}
+      onPointerMove={event => {
+        const start = drag.current;
+        if (!start || event.pointerId !== start.id || !canDrag) return;
+        const delta = event.clientX - start.x;
+        if (!start.moved) {
+          if (Math.abs(delta) < 4) return;
+          window.clearTimeout(start.timer);
+          start.moved = true;
+          begin();
+          setHeld(false);
+          show(true);
+        }
+        const opacity = Math.min(
+          1,
+          Math.max(0, Math.round((start.opacity + delta / start.span) * 100) / 100)
+        );
+        if (opacity !== layer.opacity) set(replaceLayer(edit, edit.active, { opacity }));
+      }}
+      onLostPointerCapture={event => {
+        if (event.pointerId !== drag.current?.id) return;
+        window.clearTimeout(drag.current.timer);
+        drag.current = null;
+        setHeld(false);
+        show(false);
+      }}
+      onKeyDown={e => {
+        if (e.key === ' ' || e.key === 'Enter') setHeld(true);
+        if (canDrag && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+          e.preventDefault();
+          const opacity = Math.min(
+            1,
+            Math.max(0, layer.opacity + (e.key === 'ArrowRight' ? 0.01 : -0.01))
+          );
+          if (opacity !== layer.opacity) set(replaceLayer(edit, edit.active, { opacity }));
+        }
+      }}
+      onKeyUp={() => setHeld(false)}
+      onBlur={() => setHeld(false)}
+    >
+      {adjusting && !held && <span>Strength {Math.round(layer.opacity * 100)}%</span>}
+    </button>
+  );
+}
+
+type Panel = 'more' | 'layers' | 'add' | 'replace';
+
+export default function CanvasEditor({
+  brand,
+  exportMenu,
+  image,
+  filename,
+  resolution,
+  edit,
+  previewRecipe = edit.recipe,
+  set,
+  warn,
+  held,
+  setHeld,
+  begin,
+  select,
+  undo,
+  redo,
+  open,
+  studio,
+  sheet,
+  looks,
+  mask,
+}: Props) {
+  const [panel, show] = useState<Panel>();
+  const popup = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const stack = useRef<HTMLButtonElement>(null);
+  const thumbs = useThumbnails(image);
+  const { layers } = edit.recipe;
+  const current = layers[edit.active];
+  const canAdd = layers.length < MAX_LAYERS;
+  const append = !current || !current.visible || !!current.animation || panel === 'add';
+  useEffect(() => {
+    if (panel !== 'more' && panel !== 'layers') return;
+    const trigger = panel === 'more' ? more.current : stack.current;
+    const outside = (e: Event) => {
+      const target = e.target as Node;
+      if (!popup.current?.contains(target) && !trigger?.contains(target)) show(undefined);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        show(undefined);
+        trigger?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [panel]);
+
+  function choose(item: Choice) {
+    show(undefined);
+    if (append && !canAdd) return warn('Remove a layer before adding another effect.');
+    const layer = parseLayer(item.layers[0]);
+    const name = layers.length + Number(append) === 1 ? item.title : 'Custom stack';
+    if (append) {
+      set({
+        ...edit,
+        name,
+        active: layers.length,
+        recipe: { ...edit.recipe, layers: [...layers, layer] },
+      });
+    } else {
+      const next = replaceLayer(edit, edit.active, {
+        effectId: layer.effectId,
+        settings: layer.settings,
+      });
+      set({ ...next, name });
+    }
+  }
+
+  function run(action: () => void) {
+    show(undefined);
+    action();
+  }
+  const selected = featured.findIndex(c => c.id === current?.effectId);
+  const middle = Math.floor(featured.length / 2);
+  const center = selected < 0 ? middle : selected;
+  const prints = featured.map(
+    (_, i) => featured[(i + center + featured.length - middle) % featured.length]
+  );
+  if (current && selected < 0) {
+    const other = effects.find(c => c.id === current.effectId);
+    if (other) {
+      prints.splice(middle, 0, other);
+      prints.pop();
+    }
+  }
+  // Keep the base still while dragging. Only the large photo should redraw at pointer speed.
+  const target = previewRecipe.layers[edit.active];
+  const contextual =
+    previewRecipe.layers.length > 1 ||
+    previewRecipe.mix !== 1 ||
+    target?.mask ||
+    target?.blend ||
+    target?.tone ||
+    (target && target.opacity !== 1);
+  const protect = !!target && (!target.visible || !!target.animation);
+  const base = contextual || protect ? previewRecipe : undefined;
+  const activePreview = useMemo(() => {
+    if (!target || protect) return undefined;
+    const effect = effects.find(c => c.id === target.effectId);
+    return (
+      effect && {
+        ...effect,
+        id: 'current:' + JSON.stringify([target.effectId, target.settings]),
+        layers: [target],
+      }
+    );
+  }, [target, protect]);
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const focusChoice = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    focusChoice.current?.focus({ preventScroll: true });
+    focusChoice.current = null;
+  });
+  const hasLayer = !!current;
+  const [taught, teach] = useState(false);
+  useEffect(() => {
+    if (taught || !hasLayer || !image) return;
+    const id = window.setTimeout(() => teach(true), 4000);
+    return () => window.clearTimeout(id);
+  }, [taught, hasLayer, image]);
+  const title = current ? labelFor(current.effectId) : 'Choose an effect';
+  return (
+    <div
+      className="q-editor"
+      id="editor"
+      tabIndex={-1}
+      onPointerDown={() => teach(true)}
+      onKeyDown={() => teach(true)}
+      style={
+        {
+          '--photo-aspect': image ? image.naturalWidth / image.naturalHeight : 1,
+        } as React.CSSProperties
+      }
+    >
+      <header className="q-head">
+        {brand}
+        <button className="q-open" aria-label="Open photo or recipe" onClick={open}>
+          <FolderOpen />
+          <span>Open</span>
+        </button>
+        <div className="q-spacer" />
+        <button aria-label="Undo" title="Undo (⌘Z)" disabled={!undo} onClick={undo}>
+          <Undo2 />
+        </button>
+        <button aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!redo} onClick={redo}>
+          <Redo2 />
+        </button>
+        <div className="q-menu">
+          <button
+            ref={stack}
+            className="q-layers"
+            aria-label="Layers"
+            aria-expanded={panel === 'layers'}
+            onClick={() => show(panel === 'layers' ? undefined : 'layers')}
+          >
+            <Layers />
+            {!!layers.length && <span>{layers.length}</span>}
+          </button>
+          {panel === 'layers' && (
+            <div className="q-popup q-stack" ref={popup}>
+              <h2>
+                Layers{' '}
+                <button aria-label="Close layers" onClick={() => run(() => stack.current?.focus())}>
+                  <X />
+                </button>
+              </h2>
+              <div className="q-list">
+                {layers.map((l, i) => {
+                  const name = labelFor(l.effectId);
+                  return (
+                    <div className="q-row" key={i} data-current={edit.active === i}>
+                      <button
+                        aria-label={(l.visible ? 'Hide ' : 'Show ') + name}
+                        onClick={() => set(replaceLayer(edit, i, { visible: !l.visible }))}
+                      >
+                        {l.visible ? <Eye /> : <EyeOff />}
+                      </button>
+                      <button
+                        className="q-row-title"
+                        aria-pressed={edit.active === i}
+                        onClick={() =>
+                          run(() => {
+                            select(i);
+                            stack.current?.focus();
+                          })
+                        }
+                      >
+                        <span>{name}</span>
+                        {l.mask && hasSelection(l.mask) && <Brush />}
+                      </button>
+                      <button
+                        title="Move earlier"
+                        aria-label={'Move ' + name + ' earlier'}
+                        disabled={!i}
+                        onClick={() => set(moveLayer(edit, i, i - 1))}
+                      >
+                        <ArrowUp />
+                      </button>
+                      <button
+                        title="Move later"
+                        aria-label={'Move ' + name + ' later'}
+                        disabled={i === layers.length - 1}
+                        onClick={() => set(moveLayer(edit, i, i + 1))}
+                      >
+                        <ArrowDown />
+                      </button>
+                      <button
+                        aria-label={'Remove ' + name}
+                        title="Remove"
+                        onClick={() => set(removeLayer(edit, i))}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+              <button
+                disabled={!canAdd}
+                onClick={() => {
+                  stack.current?.focus();
+                  show('add');
+                }}
+              >
+                <Plus />
+                Add layer
+              </button>
+              {current && (
+                <button
+                  disabled={!current.visible}
+                  onClick={() => run(() => mask(edit.active, stack.current!))}
+                >
+                  <Brush />
+                  Paint mask
+                </button>
+              )}
+              <button onClick={studio}>
+                <PanelsTopLeft />
+                Full studio
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="q-menu">
+          <button
+            aria-label="More options"
+            title="More options"
+            aria-expanded={panel === 'more'}
+            ref={more}
+            onClick={() => show(panel === 'more' ? undefined : 'more')}
+          >
+            <Ellipsis />
+          </button>
+          {panel === 'more' && (
+            <div ref={popup} className="q-popup">
+              <div className="q-info">
+                <b>{filename}</b>
+                {image && (
+                  <small>
+                    {image.naturalWidth} × {image.naturalHeight}
+                  </small>
+                )}
+              </div>
+              <button onClick={studio}>
+                <PanelsTopLeft />
+                Full studio
+              </button>
+              <button onClick={() => run(looks)}>
+                <FolderHeart />
+                My looks
+              </button>
+              <button onClick={() => run(sheet)}>
+                <Grid2X2 />
+                Contact sheet
+              </button>
+              {resolution.canProof && (
+                <button onClick={() => run(() => resolution.setFullSize(!resolution.fullSize))}>
+                  <Scan />
+                  Full resolution {resolution.fullSize && <Check />}
+                </button>
+              )}
+              <div className="q-info">
+                Hold the photo for the original.
+                <br />
+                Drag left or right for strength.
+              </div>
+            </div>
+          )}
+        </div>
+        {exportMenu}
+      </header>
+      <Stage
+        quiet
+        key={image?.src}
+        resolution={resolution}
+        image={image}
+        recipe={edit.recipe}
+        held={held}
+        setHeld={setHeld}
+        onError={warn}
+      >
+        <PhotoGesture {...{ edit, set, begin, held, setHeld }} />
+      </Stage>
+      <div className="q-tools">
+        {edit.recipe.mix === 0 ? (
+          <button
+            className="q-hint"
+            onClick={() => set({ ...edit, recipe: { ...edit.recipe, mix: 1 } })}
+          >
+            Mix is off. Restore mix
+          </button>
+        ) : (
+          !taught &&
+          current?.visible &&
+          !current.animation &&
+          image && <span className="q-hint">Hold photo to compare. Drag to adjust strength.</span>
+        )}
+        <div className="q-controls">
+          <button
+            className="q-effect"
+            title={title}
+            aria-label={'Browse effects, ' + title}
+            onClick={() => show(append ? 'add' : 'replace')}
+          >
+            <span>{title}</span>
+            <ChevronDown />
+          </button>
+          {current &&
+            (current.visible ? (
+              <QuickDial edit={edit} set={set} />
+            ) : (
+              <button onClick={() => set(replaceLayer(edit, edit.active, { visible: true }))}>
+                <EyeOff />
+                Show layer
+              </button>
+            ))}
+        </div>
+        <div className="q-deck">
+          <button
+            className="q-edge"
+            aria-label="All effects"
+            title="All effects"
+            onClick={() => show(append ? 'add' : 'replace')}
+          >
+            <LayoutGrid />
+          </button>
+          <div
+            className="q-prints"
+            key={image?.src}
+            role="group"
+            aria-label="Featured effects"
+            onTouchStart={event => {
+              const t = event.touches[0];
+              swipe.current = event.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+            }}
+            onTouchEnd={event => {
+              const start = swipe.current;
+              swipe.current = null;
+              if (!start) return;
+              const t = event.changedTouches[0];
+              const dx = t.clientX - start.x;
+              if (Math.abs(dx) < 26 || Math.abs(dx) < Math.abs(t.clientY - start.y)) return;
+              choose(prints[middle + (dx < 0 ? 1 : -1)]);
+            }}
+            onKeyDown={e => {
+              if (!['ArrowRight', 'ArrowLeft'].includes(e.key)) return;
+              e.preventDefault();
+              const tiles = Array.from(e.currentTarget.querySelectorAll('button'));
+              const focused = tiles.indexOf(e.target as HTMLButtonElement);
+              const step = e.key === 'ArrowRight' ? 1 : -1;
+              const index = (focused + step + tiles.length) % tiles.length;
+              focusChoice.current = tiles[index];
+              choose(prints[index]);
+            }}
+          >
+            {prints.map((item, i) => (
+              <div
+                key={item.id}
+                className="q-print"
+                style={{ '--i': i - middle, '--rise': (i - middle) ** 2 } as React.CSSProperties}
+              >
+                <Tile
+                  thumbs={thumbs}
+                  choice={item.id === current?.effectId && activePreview ? activePreview : item}
+                  base={base}
+                  replaceAt={protect || !current ? undefined : edit.active}
+                  title={
+                    protect || !current
+                      ? 'Add ' + item.title
+                      : item.id === current.effectId
+                        ? title
+                        : 'Replace ' + title + ' with ' + item.title
+                  }
+                  selected={item.id === current?.effectId}
+                  apply={() => {
+                    if (append || item.id !== current?.effectId) choose(item);
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+          <button
+            className="q-edge"
+            aria-label="Add layer"
+            title="Add layer"
+            disabled={!canAdd}
+            onClick={() => show('add')}
+          >
+            <Plus />
+          </button>
+        </div>
+      </div>
+      {(panel === 'replace' || panel === 'add') && (
+        <EffectPicker
+          mode={panel}
+          base={panel === 'add' && layers.length ? edit.recipe : base}
+          replaceAt={panel === 'add' ? undefined : edit.active}
+          thumbs={thumbs}
+          choices={catalog}
+          active={panel === 'replace' ? current?.effectId : undefined}
+          close={() => show(undefined)}
+          choose={choose}
+        />
+      )}
+    </div>
+  );
+}

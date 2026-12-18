@@ -40,6 +40,7 @@ import {
   type Edit,
 } from './document';
 import { loadImage, isPhoto, download, exportFrame } from './surface';
+import CanvasEditor from './CanvasEditor';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
 import MyLooks from './MyLooks';
@@ -67,9 +68,14 @@ function lookEdit(id: string) {
 function getParams() {
   return new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
 }
-function defaultEdit(existing: string | null) {
+function defaultEdit(existing: string | null, simple: boolean) {
   const demo = getParams().get('demo');
   if (existing || demo === 'blank' || getParams().has('example')) return initial();
+  if (simple && !demo)
+    return initial(
+      { version: 1, mix: 1, layers: [parseLayer({ effectId: 'advancedDithering' })] },
+      'Dithering'
+    );
   return lookEdit(demo?.startsWith('look:') ? demo.slice(5) : 'kodachrome-summer');
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not complete this edit.');
@@ -77,9 +83,13 @@ const isEditor = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.matches('input,select,textarea') || target.isContentEditable);
 
-export default function StudioApp() {
+export default function StudioApp({ startSimple = false }: { startSimple?: boolean }) {
+  const [simple, setSimple] = useState(
+    () =>
+      startSimple && !getParams().has('lab') && !getParams().has('sheet') && !getParams().has('tab')
+  );
   const [existing] = useState(() => useAppStore.getState().selectedImage);
-  const [state, dispatch] = useReducer(history, existing, x => timeline(defaultEdit(x)));
+  const [state, dispatch] = useReducer(history, existing, x => timeline(defaultEdit(x, simple)));
   const edit = state.current;
   const { recipe } = edit;
   const { layers } = recipe;
@@ -502,6 +512,70 @@ export default function StudioApp() {
     }
     apply(remix(edit, seed, mood, wildness));
   };
+  function switchMode(next: boolean) {
+    setFocus(false);
+    setMenu(false);
+    setHeld(false);
+    setSimple(next);
+    requestAnimationFrame(() => document.getElementById('editor')?.focus({ preventScroll: true }));
+  }
+  const openMask = (index: number, trigger: HTMLButtonElement, motion?: boolean) => {
+    if (!image) return setNotice('Open a photo first.');
+    if (!layers[index].visible) return setNotice('Show this layer before painting.');
+    if (!layers[index].opacity || !recipe.mix)
+      return setNotice('Raise Opacity and Mix above zero to see this layer.');
+    setHeld(false);
+    setBrush({ index, trigger, photo: image, stack: recipe, motion });
+  };
+  const brand = (
+    <h1>
+      <svg viewBox="0 0 30 26" aria-hidden="true">
+        <path fill="currentColor" d="M0 23 8 3h7L7 23zm10 0L18 3h7l-8 20zm10 0 5-12 5 12z" />
+      </svg>
+      imHAX
+    </h1>
+  );
+  const exportMenu = (
+    <div
+      ref={menuRef}
+      className="hx-export"
+      onBlur={e => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false);
+      }}
+    >
+      <button
+        ref={exportButton}
+        className="hx-primary"
+        data-testid="export-button"
+        disabled={!image || saving}
+        aria-expanded={menu}
+        onClick={() => setMenu(!menu)}
+      >
+        {saving ? 'Saving…' : 'Export'}
+        <ChevronDown />
+      </button>
+      {menu && (
+        <div className="hx-options">
+          {(['png', 'jpeg', 'json'] as const).map(t => (
+            <button key={t} onClick={() => void save(t)}>
+              {t === 'json' ? <FileJson /> : <ArrowDownToLine />}
+              {t === 'json' ? 'Editable recipe' : t.toUpperCase()}
+              <small>{t === 'json' ? 'JSON' : t === 'png' ? 'Lossless' : '95%'}</small>
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              setMenu(false);
+              fileInput.current?.click();
+            }}
+          >
+            <FolderOpen />
+            Load recipe
+          </button>
+        </div>
+      )}
+    </div>
+  );
   return (
     <div
       className={'hx' + (focus ? ' hx-focus' : '')}
@@ -533,346 +607,337 @@ export default function StudioApp() {
       <a href="#editor" className="hx-skip">
         Skip to editor
       </a>
-      <header className="hx-header">
-        <h1>
-          <svg viewBox="0 0 30 26" aria-hidden="true">
-            <path fill="currentColor" d="M0 23 8 3h7L7 23zm10 0L18 3h7l-8 20zm10 0 5-12 5 12z" />
-          </svg>
-          imHAX
-        </h1>
-        <input
-          ref={fileInput}
-          hidden
-          data-testid="file-input"
-          accept="image/*,.json"
-          multiple
-          type="file"
-          aria-label="Open photo or recipe"
-          onChange={e => {
-            openFiles(e.target.files);
-            e.target.value = '';
-          }}
-        />
-        <button
-          title="Open a photo or JSON recipe"
-          aria-label="Open photo or recipe"
-          onClick={() => fileInput.current?.click()}
-        >
-          <FolderOpen />
-          Open
-        </button>
-        <button
-          title="Contact sheet"
-          aria-label="Contact sheet"
-          className="hx-sheet-open"
-          onClick={() => {
+      <input
+        ref={fileInput}
+        hidden
+        data-testid="file-input"
+        accept="image/*,.json"
+        multiple
+        type="file"
+        aria-label="Open photo or recipe"
+        onChange={e => {
+          openFiles(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      {simple ? (
+        <CanvasEditor
+          brand={brand}
+          exportMenu={exportMenu}
+          image={image}
+          filename={filename}
+          resolution={resolution}
+          held={held}
+          setHeld={setHeld}
+          edit={edit.active < 0 && layers.length ? { ...edit, active: layers.length - 1 } : edit}
+          set={set}
+          warn={setNotice}
+          previewRecipe={state.drag?.current.recipe}
+          begin={() => dispatch({ type: 'start' })}
+          select={index => dispatch({ type: 'select', index })}
+          undo={state.past.length ? () => dispatch({ type: 'undo' }) : undefined}
+          redo={state.future.length ? () => dispatch({ type: 'redo' }) : undefined}
+          open={() => fileInput.current?.click()}
+          studio={() => switchMode(false)}
+          mask={openMask}
+          looks={() => manage(true)}
+          sheet={() => {
             setSheetError('');
             openSheet(true);
           }}
-        >
-          <Grid2X2 />
-          <span>Sheet</span>
-          {!!sheet.files.length && <small>{sheet.files.length}</small>}
-        </button>
-        {example && (
-          <a href="/examples/" title="All photo studies" aria-label="All photo studies">
-            <BookOpen />
-            <span>Studies</span>
-          </a>
-        )}
-        <div className="hx-name">
-          <span>{filename}</span>
-          {image && (
-            <small>
-              {image.naturalWidth} × {image.naturalHeight}
-            </small>
-          )}
-        </div>
-        <button
-          title="Undo (⌘Z)"
-          aria-label="Undo"
-          disabled={!state.past.length}
-          onClick={() => dispatch({ type: 'undo' })}
-        >
-          <Undo2 />
-        </button>
-        <button
-          title="Redo (⇧⌘Z)"
-          aria-label="Redo"
-          disabled={!state.future.length}
-          onClick={() => dispatch({ type: 'redo' })}
-        >
-          <Redo2 />
-        </button>
-        <button
-          title={focus ? 'Show controls' : 'Focus on photo'}
-          aria-label="Focus on photo"
-          aria-pressed={focus}
-          onClick={() => setFocus(!focus)}
-        >
-          {focus ? <PanelRightOpen /> : <PanelRightClose />}
-        </button>
-        <button
-          ref={transitionButton}
-          title="Loop between the original or a bookmark and this edit"
-          aria-label="Transition"
-          onClick={() => setTransition(true)}
-          disabled={!image || (!layers.length && !checkpoint)}
-        >
-          <Play />
-          <span className="hx-transition-label">Loop</span>
-        </button>
-        <div
-          ref={menuRef}
-          className="hx-export"
-          onBlur={e => {
-            if (!e.currentTarget.contains(e.relatedTarget)) setMenu(false);
-          }}
-        >
-          <button
-            ref={exportButton}
-            className="hx-primary"
-            data-testid="export-button"
-            disabled={!image || saving}
-            aria-expanded={menu}
-            onClick={() => setMenu(!menu)}
-          >
-            {saving ? 'Saving…' : 'Export'}
-            <ChevronDown />
-          </button>
-          {menu && (
-            <div className="hx-options">
-              {(['png', 'jpeg', 'json'] as const).map(t => (
-                <button key={t} onClick={() => void save(t)}>
-                  {t === 'json' ? <FileJson /> : <ArrowDownToLine />}
-                  {t === 'json' ? 'Editable recipe' : t.toUpperCase()}
-                  <small>{t === 'json' ? 'JSON' : t === 'png' ? 'Lossless' : '95%'}</small>
-                </button>
-              ))}
-              <button
-                onClick={() => {
-                  setMenu(false);
-                  fileInput.current?.click();
-                }}
-              >
-                <FolderOpen />
-                Load recipe
-              </button>
-            </div>
-          )}
-        </div>
-      </header>
-      <div className="hx-desk" tabIndex={-1} id="editor">
-        <div className="hx-work">
-          <Stage
-            resolution={resolution}
-            key={image?.src}
-            image={image}
-            recipe={recipe}
-            held={held}
-            setHeld={setHeld}
-            onError={setNotice}
-          />
-          <Library
-            key={example ? 'study' : 'editor'}
-            image={image}
-            edit={edit}
-            saved={library.looks}
-            manage={() => manage(true)}
-            startEffects={!!existing && getParams().get('tab') !== 'looks'}
-            apply={choice => {
-              if (choice.replace) {
-                apply(
-                  initial({ version: 1, layers: choice.layers, mix: choice.mix ?? 1 }, choice.title)
-                );
-                return;
-              }
-              if (layers.length >= MAX_LAYERS) {
-                setNotice('Remove a layer to stay within the 64-layer limit.');
-                return;
-              }
-              apply({
-                ...edit,
-                name: layers.length ? 'Custom stack' : choice.title,
-                active: layers.length,
-                recipe: { ...recipe, layers: [...layers, ...choice.layers.map(parseLayer)] },
-              });
-            }}
-          />
-        </div>
-        <aside className="hx-inspector" aria-label="Recipe">
-          <div className="hx-title">
-            <div className="hx-row">
-              <h2 title={edit.name}>{edit.name}</h2>
-              <button
-                title="Save or manage looks (⌘S)"
-                aria-label="Save to My looks"
-                onClick={() => manage(true)}
-              >
-                <FolderHeart />
-                <span>Save</span>
-              </button>
-              <button
-                title="Remember this version until you change photos"
-                aria-label="Bookmark version"
-                aria-pressed={!!checkpoint}
-                onClick={() => dispatch({ type: 'bookmark' })}
-              >
-                <Bookmark />
-              </button>
-              {checkpoint && (
-                <button
-                  title="Swap the current and bookmarked versions"
-                  aria-label="Swap versions"
-                  onClick={() => dispatch({ type: 'swap' })}
-                >
-                  <Undo />
-                  Swap
-                </button>
-              )}
-            </div>
-            <div className="hx-row hx-mix">
-              <span>Mix</span>
-              <Range
-                label="Overall mix"
-                value={recipe.mix}
-                change={mix => set({ ...edit, recipe: { ...recipe, mix } })}
-              />
-              <output>{Math.round(recipe.mix * 100)}%</output>
-            </div>
-            <div className="hx-print-tools">
-              <button
-                ref={printButton}
-                aria-label="Print room"
-                aria-haspopup="dialog"
-                disabled={!image}
-                onClick={() => openPrint('')}
-              >
-                <Aperture />
-                Print room
-              </button>
-              <button
-                className="hx-stocks-open"
-                title="Film stocks and blind comparisons"
-                aria-label="Film stocks"
-                aria-haspopup="dialog"
-                ref={stockButton}
-                disabled={!image}
-                onClick={() => openStocks('library')}
-              >
-                <Film />
-                <span>Stocks</span>
-              </button>
-              <button
-                className="hx-stages-open"
-                aria-label="Explore recipe"
-                title="Explore stages and compare versions"
-                aria-haspopup="dialog"
-                ref={explorerButton}
-                disabled={!image || !layers.length}
-                onClick={() => explore(true)}
-              >
-                <GalleryHorizontalEnd />
-                <span>Stages</span>
-              </button>
-              {!!layers.length && (
-                <button
-                  aria-label="Motion timeline"
-                  title={trackCount ? 'Timeline / ' + trackCount + ' tracks' : 'Timeline'}
-                  aria-haspopup="dialog"
-                  ref={timelineButton}
-                  onClick={() => openTimeline(true)}
-                  disabled={!image || !canUseTimeline(recipe)}
-                >
-                  <ListVideo />
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="hx-row hx-heading">
-            <Layers />
-            <h3>Layers</h3>
-            <small>{layers.length}</small>
+        />
+      ) : (
+        <>
+          <header className="hx-header">
+            {brand}
             <button
-              ref={labButton}
-              className="hx-lab-open"
-              disabled={!image}
+              className="hx-simple"
+              aria-label="Simple"
+              title="Return to the simple editor"
+              onClick={() => switchMode(true)}
+            >
+              Simple
+            </button>
+            <button
+              title="Open a photo or JSON recipe"
+              aria-label="Open photo or recipe"
+              onClick={() => fileInput.current?.click()}
+            >
+              <FolderOpen />
+              <span>Open</span>
+            </button>
+            <button
+              title="Contact sheet"
+              aria-label="Contact sheet"
+              className="hx-sheet-open"
               onClick={() => {
-                const reason = blockedPress(recipe);
-                if (reason) setNotice(reason);
-                else {
-                  setNotice('');
-                  openLab(true);
-                }
+                setSheetError('');
+                openSheet(true);
               }}
             >
-              <Fingerprint />
-              Texture lab
+              <Grid2X2 />
+              <span>Sheet</span>
+              {!!sheet.files.length && <small>{sheet.files.length}</small>}
+            </button>
+            {example && (
+              <a href="/examples/" title="All photo studies" aria-label="All photo studies">
+                <BookOpen />
+                <span>Studies</span>
+              </a>
+            )}
+            <div className="hx-name">
+              <span>{filename}</span>
+              {image && (
+                <small>
+                  {image.naturalWidth} × {image.naturalHeight}
+                </small>
+              )}
+            </div>
+            <button
+              title="Undo (⌘Z)"
+              aria-label="Undo"
+              disabled={!state.past.length}
+              onClick={() => dispatch({ type: 'undo' })}
+            >
+              <Undo2 />
             </button>
             <button
-              disabled={!image || !layers.length}
-              title="See what each layer changes at any point in the photo"
-              onClick={() => setInspect(true)}
+              title="Redo (⇧⌘Z)"
+              aria-label="Redo"
+              disabled={!state.future.length}
+              onClick={() => dispatch({ type: 'redo' })}
             >
-              Inspect
+              <Redo2 />
             </button>
-            <button disabled={!layers.length} onClick={() => apply(initial())}>
-              Clear all
+            <button
+              title={focus ? 'Show controls' : 'Focus on photo'}
+              aria-label="Focus on photo"
+              aria-pressed={focus}
+              onClick={() => setFocus(!focus)}
+            >
+              {focus ? <PanelRightOpen /> : <PanelRightClose />}
             </button>
-          </div>
-          <div className="hx-scroll" ref={stack}>
-            <Controls
-              edit={edit}
-              set={set}
-              select={index => dispatch({ type: 'select', index })}
-              warn={setNotice}
-              openMask={(index, trigger, motion) => {
-                if (!image) return setNotice('Open a photo first.');
-                if (!layers[index].visible) return setNotice('Show this layer before painting.');
-                if (!layers[index].opacity || !recipe.mix)
-                  return setNotice('Raise Opacity and Mix above zero to see this layer.');
-                setHeld(false);
-                setBrush({ index, trigger, photo: image, stack: recipe, motion });
-              }}
-            />
-            {!layers.length && (
-              <p className="hx-empty">Choose a look below or add your first effect.</p>
-            )}
-          </div>
-          <div className="hx-remix">
-            <div className="hx-row">
-              <select
-                aria-label="Remix mood"
-                value={edit.mood}
-                onChange={e => roll(e.target.value)}
-              >
-                {MOOD_IDS.map(id => (
-                  <option key={id} value={id}>
-                    {MOODS[id].name}
-                  </option>
-                ))}
-              </select>
-              <button className="hx-remix-button" onClick={() => roll()}>
-                <Shuffle />
-                Remix
-              </button>
-            </div>
-            <div className="hx-row hx-wild">
-              <span>Subtle</span>
-              <Range
-                label="Wildness"
-                value={edit.wildness}
-                change={v => roll(edit.mood, v, edit.seed || randSeed())}
+            <button
+              ref={transitionButton}
+              title="Loop between the original or a bookmark and this edit"
+              aria-label="Transition"
+              onClick={() => setTransition(true)}
+              disabled={!image || (!layers.length && !checkpoint)}
+            >
+              <Play />
+              <span className="hx-transition-label">Loop</span>
+            </button>
+            {exportMenu}
+          </header>
+          <div className="hx-desk" tabIndex={-1} id="editor">
+            <div className="hx-work">
+              <Stage
+                resolution={resolution}
+                key={image?.src}
+                image={image}
+                recipe={recipe}
+                held={held}
+                setHeld={setHeld}
+                onError={setNotice}
               />
-              <span>Wild</span>
+              <Library
+                key={example ? 'study' : 'editor'}
+                image={image}
+                edit={edit}
+                saved={library.looks}
+                manage={() => manage(true)}
+                startEffects={!!existing && getParams().get('tab') !== 'looks'}
+                apply={choice => {
+                  if (choice.replace) {
+                    apply(
+                      initial(
+                        { version: 1, layers: choice.layers, mix: choice.mix ?? 1 },
+                        choice.title
+                      )
+                    );
+                    return;
+                  }
+                  if (layers.length >= MAX_LAYERS) {
+                    setNotice('Remove a layer to stay within the 64-layer limit.');
+                    return;
+                  }
+                  apply({
+                    ...edit,
+                    name: layers.length ? 'Custom stack' : choice.title,
+                    active: layers.length,
+                    recipe: { ...recipe, layers: [...layers, ...choice.layers.map(parseLayer)] },
+                  });
+                }}
+              />
             </div>
-            <div className="hx-locks">
-              {pins ? pins + ' locked for remix' : 'Lock a layer to keep it when remixing.'}
-              {edit.seed && <small>{edit.seed}</small>}
-            </div>
+            <aside className="hx-inspector" aria-label="Recipe">
+              <div className="hx-title">
+                <div className="hx-row">
+                  <h2 title={edit.name}>{edit.name}</h2>
+                  <button
+                    title="Save or manage looks (⌘S)"
+                    aria-label="Save to My looks"
+                    onClick={() => manage(true)}
+                  >
+                    <FolderHeart />
+                    <span>Save</span>
+                  </button>
+                  <button
+                    title="Remember this version until you change photos"
+                    aria-label="Bookmark version"
+                    aria-pressed={!!checkpoint}
+                    onClick={() => dispatch({ type: 'bookmark' })}
+                  >
+                    <Bookmark />
+                  </button>
+                  {checkpoint && (
+                    <button
+                      title="Swap the current and bookmarked versions"
+                      aria-label="Swap versions"
+                      onClick={() => dispatch({ type: 'swap' })}
+                    >
+                      <Undo />
+                      Swap
+                    </button>
+                  )}
+                </div>
+                <div className="hx-row hx-mix">
+                  <span>Mix</span>
+                  <Range
+                    label="Overall mix"
+                    value={recipe.mix}
+                    change={mix => set({ ...edit, recipe: { ...recipe, mix } })}
+                  />
+                  <output>{Math.round(recipe.mix * 100)}%</output>
+                </div>
+                <div className="hx-print-tools">
+                  <button
+                    ref={printButton}
+                    aria-label="Print room"
+                    aria-haspopup="dialog"
+                    disabled={!image}
+                    onClick={() => openPrint('')}
+                  >
+                    <Aperture />
+                    Print room
+                  </button>
+                  <button
+                    className="hx-stocks-open"
+                    title="Film stocks and blind comparisons"
+                    aria-label="Film stocks"
+                    aria-haspopup="dialog"
+                    ref={stockButton}
+                    disabled={!image}
+                    onClick={() => openStocks('library')}
+                  >
+                    <Film />
+                    <span>Stocks</span>
+                  </button>
+                  <button
+                    className="hx-stages-open"
+                    aria-label="Explore recipe"
+                    title="Explore stages and compare versions"
+                    aria-haspopup="dialog"
+                    ref={explorerButton}
+                    disabled={!image || !layers.length}
+                    onClick={() => explore(true)}
+                  >
+                    <GalleryHorizontalEnd />
+                    <span>Stages</span>
+                  </button>
+                  {!!layers.length && (
+                    <button
+                      aria-label="Motion timeline"
+                      title={trackCount ? 'Timeline / ' + trackCount + ' tracks' : 'Timeline'}
+                      aria-haspopup="dialog"
+                      ref={timelineButton}
+                      onClick={() => openTimeline(true)}
+                      disabled={!image || !canUseTimeline(recipe)}
+                    >
+                      <ListVideo />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="hx-row hx-heading">
+                <Layers />
+                <h3>Layers</h3>
+                <small>{layers.length}</small>
+                <button
+                  ref={labButton}
+                  className="hx-lab-open"
+                  disabled={!image}
+                  onClick={() => {
+                    const reason = blockedPress(recipe);
+                    if (reason) setNotice(reason);
+                    else {
+                      setNotice('');
+                      openLab(true);
+                    }
+                  }}
+                >
+                  <Fingerprint />
+                  Texture lab
+                </button>
+                <button
+                  disabled={!image || !layers.length}
+                  title="See what each layer changes at any point in the photo"
+                  onClick={() => setInspect(true)}
+                >
+                  Inspect
+                </button>
+                <button disabled={!layers.length} onClick={() => apply(initial())}>
+                  Clear all
+                </button>
+              </div>
+              <div className="hx-scroll" ref={stack}>
+                <Controls
+                  edit={edit}
+                  set={set}
+                  select={index => dispatch({ type: 'select', index })}
+                  warn={setNotice}
+                  openMask={openMask}
+                />
+                {!layers.length && (
+                  <p className="hx-empty">Choose a look below or add your first effect.</p>
+                )}
+              </div>
+              <div className="hx-remix">
+                <div className="hx-row">
+                  <select
+                    aria-label="Remix mood"
+                    value={edit.mood}
+                    onChange={e => roll(e.target.value)}
+                  >
+                    {MOOD_IDS.map(id => (
+                      <option key={id} value={id}>
+                        {MOODS[id].name}
+                      </option>
+                    ))}
+                  </select>
+                  <button className="hx-remix-button" onClick={() => roll()}>
+                    <Shuffle />
+                    Remix
+                  </button>
+                </div>
+                <div className="hx-row hx-wild">
+                  <span>Subtle</span>
+                  <Range
+                    label="Wildness"
+                    value={edit.wildness}
+                    change={v => roll(edit.mood, v, edit.seed || randSeed())}
+                  />
+                  <span>Wild</span>
+                </div>
+                <div className="hx-locks">
+                  {pins ? pins + ' locked for remix' : 'Lock a layer to keep it when remixing.'}
+                  {edit.seed && <small>{edit.seed}</small>}
+                </div>
+              </div>
+            </aside>
           </div>
-        </aside>
-      </div>
+        </>
+      )}
       {exploring && image && (
         <RecipeExplorer
           image={image}

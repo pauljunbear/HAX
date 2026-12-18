@@ -95,6 +95,15 @@ export function replaceLayer(edit: Edit, index: number, change: Partial<RecipeLa
   return { ...edit, recipe: { ...edit.recipe, layers } };
 }
 
+export function removeLayer(edit: Edit, index: number): Edit {
+  const layers = edit.recipe.layers.filter((_, i) => i !== index);
+  return {
+    ...edit,
+    active: edit.active > index ? edit.active - 1 : Math.min(edit.active, layers.length - 1),
+    recipe: { ...edit.recipe, layers },
+  };
+}
+
 export function moveLayer(edit: Edit, index: number, to: number): Edit {
   const layers = edit.recipe.layers.slice();
   if (!layers[index] || !layers[to] || index === to) return edit;
