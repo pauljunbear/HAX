@@ -73,11 +73,8 @@ const HexColorInput: React.FC<{
   const decimalToHex = (d: number): string =>
     '#' + (d >>> 0).toString(16).padStart(6, '0').slice(-6);
   const hexToDecimal = (hex: string): number => parseInt(hex.replace('#', ''), 16);
-  const [hexValue, setHexValue] = useState(decimalToHex(value));
-
-  useEffect(() => {
-    setHexValue(decimalToHex(value));
-  }, [value]);
+  const hexValue = decimalToHex(value);
+  const [draft, setDraft] = useState<string | null>(null);
 
   return (
     <div className="py-1.5">
@@ -91,18 +88,21 @@ const HexColorInput: React.FC<{
         <input
           type="color"
           value={hexValue}
-          onChange={e => {
-            setHexValue(e.target.value);
-            onChange(hexToDecimal(e.target.value));
-          }}
+          onChange={e => onChange(hexToDecimal(e.target.value))}
           className="w-9 h-8 rounded-md cursor-pointer bg-transparent border border-border"
         />
         <input
           type="text"
-          value={hexValue}
+          value={draft ?? hexValue}
+          onBlur={() => setDraft(null)}
           onChange={e => {
-            setHexValue(e.target.value);
-            if (/^#[0-9A-Fa-f]{6}$/.test(e.target.value)) onChange(hexToDecimal(e.target.value));
+            const text = e.target.value;
+            if (/^#[0-9A-Fa-f]{6}$/.test(text)) {
+              setDraft(null);
+              onChange(hexToDecimal(text));
+            } else {
+              setDraft(text);
+            }
           }}
           placeholder="#000000"
           className="flex-1 px-2.5 py-1.5 text-xs rounded-md bg-muted/40 border border-border text-foreground focus:border-ring outline-none font-mono"
@@ -377,17 +377,25 @@ const AppleControlsPanel: React.FC<AppleControlsPanelProps> = ({
       </div>
 
       {/* Tabs */}
-      <div className="px-3 pb-3">
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+      <div className="px-3 pb-3 flex items-center gap-1">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="min-w-0 flex-1">
           <TabsList className="w-full">
             <TabsTrigger value="settings">Effects</TabsTrigger>
             <TabsTrigger value="layers">Order</TabsTrigger>
             <TabsTrigger value="export">Export</TabsTrigger>
-            <TabsTrigger value="new" onClick={() => onNewImage?.()} className="px-2 flex-shrink-0">
-              <Plus className="w-4 h-4" />
-            </TabsTrigger>
           </TabsList>
         </Tabs>
+        {onNewImage && (
+          <button
+            type="button"
+            className="tabs-trigger inline-flex items-center justify-center shrink-0"
+            aria-label="Open another image"
+            title="Open another image"
+            onClick={onNewImage}
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       {/* Tab content */}

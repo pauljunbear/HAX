@@ -63,7 +63,7 @@ describe('HSL Secondary qualifier', () => {
     const ids = HSLSECONDARY_EFFECT.settings.map(s => s.id).sort();
     expect(ids).toEqual(Object.keys(HSLSECONDARY_DEFAULTS).sort());
     for (const s of HSLSECONDARY_EFFECT.settings) {
-      expect(s.default).toBe((HSLSECONDARY_DEFAULTS as Record<string, number>)[s.id]);
+      expect(s.default).toBe(HSLSECONDARY_DEFAULTS[s.id as keyof typeof HSLSECONDARY_DEFAULTS]);
       expect(s.min).toBeLessThan(s.max);
       expect(s.default).toBeGreaterThanOrEqual(s.min);
       expect(s.default).toBeLessThanOrEqual(s.max);

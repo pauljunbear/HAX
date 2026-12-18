@@ -1,0 +1,116 @@
+import { renderFullFrame } from '@/lib/export/fullFrame';
+import { renderStackInto } from '@/lib/effects/renderStack';
+import { PrefixRenderCache } from '@/lib/performance/LayerPipeline';
+import { mixPixels, type Recipe } from '@/lib/recipe';
+import type { RenderWorkerClient } from '@/lib/effects/workerClient';
+
+export function raster(image: HTMLImageElement, edge: number) {
+  const canvas = document.createElement('canvas');
+  const scale = Math.min(1, edge / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas is unavailable.');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+export function draw(canvas: HTMLCanvasElement, frame: ImageData) {
+  if (canvas.width !== frame.width) canvas.width = frame.width;
+  if (canvas.height !== frame.height) canvas.height = frame.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not draw this photo.');
+  ctx.putImageData(frame, 0, 0);
+}
+
+export function blend(source: ImageData, pixels: Uint8ClampedArray, mix: number) {
+  if (!mix || pixels === source.data) return source;
+  const frame = new ImageData(source.width, source.height);
+  frame.data.set(pixels);
+  mixPixels(source.data, frame.data, mix);
+  return frame;
+}
+
+// Each session owns one immutable raster. A replacement image never sees its cache.
+export class Session {
+  private client?: RenderWorkerClient;
+  private fallback?: PrefixRenderCache;
+  private closed = false;
+  constructor(readonly source: ImageData) {}
+  async render(layers: Recipe['layers']) {
+    const active = layers.filter(l => l.visible && l.opacity > 0);
+    if (!active.length) return { data: this.source.data, recomputed: 0, path: 'Source' };
+    if (!this.fallback) {
+      try {
+        const { workerEnabled, RenderWorkerClient } = await import('@/lib/effects/workerClient');
+        if (!this.closed && workerEnabled()) {
+          const worker = (this.client ??= new RenderWorkerClient());
+          await worker.setSource('source', this.source);
+          return { ...(await worker.render(active)), path: 'Worker' };
+        }
+      } catch (e) {
+        if (this.closed) throw e;
+        this.client?.terminate();
+        console.warn('Preview using local fallback', e);
+      }
+    }
+    if (this.closed) throw new Error('Session closed');
+    const data = this.source.data.slice();
+    const frame = { width: this.source.width, height: this.source.height, data };
+    const cache = (this.fallback ??= new PrefixRenderCache(
+      Math.max(1, Math.min(8, Math.floor(48000000 / data.length)))
+    ));
+    const recomputed = await renderStackInto(frame, active, cache);
+    return { data, recomputed, path: 'CPU' };
+  }
+  close() {
+    this.closed = true;
+    this.client?.terminate();
+    this.fallback?.clear();
+  }
+}
+
+export function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.download = name;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function exportFrame(
+  image: HTMLImageElement,
+  recipe: Recipe,
+  format: 'jpeg' | 'png',
+  name: string
+) {
+  let source = raster(image, Infinity);
+  let worker: RenderWorkerClient | undefined;
+  try {
+    const api = await import('@/lib/effects/workerClient');
+    if (api.workerEnabled()) worker = new api.RenderWorkerClient();
+  } catch {
+    // A browser may block worker chunks. The shared single-pass renderer also runs locally.
+  }
+  if (worker) {
+    try {
+      source = await worker.exportFrame(source, recipe);
+    } catch (error) {
+      if (!worker.isBroken() && source.data.byteLength === 0) throw error;
+      source = raster(image, Infinity);
+      await renderFullFrame(source, recipe);
+    } finally {
+      worker.terminate();
+    }
+  } else await renderFullFrame(source, recipe);
+  const { width, height } = source;
+  const canvas = document.createElement('canvas');
+  draw(canvas, source);
+  const blob = await new Promise<Blob | null>(resolve =>
+    canvas.toBlob(resolve, 'image/' + format, 0.95)
+  );
+  if (!blob || !width || !height) throw new Error('Export failed. Try a smaller source.');
+  download(blob, name + '.' + (format === 'jpeg' ? 'jpg' : format));
+}

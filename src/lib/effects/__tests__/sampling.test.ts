@@ -56,3 +56,8 @@ describe('warpImage', () => {
     for (let i = 0; i < out.length; i += 4) expect(out[i + 3]).toBe(0);
   });
 });
+
+it('does not brighten odd-valued channels or alpha on an identity warp', () => {
+  const source = new Uint8ClampedArray([1, 3, 5, 127, 253, 251, 249, 255]);
+  expect(warpImage(source, 2, 1, (x, y) => [x, y])).toEqual(source);
+});

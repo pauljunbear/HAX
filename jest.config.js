@@ -9,10 +9,11 @@ const createJestConfig = nextJest({
 // Add any custom config to be passed to Jest
 const customJestConfig = {
   testEnvironment: 'jsdom',
+  // Keep Jest's app test pattern. The MCP package runs its .mjs suite with node:test.
+  testMatch: ['**/?(*.)+(spec|test).[jt]s?(x)'],
   setupFilesAfterEnv: [
     '<rootDir>/jest.setup.js',
     '<rootDir>/src/lib/effects/__tests__/setupTests.ts',
-    '<rootDir>/src/lib/performance/__tests__/setupTests.ts',
   ],
   transform: {
     '^.+\\.(ts|tsx)$': ['babel-jest', { presets: ['next/babel'] }],

@@ -76,6 +76,7 @@ const AppleStyleLayout: React.FC<AppleStyleLayoutProps> = ({
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (file) {
       onImageUpload(file);
     }
@@ -85,19 +86,42 @@ const AppleStyleLayout: React.FC<AppleStyleLayoutProps> = ({
     fileInputRef.current?.click();
   };
 
+  const controls = {
+    activeEffect,
+    effectLayers,
+    effectSettings,
+    onSettingChange,
+    onLayerSettingChange,
+    onLayerOpacityChange,
+    onResetSettings,
+    onClearAllEffects,
+    onRemoveEffect,
+    onToggleLayerLock,
+    onSetActiveLayer,
+    onToggleLayerVisibility,
+    onReorderLayers,
+    onExport,
+    onEstimateFileSize,
+    onNewImage: handleImageSelect,
+    hasImage: !!selectedImage,
+    isCollapsed: false,
+  };
+
   return (
     <div className="h-screen w-screen overflow-hidden layout-bg flex flex-col">
       {/* ===== Top chrome ===== */}
       <header className="hx-topbar">
         <div className="flex items-center gap-3 min-w-0">
-          <button
-            aria-label="Open Effects"
-            className="hx-topbar-btn md:hidden"
-            style={{ padding: '0 10px' }}
-            onClick={() => setIsLeftOpen(true)}
-          >
-            <Menu className="w-4 h-4" />
-          </button>
+          <span className="md:hidden">
+            <button
+              aria-label="Open Effects"
+              className="hx-topbar-btn"
+              style={{ padding: '0 10px' }}
+              onClick={() => setIsLeftOpen(true)}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          </span>
           <span className="hx-wordmark">
             HAX<span className="pt">.</span>
           </span>
@@ -117,18 +141,20 @@ const AppleStyleLayout: React.FC<AppleStyleLayoutProps> = ({
               <span className="hidden sm:inline">Compare</span>
             </button>
           )}
-          <button className="hx-topbar-btn" onClick={handleImageSelect}>
+          <button className="hx-topbar-btn" aria-label="New image" onClick={handleImageSelect}>
             <ImagePlus className="w-4 h-4" />
             <span className="hidden sm:inline">New image</span>
           </button>
-          <button
-            aria-label="Open Controls"
-            className="hx-topbar-btn md:hidden"
-            style={{ padding: '0 10px' }}
-            onClick={() => setIsRightOpen(true)}
-          >
-            <SlidersHorizontal className="w-4 h-4" />
-          </button>
+          <span className="md:hidden">
+            <button
+              aria-label="Open Controls"
+              className="hx-topbar-btn"
+              style={{ padding: '0 10px' }}
+              onClick={() => setIsRightOpen(true)}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          </span>
         </div>
       </header>
 
@@ -150,7 +176,7 @@ const AppleStyleLayout: React.FC<AppleStyleLayoutProps> = ({
         </div>
         {/* Left — mobile overlay */}
         {isLeftOpen && (
-          <div className="fixed inset-0 z-50 flex">
+          <div className="fixed inset-0 z-50 flex md:hidden">
             <div className="absolute inset-0 bg-black/60" onClick={() => setIsLeftOpen(false)} />
             <div className="relative w-4/5 max-w-xs h-full glass-container left-panel overflow-auto">
               <div className="glass-content h-full w-full">
@@ -192,54 +218,16 @@ const AppleStyleLayout: React.FC<AppleStyleLayoutProps> = ({
         {/* Right Controls Panel — desktop */}
         <div className="hidden md:block w-72 lg:w-80 h-full sidebar-panel flex-shrink-0 right-panel relative z-10 glass-container">
           <div className="glass-content h-full w-full">
-            <AppleControlsPanel
-              isCollapsed={false}
-              onToggle={() => {}}
-              activeEffect={activeEffect}
-              effectLayers={effectLayers}
-              effectSettings={effectSettings}
-              onSettingChange={onSettingChange}
-              onLayerSettingChange={onLayerSettingChange}
-              onLayerOpacityChange={onLayerOpacityChange}
-              onResetSettings={onResetSettings}
-              onClearAllEffects={onClearAllEffects}
-              onRemoveEffect={onRemoveEffect}
-              onToggleLayerLock={onToggleLayerLock}
-              onSetActiveLayer={onSetActiveLayer}
-              onToggleLayerVisibility={onToggleLayerVisibility}
-              onReorderLayers={onReorderLayers}
-              onExport={onExport}
-              onEstimateFileSize={onEstimateFileSize}
-              onNewImage={handleImageSelect}
-              hasImage={!!selectedImage}
-            />
+            <AppleControlsPanel {...controls} onToggle={() => {}} />
           </div>
         </div>
         {/* Right — mobile overlay */}
         {isRightOpen && (
-          <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="fixed inset-0 z-50 flex justify-end md:hidden">
             <div className="absolute inset-0 bg-black/60" onClick={() => setIsRightOpen(false)} />
             <div className="relative w-4/5 max-w-xs h-full glass-container right-panel overflow-auto">
               <div className="glass-content h-full w-full">
-                <AppleControlsPanel
-                  isCollapsed={false}
-                  onToggle={() => setIsRightOpen(false)}
-                  activeEffect={activeEffect}
-                  effectLayers={effectLayers}
-                  effectSettings={effectSettings}
-                  onSettingChange={onSettingChange}
-                  onResetSettings={onResetSettings}
-                  onClearAllEffects={onClearAllEffects}
-                  onRemoveEffect={onRemoveEffect}
-                  onToggleLayerLock={onToggleLayerLock}
-                  onSetActiveLayer={onSetActiveLayer}
-                  onToggleLayerVisibility={onToggleLayerVisibility}
-                  onReorderLayers={onReorderLayers}
-                  onExport={onExport}
-                  onEstimateFileSize={onEstimateFileSize}
-                  onNewImage={handleImageSelect}
-                  hasImage={!!selectedImage}
-                />
+                <AppleControlsPanel {...controls} onToggle={() => setIsRightOpen(false)} />
               </div>
             </div>
           </div>

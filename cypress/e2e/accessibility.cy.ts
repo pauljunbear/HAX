@@ -1,43 +1,90 @@
-describe('Accessibility and Onboarding', () => {
-  beforeEach(() => {
-    cy.visit('/')
-  })
+import { activateKey, visitStudio } from '../support/commands';
 
-  it('should pass accessibility checks on the main page', () => {
-    cy.checkA11y()
-  })
+function checkAccessibility() {
+  cy.readFile('node_modules/axe-core/axe.min.js', { log: false }).then(source => {
+    cy.window()
+      .then(win => {
+        const script = win.document.createElement('script');
+        script.textContent = source;
+        win.document.head.appendChild(script);
+        script.remove();
+        return win.axe.run(win.document);
+      })
+      .then(({ violations, passes }) => {
+        expect(passes.length, 'axe checks executed').to.be.greaterThan(0);
+        const summary = violations.map(
+          v =>
+            v.id +
+            ' ' +
+            v.nodes.map(node => node.target.join(' ') + ' ' + node.failureSummary).join('\n')
+        );
+        expect(violations, summary.join('\n')).to.have.length(0);
+      });
+  });
+}
 
-  it('should have working skip to content link', () => {
-    cy.skipToContent()
-  })
+describe('Studio accessibility', () => {
+  beforeEach(() => visitStudio());
 
-  it('should have proper ARIA labels on all interactive elements', () => {
-    cy.get('button, [role="button"], a, input, select, textarea').each(($el) => {
-      cy.wrap($el).should('have.attr', 'aria-label').or('have.attr', 'aria-labelledby')
-    })
-  })
-
-  it('should maintain focus management during modal interactions', () => {
-    // Open a modal (assuming there's a button to open it)
-    cy.get('[data-testid="open-modal"]').click()
-    
-    // Check if focus is trapped in modal
-    cy.get('[role="dialog"]').should('be.visible')
-    cy.get('body').tab()
-    cy.focused().should('be.within', '[role="dialog"]')
-    
-    // Close modal and check focus returns
-    cy.get('[data-testid="close-modal"]').click()
-    cy.get('[data-testid="open-modal"]').should('be.focused')
-  })
-
-  it('should have proper heading hierarchy', () => {
-    cy.get('h1, h2, h3, h4, h5, h6').each(($el, index, $list) => {
+  it('has a named editor, ordered headings and no axe violations', () => {
+    cy.get('main').should('have.length', 1);
+    cy.get('h1').should('have.length', 1).and('contain.text', 'imHAX');
+    cy.get('h1, h2, h3, h4, h5, h6').each(($heading, index, headings) => {
       if (index > 0) {
-        const currentLevel = parseInt($el.prop('tagName')[1])
-        const prevLevel = parseInt($list[index - 1].tagName[1])
-        expect(currentLevel - prevLevel).to.be.lessThan(2)
+        const current = Number($heading[0].tagName[1]);
+        const previous = Number(headings[index - 1].tagName[1]);
+        expect(current - previous, $heading.text()).to.be.lessThan(2);
       }
-    })
-  })
-}) 
+    });
+    checkAccessibility();
+  });
+
+  it('reaches the editor with the first Tab and skip link', () => {
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.focused().should('have.attr', 'href', '#editor');
+    cy.focused().should('be.visible');
+    activateKey('Enter');
+    cy.get('#editor').should('be.focused');
+  });
+
+  it('opens the export list with the keyboard and restores focus on Escape', () => {
+    const toggle = '[data-testid="export-button"]';
+    cy.get(toggle).focus();
+    activateKey('Enter');
+    cy.get(toggle).should('have.attr', 'aria-expanded', 'true');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.focused().should('contain.text', 'PNG');
+    activateKey('Escape');
+    cy.get(toggle).should('have.attr', 'aria-expanded', 'false');
+    cy.get(toggle).should('be.focused');
+  });
+
+  it('keeps keyboard focus in the transition dialog and returns it on close', () => {
+    const launch = 'button[aria-label="Transition"]';
+    cy.get(launch).focus();
+    activateKey('Enter');
+    cy.get('dialog[open]').should('be.visible');
+    cy.get('button[aria-label="Close transition"]').should('be.focused');
+    cy.get('canvas[aria-label="Transition preview"]').should('be.visible');
+    checkAccessibility();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.focused().parents('dialog[open]').should('have.length', 1);
+    activateKey('Escape');
+    cy.get('dialog').should('not.exist');
+    cy.get(launch).should('be.focused');
+    cy.get(launch).click();
+    cy.get('button[aria-label="Close transition"]').click();
+    cy.get('dialog').should('not.exist');
+    cy.get(launch).should('be.focused');
+  });
+
+  it('keeps the photo and export controls within a phone viewport', () => {
+    cy.viewport(390, 844);
+    cy.get('[aria-label="Photo"]').should('be.visible');
+    cy.get('[data-testid="export-button"]').should('be.visible').click();
+    cy.contains('button', 'Editable recipe').should('be.visible');
+    cy.document().should(doc => {
+      expect(doc.documentElement.scrollWidth).to.be.at.most(doc.documentElement.clientWidth);
+    });
+  });
+});

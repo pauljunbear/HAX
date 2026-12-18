@@ -1,0 +1,318 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Search, ChevronsDown, ChevronsUp } from 'lucide-react';
+import { changes, variantNames } from '@/lib/presets';
+import { effectsConfig } from '@/lib/effects';
+import { effectCategories, getAllEffects } from '@/lib/effects/categories';
+import { LOOKS } from '@/lib/looks/looks';
+import { parseLayer, type RecipeLayer, type Recipe } from '@/lib/recipe';
+import { labelFor } from './Controls';
+import { pairings, type Edit } from './document';
+import { blend, draw, raster, Session } from './surface';
+
+const all = getAllEffects();
+const tabs = ['Looks', 'Mixes', 'Effects', 'Film', 'Pairings'] as const;
+type Tab = (typeof tabs)[number];
+type Choice = { id: string; title: string; hint: string; layers: RecipeLayer[]; replace: boolean };
+const looks = LOOKS.map(l => ({
+  id: l.id,
+  title: l.name,
+  hint: l.blurb + ' ' + l.tags.join(' '),
+  layers: l.layers.map(parseLayer),
+  replace: true,
+}));
+const film = effectsConfig.unifiedFilm.presetNames!.map((title, preset) => ({
+  id: 'stock-' + preset,
+  title,
+  hint: 'Add film stock',
+  layers: [parseLayer({ effectId: 'unifiedFilm', settings: { preset } })],
+  replace: false,
+}));
+const effects = all.map(id => ({
+  id,
+  title: labelFor(id),
+  hint: 'Add ' + labelFor(id) + (changes[id] ? ' with example settings' : ''),
+  layers: [parseLayer({ effectId: id, settings: changes[id] })],
+  replace: false,
+}));
+
+// A single small raster and a single queue per photo, independent of the main preview.
+class Thumbnails {
+  private queue = Promise.resolve();
+  private cache = new Map<string, ImageData>();
+  private session: Session;
+  private stopped = false;
+  constructor(image: HTMLImageElement) {
+    this.session = new Session(raster(image, 216));
+  }
+  show(choice: Choice, canvas: HTMLCanvasElement, base?: Recipe) {
+    let cancelled = false;
+    this.queue = this.queue
+      .then(async () => {
+        if (cancelled || this.stopped) return;
+        const key = base ? JSON.stringify([base.mix, base.layers, choice.id]) : choice.id;
+        let frame = this.cache.get(key);
+        if (!frame) {
+          const result = await this.session.render(
+            base ? [...base.layers, ...choice.layers] : choice.layers
+          );
+          if (this.stopped) return;
+          frame = blend(this.session.source, result.data, base?.mix ?? 1);
+          if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value!);
+          this.cache.set(key, frame);
+        }
+        if (!cancelled) draw(canvas, frame);
+      })
+      .catch(() => {
+        if (!cancelled && !this.stopped) canvas.setAttribute('aria-label', 'Preview unavailable');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }
+  close() {
+    this.stopped = true;
+    this.cache.clear();
+    this.session.close();
+  }
+}
+
+function Tile({
+  choice,
+  thumbs,
+  base,
+  apply,
+  selected,
+}: {
+  choice: Choice;
+  thumbs: Thumbnails | null;
+  base?: Recipe;
+  apply: () => void;
+  selected: boolean;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !thumbs) return;
+    let cancel: (() => void) | undefined;
+    let timer: number | undefined;
+    const schedule = () => {
+      const render = () => {
+        cancel = thumbs.show(choice, el, base);
+      };
+      if (base) timer = window.setTimeout(render, 130);
+      else render();
+    };
+    const stop = () => {
+      window.clearTimeout(timer);
+      cancel?.();
+    };
+    if (!window.IntersectionObserver) {
+      schedule();
+      return stop;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          schedule();
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '140px' }
+    );
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      stop();
+    };
+  }, [thumbs, choice, base]);
+  return (
+    <button
+      className="hx-tile"
+      title={choice.hint}
+      aria-label={choice.title}
+      aria-pressed={selected}
+      onClick={apply}
+    >
+      <canvas ref={ref} aria-hidden="true" />
+      <span>{choice.title}</span>
+    </button>
+  );
+}
+
+export default function Library({
+  edit,
+  image,
+  apply,
+  startEffects,
+}: {
+  edit: Edit;
+  image: HTMLImageElement | null;
+  apply: (choice: Choice) => void;
+  startEffects: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>(
+    startEffects
+      ? 'Effects'
+      : edit.name && looks.some(l => l.title === edit.name && l.id.startsWith('mix-'))
+        ? 'Mixes'
+        : 'Looks'
+  );
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('All');
+  const [expanded, setExpanded] = useState(true);
+  const [thumbs, setThumbs] = useState<Thumbnails | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!image) return;
+    // Prioritize the first full preview over allocating the thumbnail worker.
+    let library: Thumbnails | undefined;
+    const handle = requestAnimationFrame(() => {
+      library = new Thumbnails(image);
+      setThumbs(library);
+    });
+    return () => {
+      cancelAnimationFrame(handle);
+      library?.close();
+    };
+  }, [image]);
+  const options = useMemo(() => {
+    if (tab === 'Film') return film;
+    if (tab === 'Looks' || tab === 'Mixes')
+      return looks.filter(l => l.id.startsWith('mix-') === (tab === 'Mixes'));
+    if (tab === 'Pairings')
+      return pairings(edit)
+        .map(id => effects.find(e => e.id === id))
+        .filter((e): e is Choice => !!e);
+    return category === 'All'
+      ? effects
+      : effects.filter(e => effectCategories[category].effects.includes(e.id));
+  }, [category, edit, tab]);
+  const q = query.toLowerCase().trim();
+  const matching = options.filter(o => (o.title + ' ' + o.hint).toLowerCase().includes(q));
+  if (tab === 'Effects' && q) {
+    for (const choice of options) {
+      for (const [key, names] of Object.entries(variantNames(choice.id)))
+        names.forEach((name, value) => {
+          if (!name.toLowerCase().includes(q)) return;
+          const layer = parseLayer({ effectId: choice.id, settings: { [key]: value } });
+          matching.push({
+            id: choice.id + '-' + key + '-' + value,
+            title: name,
+            hint: 'Add ' + choice.title + ' / ' + name,
+            layers: [layer],
+            replace: false,
+          });
+        });
+    }
+  }
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollLeft = 0;
+  }, [tab, category, query]);
+  useEffect(() => {
+    const list = scroller.current;
+    if (!list || !expanded || !['Looks', 'Mixes'].includes(tab)) return;
+    const selected = list.querySelector<HTMLElement>('[aria-pressed=true]');
+    if (selected) list.scrollLeft = Math.max(0, selected.offsetLeft - list.offsetLeft - 18);
+  }, [tab, expanded, edit.name]);
+  const scroll = (dir: number) => {
+    const list = scroller.current;
+    if (list)
+      list.scrollBy({
+        left: dir * list.clientWidth * 0.85,
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          ? 'instant'
+          : 'smooth',
+      });
+  };
+  return (
+    <section className="hx-library" aria-label="Library">
+      <div className="hx-library-bar">
+        <nav aria-label="Collections">
+          {tabs.map(t => (
+            <button
+              key={t}
+              aria-pressed={t === tab}
+              onClick={() => {
+                setTab(t);
+                setQuery('');
+                setExpanded(true);
+              }}
+              title={t === 'Pairings' ? 'Compatible effects for this stack and mood' : t}
+            >
+              {t}
+              {t === tab && <small>{matching.length}</small>}
+            </button>
+          ))}
+        </nav>
+        {expanded && (
+          <div className="hx-filters">
+            {tab === 'Effects' && (
+              <select
+                aria-label="Effect category"
+                value={category}
+                onChange={e => setCategory(e.target.value)}
+              >
+                {['All', ...Object.keys(effectCategories)].map(c => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            )}
+            <label className="hx-search">
+              <Search />
+              <input
+                type="search"
+                aria-label={'Search ' + tab}
+                placeholder={'Search ' + tab.toLowerCase()}
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+              />
+            </label>
+            <button aria-label="Previous thumbnails" onClick={() => scroll(-1)}>
+              <ChevronLeft />
+            </button>
+            <button aria-label="Next thumbnails" onClick={() => scroll(1)}>
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+        <button
+          className="hx-collapse"
+          aria-label={expanded ? 'Hide library' : 'Show library'}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? <ChevronsDown /> : <ChevronsUp />}
+        </button>
+      </div>
+      {expanded && (
+        <div className="hx-filmstrip" ref={scroller}>
+          {matching.map(o => (
+            <Tile
+              key={o.id}
+              choice={o}
+              thumbs={thumbs}
+              base={o.replace ? undefined : edit.recipe}
+              selected={
+                o.replace
+                  ? edit.name === o.title
+                  : edit.recipe.layers.some(
+                      l =>
+                        l.effectId === o.layers[0].effectId &&
+                        (tab !== 'Film' || l.settings.preset === o.layers[0].settings.preset)
+                    )
+              }
+              apply={() => apply(o)}
+            />
+          ))}
+          {matching.length === 0 && (
+            <p>
+              {query
+                ? 'No matches in ' + tab.toLowerCase() + '.'
+                : 'This stack covers every pairing. Choose Effects to add another layer.'}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

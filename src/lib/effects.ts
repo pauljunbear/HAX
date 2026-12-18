@@ -1,9 +1,24 @@
 'use client';
 
-/* eslint-disable @typescript-eslint/no-unused-vars */
-
 // Import optimized blur utilities for performance
-import { separableGaussianBlur, stackBlur, gaussianBlurLinear, getBufferPool } from './performance';
+import { stackBlur, gaussianBlurLinear } from './performance/OptimizedBlur';
+import { getBufferPool } from './performance/BufferPool';
+import { withOpacity } from './performance/LayerPipeline';
+import type {
+  EffectSetting,
+  EffectConfig,
+  KonvaFilterFunction,
+  KonvaImageData,
+  FilterParams,
+} from './effects/types';
+// Import the six filter kernels directly. The Konva entry point picks a Node
+// canvas or browser runtime, neither of which is available in a Web Worker.
+import { Blur } from 'konva/lib/filters/Blur.js';
+import { Contrast } from 'konva/lib/filters/Contrast.js';
+import { HSL } from 'konva/lib/filters/HSL.js';
+import { Invert } from 'konva/lib/filters/Invert.js';
+import { Pixelate } from 'konva/lib/filters/Pixelate.js';
+import { Sepia } from 'konva/lib/filters/Sepia.js';
 import {
   makeExposureLUT,
   mulberry32,
@@ -16,7 +31,7 @@ import {
 } from './effects/color-space';
 // Backward-mapping bilinear sampler: routes geometric warps through sub-pixel
 // sampling instead of Math.round/floor nearest-neighbor (removes stair-step jaggies).
-import { sampleBilinear, warpImage } from './effects/sampling';
+import { sampleBilinear } from './effects/sampling';
 // Real film emulation: documented characteristic-curve substrate + per-stock recipes.
 import { applyFilmStock } from './effects/film/substrate';
 import { KODAK_NEGATIVE_STOCKS } from './effects/film/stocks/kodak-negative';
@@ -45,89 +60,6 @@ export const FILM_STOCKS = [
   ...CINEMA_STOCKS,
   ...BW_STOCKS,
 ];
-
-// Define the structure for effect settings
-interface EffectSetting {
-  id: string;
-  label: string;
-  min: number;
-  max: number;
-  defaultValue: number;
-  step: number;
-  description?: string; // Tooltip text explaining the setting
-  group?: string; // Group name for organizing settings (e.g., 'style', 'intensity', 'position', 'appearance')
-}
-
-// Define the structure for effect configuration
-interface EffectConfig {
-  label: string;
-  category: string;
-  presetNames?: string[];
-  settings?: EffectSetting[];
-}
-
-// Define interface for image data
-interface KonvaImageData {
-  data: Uint8ClampedArray;
-  width: number;
-  height: number;
-}
-
-type KonvaFilterFunction = (imageData: KonvaImageData) => void;
-type FilterParams = Record<string, unknown>;
-
-// Use a dynamic import approach for Konva to avoid SSR issues
-// Import Konva only in browser environment
-type KonvaModule = typeof import('konva') & { Filters: Record<string, KonvaFilterFunction> };
-let Konva: KonvaModule | null = null;
-let konvaInitPromise: Promise<typeof import('konva')> | null = null;
-let filtersInitPromise: Promise<void> | null = null;
-
-const ensureKonvaFiltersLoaded = async () => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  if (filtersInitPromise) {
-    return filtersInitPromise;
-  }
-
-  filtersInitPromise = (async () => {
-    try {
-      await Promise.all([
-        import('konva/lib/filters/Blur'),
-        import('konva/lib/filters/Brighten'),
-        import('konva/lib/filters/Contrast'),
-        import('konva/lib/filters/HSL'),
-        import('konva/lib/filters/Pixelate'),
-        import('konva/lib/filters/Noise'),
-        import('konva/lib/filters/Grayscale'),
-        import('konva/lib/filters/Sepia'),
-        import('konva/lib/filters/Invert'),
-        import('konva/lib/filters/Enhance'),
-      ]);
-    } catch (error) {
-      console.warn('Some Konva filters failed to load.', error);
-    }
-  })();
-
-  return filtersInitPromise;
-};
-
-const loadKonva = async () => {
-  if (!konvaInitPromise) {
-    konvaInitPromise = import('konva');
-  }
-
-  Konva = (await konvaInitPromise) as unknown as KonvaModule;
-  await ensureKonvaFiltersLoaded();
-
-  if (Konva && Konva.Filters) {
-    // Register custom filters if needed
-    // eslint-disable-next-line @typescript-eslint/no-empty-function
-    (Konva as unknown as Record<string, unknown>).noop = () => {};
-  }
-};
 
 // ============================================================================
 // PERFORMANCE UTILITIES
@@ -186,32 +118,8 @@ const applyOpacityBlend = (
     data[i] = Math.round(original[i] * invBlend + data[i] * blend);
     data[i + 1] = Math.round(original[i + 1] * invBlend + data[i + 1] * blend);
     data[i + 2] = Math.round(original[i + 2] * invBlend + data[i + 2] * blend);
-    // Alpha stays unchanged
+    data[i + 3] = Math.round(original[i + 3] * invBlend + data[i + 3] * blend);
   }
-};
-
-/**
- * Get buffer from pool or create new one
- * Always use this instead of `new Uint8ClampedArray(size)`
- */
-const acquireBuffer = (size: number): Uint8ClampedArray => {
-  return getBufferPool().acquire(size);
-};
-
-/**
- * Return buffer to pool for reuse
- */
-const releaseBuffer = (buffer: Uint8ClampedArray): void => {
-  getBufferPool().release(buffer);
-};
-
-/**
- * Acquire buffer and copy source data into it
- */
-const acquireBufferCopy = (source: Uint8ClampedArray): Uint8ClampedArray => {
-  const buffer = getBufferPool().acquire(source.length);
-  buffer.set(source);
-  return buffer;
 };
 
 const createPosterizeFallback = (levels: number, opacity: number = 1): KonvaFilterFunction => {
@@ -257,21 +165,6 @@ const createThresholdFallback = (threshold: number): KonvaFilterFunction => {
       data[i + 1] = value;
       data[i + 2] = value;
     }
-  };
-};
-
-const createBlurFallback = (radius: number): KonvaFilterFunction => {
-  const clampedRadius = clamp(Math.round(radius), 1, 100);
-
-  return imageData => {
-    const { data, width, height } = imageData;
-    if (clampedRadius <= 0 || width === 0 || height === 0) {
-      return;
-    }
-
-    // Use optimized separable blur for better performance
-    // This is O(n²×2r) instead of O(n²×r²)
-    stackBlur(data, width, height, clampedRadius);
   };
 };
 
@@ -356,40 +249,6 @@ const createOrtonFallback = (settings: Record<string, number>): KonvaFilterFunct
   };
 };
 
-// Helper function to calculate average brightness of an area
-function getBrightness(
-  imageData: ImageData,
-  x: number,
-  y: number,
-  size: number,
-  width: number,
-  height: number
-) {
-  let totalBrightness = 0;
-  let pixelCount = 0;
-
-  const startX = Math.max(0, x);
-  const startY = Math.max(0, y);
-  const endX = Math.min(width, x + size);
-  const endY = Math.min(height, y + size);
-
-  for (let py = startY; py < endY; py++) {
-    for (let px = startX; px < endX; px++) {
-      const i = (py * width + px) * 4;
-      const r = imageData.data[i];
-      const g = imageData.data[i + 1];
-      const b = imageData.data[i + 2];
-      const brightness = 0.299 * r + 0.587 * g + 0.114 * b;
-      totalBrightness += brightness;
-      pixelCount++;
-    }
-  }
-
-  return pixelCount > 0 ? totalBrightness / pixelCount : 0;
-}
-
-// lerp function defined in utilities section above
-
 // ── Pro-effect integration helpers ────────────────────────────────────────
 // The pro/ modules export a self-contained apply<Name>(data,w,h,params) plus an
 // <NAME>_EFFECT descriptor. These two helpers adapt that uniform shape to the
@@ -463,21 +322,7 @@ export const applyEffect = async (
   settings: Record<string, number>
   // Return the Konva Filter function and parameters object
 ): Promise<[KonvaFilterFunction | null, FilterParams | null]> => {
-  if (!effectName || typeof window === 'undefined') {
-    return [null, null];
-  }
-
-  // Ensure Konva is initialized
-  if (!Konva) {
-    try {
-      await loadKonva();
-    } catch (err) {
-      return [null, null];
-    }
-    if (!Konva) {
-      return [null, null];
-    }
-  }
+  if (!effectName) return [null, null];
 
   try {
     switch (effectName) {
@@ -487,7 +332,7 @@ export const applyEffect = async (
       case 'contrast': {
         // Contrast already uses -100 to 100 range
         const contrastValue = settings.value ?? 0;
-        return [Konva.Filters.Contrast, { contrast: contrastValue }];
+        return [Contrast as KonvaFilterFunction, { contrast: contrastValue }];
       }
 
       case 'saturation':
@@ -495,30 +340,29 @@ export const applyEffect = async (
 
       case 'hue': {
         const hueDegrees = settings.value !== undefined ? settings.value : 0;
-        return [Konva.Filters.HSL, { hue: hueDegrees }];
+        return [HSL as KonvaFilterFunction, { hue: hueDegrees }];
       }
 
       case 'blur': {
         const radius = settings.radius ?? settings.value ?? 5;
-        const konvaBlur = Konva.Filters?.Blur;
-        if (konvaBlur) {
-          return [konvaBlur, { blurRadius: radius }];
-        }
-        return [createBlurFallback(radius), null];
+        return [Blur as KonvaFilterFunction, { blurRadius: radius }];
       }
 
       case 'sharpen':
         return [createSharpenEffect(settings), {}];
 
       case 'pixelate':
-        return [Konva.Filters.Pixelate, { pixelSize: settings.pixelSize ?? 8 }];
+        return [
+          withOpacity(Pixelate as KonvaFilterFunction, settings.opacity),
+          { pixelSize: settings.pixelSize ?? 8 },
+        ];
 
       case 'noise':
-        return [Konva.Filters.Noise, { noise: settings.value ?? 0.2 }];
+        return [createNoiseEffect(settings), {}];
 
       case 'threshold': {
         const value = settings.value ?? 0.5;
-        return [createThresholdFallback(value), null];
+        return [withOpacity(createThresholdFallback(value), settings.opacity), null];
       }
 
       case 'posterize': {
@@ -534,17 +378,17 @@ export const applyEffect = async (
         return [createBlackAndWhiteEffect(settings), {}];
 
       case 'sepia':
-        return [Konva.Filters.Sepia, {}];
+        return [Sepia as KonvaFilterFunction, {}];
 
       case 'unifiedMono':
         return [createUnifiedMonoEffect(settings), {}];
 
       case 'invert':
-        return [Konva.Filters.Invert, {}];
+        return [Invert as KonvaFilterFunction, {}];
 
       // Keep custom filters for ones Konva doesn't have built-in
       case 'pencilSketch':
-        return [createPencilSketchEffect(settings), {}];
+        return [withOpacity(createPencilSketchEffect(settings), settings.opacity), {}];
       case 'unifiedSketch':
         return [createUnifiedSketchEffect(settings), {}];
       case 'halftone':
@@ -554,29 +398,29 @@ export const applyEffect = async (
       case 'duotone':
         return [createDuotoneEffect(settings), {}];
       case 'bloom':
-        return [createBloomEffect(settings), {}];
+        return [withOpacity(createBloomEffect(settings), settings.opacity), {}];
       case 'unifiedGlow':
         return [createUnifiedGlowEffect(settings), {}];
       case 'oilPainting': // Kuwahara
         return [createKuwaharaEffect(settings), {}];
       case 'geometric':
-        return [createGeometricAbstraction(settings), {}];
+        return [withOpacity(createGeometricAbstraction(settings), settings.opacity), {}];
       case 'stippling':
-        return [createStipplingEffect(settings), {}];
+        return [withOpacity(createStipplingEffect(settings), settings.opacity), {}];
       case 'cellular':
-        return [createCellularAutomataEffect(settings), {}];
+        return [withOpacity(createCellularAutomataEffect(settings), settings.opacity), {}];
       case 'vignette':
         return [createVignetteEffect(settings), {}];
       case 'chromaticAberration':
-        return [createChromaticAberrationEffect(settings), {}];
+        return [withOpacity(createChromaticAberrationEffect(settings), settings.opacity), {}];
       case 'scanLines':
         return [createScanLinesEffect(settings), {}];
 
       // Add cases for the newly added effects
       case 'crosshatch':
-        return [createCrosshatchEffect(settings), {}];
+        return [withOpacity(createCrosshatchEffect(settings), settings.opacity), {}];
       case 'dotScreen':
-        return [createDotScreenEffect(settings), {}];
+        return [withOpacity(createDotScreenEffect(settings), settings.opacity), {}];
       case 'oldPhoto':
         return [createOldPhotoEffect(settings), {}];
       case 'pixelSort':
@@ -592,11 +436,11 @@ export const applyEffect = async (
       case 'asciiArt':
         return [createAsciiArtEffect(settings), {}];
       case 'edgeDetection':
-        return [createEdgeDetectionEffect(settings), {}];
+        return [withOpacity(createEdgeDetectionEffect(settings), settings.opacity), {}];
       case 'swirl':
-        return [createSwirlEffect(settings), {}];
+        return [withOpacity(createSwirlEffect(settings), settings.opacity), {}];
       case 'lensFlare':
-        return [createLensFlareEffect(settings), {}];
+        return [withOpacity(createLensFlareEffect(settings), settings.opacity), {}];
       case 'colorTemperature':
         return [createColorTemperatureEffect(settings), {}];
       case 'mosaic':
@@ -712,11 +556,11 @@ export const applyEffect = async (
       case 'watercolor':
         return [createWatercolorEffect(settings), {}];
       case 'cutout':
-        return [createCutoutEffect(settings), {}];
+        return [withOpacity(createCutoutEffect(settings), settings.opacity), {}];
       case 'stainedGlass':
         return [createStainedGlassEffect(settings), {}];
       case 'posterEdges':
-        return [createPosterEdgesEffect(settings), {}];
+        return [withOpacity(createPosterEdgesEffect(settings), settings.opacity), {}];
       case 'toon':
         return [createToonEffect(settings), {}];
       case 'gradientMap':
@@ -746,10 +590,7 @@ export const applyEffect = async (
 
       // Orton Effect Implementation
       case 'orton':
-        return [
-          Konva?.Filters?.Orton ?? createOrtonFallback(settings),
-          Konva?.Filters?.Orton ? {} : null,
-        ];
+        return [createOrtonFallback(settings), null];
 
       // --- ANALOG/PRINT EFFECTS ---
       case 'unifiedPrint':
@@ -807,8 +648,8 @@ const createGeometricAbstraction = (settings: Record<string, number>) => {
     const tempData = new Uint8ClampedArray(data.length);
     tempData.set(data);
 
-    const gridSize = Math.max(1, Math.min(64, settings.gridSize || 16));
-    const complexity = Math.max(0, Math.min(1, settings.complexity || 0.5));
+    const gridSize = Math.max(1, Math.min(64, settings.gridSize ?? 16));
+    const complexity = Math.max(0, Math.min(1, settings.complexity ?? 0.5));
     // Seeded PRNG so the live preview and the export are byte-identical.
     const rng = mulberry32(Math.floor(settings.seed ?? 1) >>> 0);
 
@@ -1195,229 +1036,114 @@ const createUnifiedSketchEffect = (settings: Record<string, number>) => {
     // Seeded PRNG so the live preview and the export are byte-identical (Ink Wash bleed).
     const rng = mulberry32(Math.floor(settings.seed ?? 1) >>> 0);
 
+    if (opacity === 0) return;
     const pool = getBufferPool();
-    const original = pool.acquire(data.length);
-    const originalForBlend = opacity < 1 ? pool.acquire(data.length) : null;
-
+    const gray = pool.acquire(width * height, false);
     try {
-      original.set(data);
-      if (originalForBlend) originalForBlend.set(data);
-
-      // Convert to grayscale first
-      for (let i = 0; i < data.length; i += 4) {
-        const gray = original[i] * 0.299 + original[i + 1] * 0.587 + original[i + 2] * 0.114;
-        data[i] = data[i + 1] = data[i + 2] = gray;
+      // Sobel must read an immutable field. Reading the previous output row
+      // feeds strokes back into the next gradient, even on a perfectly flat sky.
+      for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+        gray[j] = getLuminance(data[i], data[i + 1], data[i + 2]);
       }
 
-      // Sobel kernels for edge detection
-      const sobelX = [-1, 0, 1, -2 * lineWeight, 0, 2 * lineWeight, -1, 0, 1];
-      const sobelY = [-1, -2 * lineWeight, -1, 0, 0, 0, 1, 2 * lineWeight, 1];
-
-      // Apply style-specific processing
-      for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
-          let gx = 0,
-            gy = 0;
-
-          // Edge detection
-          for (let ky = -1; ky <= 1; ky++) {
-            for (let kx = -1; kx <= 1; kx++) {
-              const idx = ((y + ky) * width + (x + kx)) * 4;
-              const kernelIdx = (ky + 1) * 3 + (kx + 1);
-              gx += data[idx] * sobelX[kernelIdx];
-              gy += data[idx] * sobelY[kernelIdx];
+      const weight = 2 * lineWeight;
+      for (let y = 0; y < height; y++) {
+        const top = Math.max(y - 1, 0) * width;
+        const mid = y * width;
+        const bottom = Math.min(y + 1, height - 1) * width;
+        for (let x = 0; x < width; x++) {
+          const idx = (mid + x) * 4;
+          if (data[idx + 3] === 0) continue;
+          let value: number;
+          if (style === 3) {
+            const ink = gray[mid + x];
+            value = (ink * ink * density) / 255 + (rng() - 0.5) * 30 * (1 - density);
+          } else {
+            const left = Math.max(0, x - 1);
+            const right = Math.min(width - 1, x + 1);
+            const diagonal = gray[bottom + right] - gray[top + left];
+            const cross = gray[top + right] - gray[bottom + left];
+            const gx = diagonal + cross + weight * (gray[mid + right] - gray[mid + left]);
+            const gy = diagonal - cross + weight * (gray[bottom + x] - gray[top + x]);
+            const magnitude = Math.sqrt(gx * gx + gy * gy);
+            if (style === 1) {
+              const hatch =
+                Math.sin((x + y) * density * 0.5) > 0 || Math.sin((x - y) * density * 0.5) > 0;
+              value = magnitude > 30 * density && hatch ? 0 : 255;
+            } else if (style === 2) {
+              const angle = 0.5 + 0.5 * Math.sin(Math.atan2(gy, gx) * 3);
+              value = 255 - magnitude * angle * density;
+            } else if (style === 4) {
+              value = magnitude > 40 * density ? 0 : 255;
+            } else {
+              value = 255 - magnitude * density;
             }
           }
-
-          const magnitude = Math.sqrt(gx * gx + gy * gy);
-          const angle = Math.atan2(gy, gx);
-          const idx = (y * width + x) * 4;
-          let value = 255;
-
-          switch (style) {
-            case 0: // Pencil
-              value = 255 - magnitude * density;
-              break;
-
-            case 1: // Crosshatch
-              const hatchAngle1 = Math.PI / 4;
-              const hatchAngle2 = -Math.PI / 4;
-              const hatch1 = Math.sin((x + y) * density * 0.5);
-              const hatch2 = Math.sin((x - y) * density * 0.5);
-              const hatchValue =
-                magnitude > 30 * density ? (hatch1 > 0 || hatch2 > 0 ? 0 : 255) : 255;
-              value = hatchValue;
-              break;
-
-            case 2: // Etched Lines
-              const lineAngle = Math.sin(angle * 3) * 0.5 + 0.5;
-              value = (255 - magnitude * lineAngle * density) * contrast;
-              break;
-
-            case 3: // Ink Wash
-              const gray =
-                original[idx] * 0.299 + original[idx + 1] * 0.587 + original[idx + 2] * 0.114;
-              const inkFactor = (gray / 255) * density;
-              const bleed = (rng() - 0.5) * 30 * (1 - density);
-              value = gray * inkFactor + bleed;
-              break;
-
-            case 4: // Bold Outline
-              value = magnitude > 40 * density ? 0 : 255;
-              break;
-          }
-
-          // Apply contrast
-          value = (value - 128) * contrast + 128;
-          value = clampByte(value);
-
-          // Invert if requested
+          value = clampByte((value - 128) * contrast + 128);
           if (invert) value = 255 - value;
-
-          data[idx] = data[idx + 1] = data[idx + 2] = value;
+          for (let c = idx; c < idx + 3; c++) data[c] = clampByte(lerp(data[c], value, opacity));
         }
       }
-
-      // Apply opacity blending with original
-      if (originalForBlend) {
-        applyOpacityBlend(data, originalForBlend, opacity);
-      }
     } finally {
-      pool.release(original);
-      if (originalForBlend) pool.release(originalForBlend);
+      pool.release(gray);
     }
   };
 };
 
-// Add new effect function for Halftone
-const createHalftoneEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const data = imageData.data;
-    const width = imageData.width;
-    const height = imageData.height;
-
-    // Map 1-10 to more dramatic ranges: dotSize 2-20, spacing 4-30
-    const dotSizeInput = settings.dotSize || 4;
-    const spacingInput = settings.spacing || 5;
-    const opacity = settings.opacity ?? 1;
-
-    const dotSize = Math.floor(2 + ((dotSizeInput - 1) / 9) * 18); // 2 to 20
-    const spacing = Math.floor(4 + ((spacingInput - 1) / 14) * 26); // 4 to 30
-    const angle = (settings.angle || 45) * (Math.PI / 180);
-
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = width;
-    tempCanvas.height = height;
-    const ctx = tempCanvas.getContext('2d');
-    if (!ctx) return;
-
-    // Keep canvas transparent - don't fill with background color
-    // This preserves PNG transparency
-
-    const cosAngle = Math.cos(angle);
-    const sinAngle = Math.sin(angle);
-
-    // Store original data for color sampling, alpha preservation, and opacity blending
-    const tempData = new Uint8ClampedArray(data.length);
-    tempData.set(data);
-    const originalForBlend = opacity < 1 ? new Uint8ClampedArray(data) : null;
-
-    // Create an alpha mask canvas to track which pixels should be visible
-    const alphaCanvas = document.createElement('canvas');
-    alphaCanvas.width = width;
-    alphaCanvas.height = height;
-    const alphaCtx = alphaCanvas.getContext('2d');
-    if (!alphaCtx) return;
-
-    for (let y = 0; y < height; y += spacing) {
-      for (let x = 0; x < width; x += spacing) {
-        const rotatedX = x * cosAngle - y * sinAngle;
-        const rotatedY = x * sinAngle + y * cosAngle;
-
-        const centerX =
-          Math.round(rotatedX / spacing) * spacing * cosAngle +
-          Math.round(rotatedY / spacing) * spacing * sinAngle;
-        const centerY =
-          Math.round(rotatedY / spacing) * spacing * cosAngle -
-          Math.round(rotatedX / spacing) * spacing * sinAngle;
-
-        if (centerX < 0 || centerX >= width || centerY < 0 || centerY >= height) continue;
-
-        const originalIndex = (Math.floor(centerY) * width + Math.floor(centerX)) * 4;
-        const r = tempData[originalIndex];
-        const g = tempData[originalIndex + 1];
-        const b = tempData[originalIndex + 2];
-        const alpha = tempData[originalIndex + 3];
-
-        // Skip fully transparent pixels - preserve PNG transparency
-        if (alpha === 0) continue;
-
-        const brightness = (r * 0.299 + g * 0.587 + b * 0.114) / 255;
-        const radius = (1 - brightness) * dotSize;
-
-        if (radius > 0.8) {
-          ctx.beginPath();
-          ctx.arc(centerX, centerY, radius, 0, 2 * Math.PI, false);
-          // Ink color - very dark blue-black for newspaper look
-          // Use the original alpha value to preserve transparency
-          ctx.fillStyle = `rgba(10, 10, 18, ${alpha / 255})`;
-          ctx.fill();
-        }
-
-        // Draw cream/paper color in the alpha mask for visible areas
-        // This creates the paper background only where the image exists
-        alphaCtx.beginPath();
-        alphaCtx.arc(centerX, centerY, spacing / 2, 0, 2 * Math.PI, false);
-        alphaCtx.fillStyle = `rgba(250, 248, 245, ${alpha / 255})`;
-        alphaCtx.fill();
-      }
-    }
-
-    // Get the paper background data
-    const paperData = alphaCtx.getImageData(0, 0, width, height).data;
-    const halftoneData = ctx.getImageData(0, 0, width, height).data;
-
+const createNoiseEffect = (settings: Record<string, number>): KonvaFilterFunction => {
+  const amount = (settings.value ?? 0.2) * 255;
+  const opacity = settings.opacity ?? 1;
+  return ({ data }) => {
+    if (amount === 0 || opacity === 0) return;
+    const rng = mulberry32(Math.floor(settings.seed ?? 1) >>> 0);
     for (let i = 0; i < data.length; i += 4) {
-      const originalAlpha = tempData[i + 3];
+      for (let channel = i; channel < i + 3; channel++) {
+        const original = data[channel];
+        const noisy = clamp(original + amount * (0.5 - rng()), 0, 255);
+        data[channel] = lerp(original, noisy, opacity);
+      }
+    }
+  };
+};
 
-      // Only apply effect where original image had content
-      if (originalAlpha > 0) {
-        // Blend paper background with halftone dots
-        const paperR = paperData[i];
-        const paperG = paperData[i + 1];
-        const paperB = paperData[i + 2];
-        const paperA = paperData[i + 3];
+// Map each output pixel to its nearest rotated print cell. Drawing over two
+// temporary DOM canvases previously left holes, double-stamped dots and failed
+// in workers. A one-pixel coverage ramp keeps diagonal dot edges antialiased.
+const createHalftoneEffect = (settings: Record<string, number>): KonvaFilterFunction => {
+  const dotSize = Math.max(1, 2 * (settings.dotSize ?? 5));
+  const spacing = Math.max(1, Math.floor(4 + (((settings.spacing ?? 8) - 1) * 26) / 14));
+  const angle = ((settings.angle ?? 45) * Math.PI) / 180;
+  const sin = Math.sin(angle);
+  const cos = Math.cos(angle);
+  const opacity = settings.opacity ?? 1;
 
-        const dotR = halftoneData[i];
-        const dotG = halftoneData[i + 1];
-        const dotB = halftoneData[i + 2];
-        const dotA = halftoneData[i + 3];
-
-        // If there's a dot, use dot color, otherwise use paper color
-        if (dotA > 0) {
-          data[i] = dotR;
-          data[i + 1] = dotG;
-          data[i + 2] = dotB;
-          data[i + 3] = originalAlpha;
-        } else if (paperA > 0) {
-          data[i] = paperR;
-          data[i + 1] = paperG;
-          data[i + 2] = paperB;
-          data[i + 3] = originalAlpha;
-        } else {
-          // Fallback to cream paper color for visible pixels
-          data[i] = 250;
-          data[i + 1] = 248;
-          data[i + 2] = 245;
-          data[i + 3] = originalAlpha;
+  return ({ data, width, height }) => {
+    if (opacity === 0) return;
+    const pool = getBufferPool();
+    const original = pool.acquireFrom(data);
+    try {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = (y * width + x) * 4;
+          if (!original[i + 3]) continue;
+          const u = Math.round((x * cos - y * sin) / spacing) * spacing;
+          const v = Math.round((x * sin + y * cos) / spacing) * spacing;
+          const cx = u * cos + v * sin;
+          const cy = v * cos - u * sin;
+          const sx = clamp(Math.round(cx), 0, width - 1);
+          const sy = clamp(Math.round(cy), 0, height - 1);
+          const j = (sy * width + sx) * 4;
+          const light = getNormalizedLuminance(original[j], original[j + 1], original[j + 2]);
+          const radius = (1 - light) * dotSize;
+          const distance = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2);
+          const ink = radius > 0.8 && original[j + 3] ? clamp(radius + 0.5 - distance, 0, 1) : 0;
+          data[i] = lerp(original[i], lerp(250, 10, ink), opacity);
+          data[i + 1] = lerp(original[i + 1], lerp(248, 10, ink), opacity);
+          data[i + 2] = lerp(original[i + 2], lerp(245, 18, ink), opacity);
         }
       }
-      // Transparent pixels (originalAlpha === 0) are left unchanged
-    }
-
-    // Apply opacity blending with original
-    if (originalForBlend) {
-      applyOpacityBlend(data, originalForBlend, opacity);
+    } finally {
+      pool.release(original);
     }
   };
 };
@@ -1482,16 +1208,16 @@ const createUnifiedPatternEffect = (settings: Record<string, number>) => {
               break;
 
             case 1: // Screen
-              const screenX = (rx % size) / size;
-              const screenY = (ry % size) / size;
+              const screenX = rx / size - Math.floor(rx / size);
+              const screenY = ry / size - Math.floor(ry / size);
               shouldDraw = screenX + screenY < (2 - brightness * 2) * density;
               break;
 
-            case 2: // Dither (Bayer matrix approximation)
-              const ditherX = Math.floor(rx) % 4;
-              const ditherY = Math.floor(ry) % 4;
-              const bayerValue = ((ditherX + ditherY * 4) * 17) % 255;
-              shouldDraw = (1 - brightness) * 255 * density > bayerValue;
+            case 2: // A power-of-two mask wraps negative rotated coordinates too.
+              const ditherX = Math.floor((rx * 4) / size) & 3;
+              const ditherY = Math.floor((ry * 4) / size) & 3;
+              const bayerValue = (BAYER_4x4[ditherY][ditherX] + 0.5) / 16;
+              shouldDraw = (1 - brightness) * density > bayerValue;
               break;
 
             case 3: // Stipple
@@ -1803,42 +1529,41 @@ const createUnifiedGlowEffect = (settings: Record<string, number>) => {
     const opacity = settings.opacity ?? 1;
 
     const pool = getBufferPool();
-    const original = pool.acquire(data.length);
-    const glowLayer = pool.acquire(data.length);
-    const originalForBlend = opacity < 1 ? pool.acquire(data.length) : null;
+    const glowLayer = pool.acquire(data.length, false);
+    const originalForBlend = opacity < 1 ? pool.acquireFrom(data) : null;
 
     try {
-      original.set(data);
-      if (originalForBlend) originalForBlend.set(data);
-
       // Threshold extraction varies by preset
-      const thresholdValue = threshold * 255;
+      const thresholdValue = threshold * 255 * (preset === 1 ? 0.5 : 1);
 
       for (let i = 0; i < data.length; i += 4) {
-        const r = original[i];
-        const g = original[i + 1];
-        const b = original[i + 2];
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
         const brightness = r * 0.299 + g * 0.587 + b * 0.114;
 
         let glowR = 0,
           glowG = 0,
           glowB = 0;
 
-        if (brightness > thresholdValue) {
+        if (brightness > thresholdValue && thresholdValue < 255) {
           const factor = (brightness - thresholdValue) / (255 - thresholdValue);
 
           switch (preset) {
-            case 0: // Bloom - additive white glow
-              glowR = r * factor;
+            case 0: // Bloom
+              glowR = r * factor * (1 + 0.25 * colorShift);
               glowG = g * factor;
-              glowB = b * factor;
+              glowB = b * factor * (1 - 0.25 * colorShift);
               break;
 
-            case 1: // Dreamy (Orton) - soft warm glow
-              glowR = Math.min(255, r * factor * (1 + colorShift * 0.3));
-              glowG = g * factor;
-              glowB = b * factor * (1 - colorShift * 0.2);
+            case 1: {
+              // Dreamy: lift midtones and softly screen the warm glow.
+              const soft = Math.sqrt(factor);
+              glowR = r * soft * (1.08 + colorShift * 0.3);
+              glowG = g * soft;
+              glowB = b * soft * (0.9 - colorShift * 0.2);
               break;
+            }
 
             case 2: // Neon - saturated edge colors
               const hue = Math.atan2(g - b, r - (g + b) / 2) / (Math.PI * 2) + 0.5;
@@ -1881,16 +1606,11 @@ const createUnifiedGlowEffect = (settings: Record<string, number>) => {
       // Composite glow with original
       const bgMultiplier = 1 - darkenBg;
       for (let i = 0; i < data.length; i += 4) {
-        data[i] = Math.min(255, original[i] * bgMultiplier + glowLayer[i] * intensity * 2);
-        data[i + 1] = Math.min(
-          255,
-          original[i + 1] * bgMultiplier + glowLayer[i + 1] * intensity * 2
-        );
-        data[i + 2] = Math.min(
-          255,
-          original[i + 2] * bgMultiplier + glowLayer[i + 2] * intensity * 2
-        );
-        data[i + 3] = original[i + 3];
+        for (let c = i; c < i + 3; c++) {
+          const base = data[c] * bgMultiplier;
+          const glow = glowLayer[c] * intensity * 2;
+          data[c] = preset === 1 ? screenBlend(base, Math.min(255, glow)) : base + glow;
+        }
       }
 
       // Apply opacity blending with original
@@ -1898,143 +1618,89 @@ const createUnifiedGlowEffect = (settings: Record<string, number>) => {
         applyOpacityBlend(data, originalForBlend, opacity);
       }
     } finally {
-      pool.release(original);
       pool.release(glowLayer);
       if (originalForBlend) pool.release(originalForBlend);
     }
   };
 };
 
-// Add Kuwahara filter implementation (OPTIMIZED)
-// Adapted from https://github.com/ogus/kuwahara
-// Optimizations: single-pass mean/variance, no object allocation in hot loop, x*x instead of Math.pow
-const createKuwaharaEffect = (settings: Record<string, number>) => {
-  const radius = Math.round(settings.radius || 5); // Radius for the filter kernel
+// Summed-area tables make a Kuwahara quadrant a constant-time lookup. Only
+// 2r+2 cumulative rows are needed: the top and bottom of the current window
+// and the prefix row just before its top edge.
+const createKuwaharaEffect = (settings: Record<string, number>): KonvaFilterFunction => {
+  const radius = clamp(Math.round(settings.radius ?? 4), 1, 10);
+  const intensity = settings.intensity ?? 1;
   const opacity = settings.opacity ?? 1;
 
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    const tempData = new Uint8ClampedArray(data.length);
-    tempData.set(data);
-
-    // Pre-calculate quadrant offsets (TL, TR, BL, BR)
-    // quadrant 0: top-left     (x-r to x, y-r to y)
-    // quadrant 1: top-right    (x to x+r, y-r to y)
-    // quadrant 2: bottom-left  (x-r to x, y to y+r)
-    // quadrant 3: bottom-right (x to x+r, y to y+r)
-
-    // Reusable arrays for quadrant results (avoid object allocation)
-    const quadMeanR = new Float64Array(4);
-    const quadMeanG = new Float64Array(4);
-    const quadMeanB = new Float64Array(4);
-    const quadVariance = new Float64Array(4);
+  return ({ data, width, height }) => {
+    if (opacity === 0) return;
+    const stride = (width + 1) * 6;
+    const rows = radius * 2 + 2;
+    const sums = new Float64Array(stride * rows);
+    const totals = new Float64Array(6);
+    let next = 0;
 
     for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        // Calculate all 4 quadrants using single-pass variance formula:
-        // variance = E[X²] - E[X]² = (sumSq / n) - (sum / n)²
-        for (let q = 0; q < 4; q++) {
-          // Determine quadrant bounds
-          let startX: number, endX: number, startY: number, endY: number;
-          if (q === 0) {
-            startX = x - radius;
-            endX = x;
-            startY = y - radius;
-            endY = y;
-          } else if (q === 1) {
-            startX = x;
-            endX = x + radius;
-            startY = y - radius;
-            endY = y;
-          } else if (q === 2) {
-            startX = x - radius;
-            endX = x;
-            startY = y;
-            endY = y + radius;
-          } else {
-            startX = x;
-            endX = x + radius;
-            startY = y;
-            endY = y + radius;
+      const bottom = Math.min(y + radius + 1, height);
+      while (next < bottom) {
+        const previous = (next % rows) * stride;
+        const current = ((next + 1) % rows) * stride;
+        totals.fill(0);
+        for (let x = 0; x < width; x++) {
+          const i = (next * width + x) * 4;
+          const k = (x + 1) * 6;
+          for (let c = 0; c < 3; c++) {
+            const v = data[i + c];
+            totals[c] += v;
+            totals[3 + c] += v * v;
           }
-
-          // Clamp to image bounds
-          startX = Math.max(0, startX);
-          startY = Math.max(0, startY);
-          endX = Math.min(width - 1, endX);
-          endY = Math.min(height - 1, endY);
-
-          let sumR = 0,
-            sumG = 0,
-            sumB = 0;
-          let sumSqR = 0,
-            sumSqG = 0,
-            sumSqB = 0;
-          let count = 0;
-
-          // Single pass: accumulate sum and sum of squares
-          for (let cy = startY; cy <= endY; cy++) {
-            const rowOffset = cy * width;
-            for (let cx = startX; cx <= endX; cx++) {
-              const index = (rowOffset + cx) * 4;
-              const r = tempData[index];
-              const g = tempData[index + 1];
-              const b = tempData[index + 2];
-
-              sumR += r;
-              sumG += g;
-              sumB += b;
-              sumSqR += r * r;
-              sumSqG += g * g;
-              sumSqB += b * b;
-              count++;
-            }
-          }
-
-          if (count === 0) {
-            quadMeanR[q] = 0;
-            quadMeanG[q] = 0;
-            quadMeanB[q] = 0;
-            quadVariance[q] = Infinity;
-          } else {
-            const invCount = 1 / count;
-            const meanR = sumR * invCount;
-            const meanG = sumG * invCount;
-            const meanB = sumB * invCount;
-
-            quadMeanR[q] = meanR;
-            quadMeanG[q] = meanG;
-            quadMeanB[q] = meanB;
-
-            // variance = E[X²] - E[X]²
-            const varR = sumSqR * invCount - meanR * meanR;
-            const varG = sumSqG * invCount - meanG * meanG;
-            const varB = sumSqB * invCount - meanB * meanB;
-            quadVariance[q] = varR + varG + varB;
-          }
+          for (let c = 0; c < 6; c++) sums[current + k + c] = totals[c] + sums[previous + k + c];
         }
-
-        // Find quadrant with minimum variance
-        let minQ = 0;
-        let minVar = quadVariance[0];
-        for (let q = 1; q < 4; q++) {
-          if (quadVariance[q] < minVar) {
-            minVar = quadVariance[q];
-            minQ = q;
-          }
-        }
-
-        // Set pixel to the mean of the best quadrant
-        const index = (y * width + x) * 4;
-        data[index] = Math.round(quadMeanR[minQ]);
-        data[index + 1] = Math.round(quadMeanG[minQ]);
-        data[index + 2] = Math.round(quadMeanB[minQ]);
+        next++;
       }
-    }
-
-    // Apply opacity blending with original (tempData contains original)
-    if (opacity < 1) {
-      applyOpacityBlend(data, tempData, opacity);
+      for (let x = 0; x < width; x++) {
+        let best = Infinity,
+          r = 0,
+          g = 0,
+          b = 0;
+        for (let q = 0; q < 4; q++) {
+          const x0 = q & 1 ? x : Math.max(0, x - radius);
+          const x1 = q & 1 ? Math.min(width, x + radius + 1) : x + 1;
+          const y0 = q < 2 ? Math.max(0, y - radius) : y;
+          const y1 = q < 2 ? y + 1 : bottom;
+          const topRow = (y0 % rows) * stride;
+          const bottomRow = (y1 % rows) * stride;
+          const left = x0 * 6,
+            right = x1 * 6;
+          const inv = 1 / ((x1 - x0) * (y1 - y0));
+          for (let c = 0; c < 6; c++) {
+            totals[c] =
+              (sums[bottomRow + right + c] -
+                sums[topRow + right + c] -
+                sums[bottomRow + left + c] +
+                sums[topRow + left + c]) *
+              inv;
+          }
+          const vr = totals[3] - totals[0] * totals[0];
+          const vg = totals[4] - totals[1] * totals[1];
+          const vb = totals[5] - totals[2] * totals[2];
+          const variance = vr + vg + vb;
+          if (variance < best) {
+            best = variance;
+            r = totals[0];
+            g = totals[1];
+            b = totals[2];
+          }
+        }
+        const i = (y * width + x) * 4;
+        data[i] = clampByte(lerp(data[i], clampByte(lerp(data[i], r, intensity)), opacity));
+        data[i + 1] = clampByte(
+          lerp(data[i + 1], clampByte(lerp(data[i + 1], g, intensity)), opacity)
+        );
+        data[i + 2] = clampByte(
+          lerp(data[i + 2], clampByte(lerp(data[i + 2], b, intensity)), opacity)
+        );
+      }
     }
   };
 };
@@ -2315,8 +1981,6 @@ const createDotScreenEffect = (settings: Record<string, number>) => {
 const createOldPhotoEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const data = imageData.data;
-    const width = imageData.width;
-    const height = imageData.height;
     const sepiaAmount = settings.sepia ?? 0.6;
     const noiseAmount = settings.noise ?? 0.1;
     const vignetteAmount = settings.vignette ?? 0.4;
@@ -2987,6 +2651,13 @@ const createMosaicEffect = (settings: Record<string, number>) => {
 };
 
 // 12. Kaleidoscope Implementation (REWRITTEN for clarity/safety)
+function reflectedPoint(value: number, size: number) {
+  if (size <= 1) return 0;
+  const last = size - 1;
+  const folded = Math.abs(value) % (2 * last);
+  return folded > last ? 2 * last - folded : folded;
+}
+
 const createKaleidoscopeEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data, width, height } = imageData;
@@ -2997,8 +2668,7 @@ const createKaleidoscopeEffect = (settings: Record<string, number>) => {
     const anglePerSegment = (Math.PI * 2) / segments;
 
     const pool = getBufferPool();
-    const tempData = pool.acquire(data.length);
-    tempData.set(data); // Use temp for reading source pixels
+    const tempData = pool.acquireFrom(data);
 
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
@@ -3018,16 +2688,19 @@ const createKaleidoscopeEffect = (settings: Record<string, number>) => {
         const srcY = centerY + Math.sin(segmentAngle) * distance;
         const destIndex = (y * width + x) * 4;
 
-        if (srcX >= 0 && srcX < width && srcY >= 0 && srcY < height) {
-          sampleBilinear(tempData, width, height, srcX, srcY, data, destIndex);
-        } else {
-          data[destIndex] = 0;
-          data[destIndex + 1] = 0;
-          data[destIndex + 2] = 0;
-          data[destIndex + 3] = 0; // Make out-of-bounds transparent black
-        }
+        sampleBilinear(
+          tempData,
+          width,
+          height,
+          reflectedPoint(srcX, width),
+          reflectedPoint(srcY, height),
+          data,
+          destIndex
+        );
+        data[destIndex + 3] = tempData[destIndex + 3];
       }
     }
+    pool.release(tempData);
   };
 };
 
@@ -3071,7 +2744,7 @@ const createAnaglyphEffect = (settings: Record<string, number>) => {
 // 14. Heatmap Implementation (REVISED)
 const createHeatmapEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
+    const { data } = imageData;
     const gradientType = Math.floor(settings.gradientType ?? 0);
 
     // Define color gradients (example: [position, r, g, b])
@@ -3194,12 +2867,8 @@ const createColorTemperatureEffect = (settings: Record<string, number>) => {
   };
 };
 
-// Initialize Konva when in browser environment
-if (typeof window !== 'undefined') {
-  loadKonva().catch(err => console.error('Failed to initialize Konva on module load:', err));
-}
-// Export helper for explicit initialization
-export const ensureKonvaInitialized = loadKonva;
+// Compatibility for callers that await initialization. Filter imports are synchronous.
+export const ensureKonvaInitialized = () => Promise.resolve();
 // Export the configured effects
 export const getFilterConfig = () => effectsConfig;
 
@@ -3846,7 +3515,7 @@ const createUnifiedWarpEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data, width, height } = imageData;
     const preset = Math.floor(settings.preset ?? 0);
-    const amount = settings.amount ?? 0.5;
+    const amount = settings.amount ?? 0.65;
     const centerX = (settings.centerX ?? 0.5) * width;
     const centerY = (settings.centerY ?? 0.5) * height;
     const segments = Math.floor(settings.segments ?? 6);
@@ -4011,12 +3680,17 @@ const applyKaleidoscopeWarp = (
       const srcX = cx + dist * Math.cos(localAngle);
       const srcY = cy + dist * Math.sin(localAngle);
 
-      if (srcX >= 0 && srcX < width && srcY >= 0 && srcY < height) {
-        const idx = (y * width + x) * 4;
-        const a = data[idx + 3];
-        sampleBilinear(tempData, width, height, srcX, srcY, data, idx);
-        data[idx + 3] = a;
-      }
+      const idx = (y * width + x) * 4;
+      sampleBilinear(
+        tempData,
+        width,
+        height,
+        reflectedPoint(srcX, width),
+        reflectedPoint(srcY, height),
+        data,
+        idx
+      );
+      data[idx + 3] = tempData[idx + 3];
     }
   }
 };
@@ -4039,7 +3713,7 @@ const applyFisheyeWarp = (
       const dist = Math.sqrt(dx * dx + dy * dy);
 
       if (dist < 1) {
-        const factor = Math.pow(dist, amount) / dist;
+        const factor = 1 / (1 + amount * (1 - dist * dist));
         // Float source coords + bilinear sampling (was Math.round nearest-neighbor).
         const srcX = cx + dx * factor * maxRadius;
         const srcY = cy + dy * factor * maxRadius;
@@ -4106,7 +3780,7 @@ const applyPinchBulgeWarp = (
       const dy = y - cy;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (dist < radius) {
+      if (dist > 0 && dist < radius) {
         const factor = dist / radius;
         const warpFactor = Math.pow(factor, 1 - amount);
 
@@ -4217,6 +3891,11 @@ const createUnifiedBlurEffect = (settings: Record<string, number>) => {
     const focusSize = (settings.focusSize ?? 0.3) * Math.min(width, height);
     const angle = (settings.angle ?? 0) * (Math.PI / 180);
     const opacity = settings.opacity ?? 1;
+    if (opacity <= 0) return;
+    if (preset === 0 && opacity >= 1) {
+      stackBlur(data, width, height, radius);
+      return;
+    }
 
     const tempData = new Uint8ClampedArray(data.length);
     tempData.set(data);
@@ -4254,41 +3933,54 @@ const applyBokehBlur = (
   height: number,
   radius: number
 ) => {
-  // Simulate bokeh with hexagonal averaging
-  const points = 6;
-  const angleStep = (Math.PI * 2) / points;
-
+  // Keep the original ring order, including repeated center samples. Rounding
+  // (x + offset) first matters at half pixels, so cache columns, not rounded offsets.
+  const count = (radius + 1) * 6;
+  const dx = new Float64Array(count);
+  const dy = new Float64Array(count);
+  const weights = Float64Array.from({ length: 766 }, (_, sum) => 1 + 2 * (sum / 765));
+  for (let i = 0; i < count; i++) {
+    const ring = Math.floor(i / 6);
+    const angle = (i % 6) * ((Math.PI * 2) / 6);
+    dx[i] = ring * Math.cos(angle);
+    dy[i] = ring * Math.sin(angle);
+  }
+  const columns = new Int32Array(count * width);
+  for (let x = 0; x < width; x++)
+    for (let i = 0; i < count; i++) {
+      const col = Math.round(x + dx[i]);
+      columns[x * count + i] = col >= 0 && col < width ? col * 4 : -1;
+    }
+  const rows = new Int32Array(count);
   for (let y = 0; y < height; y++) {
+    for (let i = 0; i < count; i++) {
+      const row = Math.round(y + dy[i]);
+      rows[i] = row >= 0 && row < height ? row * width * 4 : -1;
+    }
     for (let x = 0; x < width; x++) {
       let r = 0,
         g = 0,
         b = 0,
-        count = 0;
-
-      // Sample in hexagonal pattern
-      for (let ring = 0; ring <= radius; ring++) {
-        for (let p = 0; p < points; p++) {
-          const angle = p * angleStep;
-          const sampleX = Math.round(x + ring * Math.cos(angle));
-          const sampleY = Math.round(y + ring * Math.sin(angle));
-
-          if (sampleX >= 0 && sampleX < width && sampleY >= 0 && sampleY < height) {
-            const idx = (sampleY * width + sampleX) * 4;
-            // Weight brighter pixels more for bokeh effect
-            const brightness = (tempData[idx] + tempData[idx + 1] + tempData[idx + 2]) / 765;
-            const weight = 1 + brightness * 2;
-            r += tempData[idx] * weight;
-            g += tempData[idx + 1] * weight;
-            b += tempData[idx + 2] * weight;
-            count += weight;
-          }
-        }
+        total = 0;
+      const start = x * count;
+      for (let i = 0; i < count; i++) {
+        const column = columns[start + i],
+          row = rows[i];
+        if (column < 0 || row < 0) continue;
+        const index = row + column;
+        const red = tempData[index],
+          green = tempData[index + 1],
+          blue = tempData[index + 2];
+        const weight = weights[red + green + blue];
+        r += red * weight;
+        g += green * weight;
+        b += blue * weight;
+        total += weight;
       }
-
-      const idx = (y * width + x) * 4;
-      data[idx] = Math.round(r / count);
-      data[idx + 1] = Math.round(g / count);
-      data[idx + 2] = Math.round(b / count);
+      const index = (y * width + x) * 4;
+      data[index] = Math.round(r / total);
+      data[index + 1] = Math.round(g / total);
+      data[index + 2] = Math.round(b / total);
     }
   }
 };
@@ -4504,7 +4196,7 @@ const createUnifiedPrintEffect = (settings: Record<string, number>) => {
           break;
 
         case 4: // Letterpress
-          applyLetterpressEffect(result, original, width, height, intensity, inkBleed);
+          applyLetterpressEffect(result, original, width, height, intensity);
           break;
       }
 
@@ -4547,7 +4239,6 @@ const applyRisographEffect = (
   intensity: number,
   rng: () => number
 ) => {
-  const halfDot = Math.floor(dotSize / 2);
   const activeColors = colors.slice(0, colorCount);
 
   // First pass: quantize to spot colors
@@ -4812,8 +4503,7 @@ const applyLetterpressEffect = (
   original: Uint8ClampedArray,
   width: number,
   height: number,
-  intensity: number,
-  inkBleed: number
+  intensity: number
 ) => {
   const pool = getBufferPool();
   const lum = pool.acquire(width * height);
@@ -4851,9 +4541,6 @@ const applyLetterpressEffect = (
 
         // Ink coverage based on original brightness
         const inkCoverage = 1 - l / 255;
-
-        // Add slight blur for ink spread
-        const spreadFactor = inkBleed * 0.3;
 
         const baseR = lerp(paperR, inkR, inkCoverage);
         const baseG = lerp(paperG, inkG, inkCoverage);
@@ -5567,6 +5254,15 @@ const createFrostedGlassEffect = (settings: Record<string, number>) => {
 };
 
 // Define all available effects with their settings
+const seedSetting: EffectSetting = {
+  id: 'seed',
+  label: 'Seed',
+  min: 0,
+  max: 999999999,
+  defaultValue: 1,
+  step: 1,
+};
+
 export const effectsConfig: Record<string, EffectConfig> = {
   // Basic Adjustments - Standardized to intuitive percentage-based ranges
   brightness: {
@@ -5979,6 +5675,33 @@ export const effectsConfig: Record<string, EffectConfig> = {
       },
     ],
   },
+  chromaticGrain: {
+    label: 'Chromatic Grain',
+    category: 'Texture',
+    settings: [
+      { id: 'grain', label: 'Grain', min: 0, max: 1, defaultValue: 0.2, step: 0.01 },
+      { id: 'chroma', label: 'Chroma', min: 0, max: 1, defaultValue: 0.5, step: 0.01 },
+      seedSetting,
+    ],
+  },
+  paperRelief: {
+    label: 'Paper Relief',
+    category: 'Texture',
+    settings: [
+      { id: 'depth', label: 'Depth', min: 0, max: 10, defaultValue: 3, step: 0.1 },
+      { id: 'texture', label: 'Texture', min: 0, max: 1, defaultValue: 0.4, step: 0.01 },
+      seedSetting,
+    ],
+  },
+  iridescentSheen: {
+    label: 'Iridescent Sheen',
+    category: 'Special FX',
+    settings: [
+      { id: 'hueShift', label: 'Hue shift', min: -120, max: 120, defaultValue: 30, step: 1 },
+      { id: 'intensity', label: 'Intensity', min: 0, max: 1, defaultValue: 0.5, step: 0.01 },
+      { id: 'contrast', label: 'Contrast', min: 0, max: 1, defaultValue: 0.4, step: 0.01 },
+    ],
+  },
   noise: {
     label: 'Noise',
     category: 'Distortion',
@@ -6001,6 +5724,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
         step: 0.05,
         description: 'Blend between original image and noisy result',
       },
+      seedSetting,
     ],
   },
 
@@ -6530,10 +6254,11 @@ export const effectsConfig: Record<string, EffectConfig> = {
         label: 'Amount',
         min: 0,
         max: 1,
-        defaultValue: 0.5,
+        defaultValue: 0.65,
         step: 0.05,
         group: 'intensity',
-        description: 'Strength of the distortion effect',
+        description:
+          'Distortion intensity. In Pinch, 0.5 is neutral and the two sides bend in opposite directions.',
       },
       {
         id: 'centerX',
@@ -7855,6 +7580,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
         step: 1,
         description: 'Intensity of random color channel displacement',
       },
+      seedSetting,
     ],
   },
 
@@ -9147,7 +8873,6 @@ const createScratchedFilmEffect = (settings: Record<string, number>) => {
       const y = Math.floor(rng() * height);
       const index = (y * width + x) * 4;
       const dustValue = rng() * 50; // Dark dust
-      const alpha = dustOpacity * 255;
       // Simple blend (could be improved)
       data[index] = data[index] * (1 - dustOpacity) + dustValue * dustOpacity;
       data[index + 1] = data[index + 1] * (1 - dustOpacity) + dustValue * dustOpacity;
@@ -9290,7 +9015,7 @@ const createCircuitBoardEffect = (settings: Record<string, number>) => {
     outputData.set(data);
 
     // Draw circuit lines with glow onto outputData
-    const traceColor = [100, 255, 100, 255]; // Light green for traces (RGBA)
+    const traceColor = [100, 255, 100];
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const edgeMagnitude = edgeMap[y * width + x];
@@ -9301,7 +9026,6 @@ const createCircuitBoardEffect = (settings: Record<string, number>) => {
           outputData[index] = traceColor[0];
           outputData[index + 1] = traceColor[1];
           outputData[index + 2] = traceColor[2];
-          outputData[index + 3] = traceColor[3];
         }
       }
     }
@@ -9462,7 +9186,8 @@ const createInkBleedEffect = (settings: Record<string, number>) => {
         const r = source[index];
         const g = source[index + 1];
         const b = source[index + 2];
-        const a = source[index + 3];
+        const coverage = source[index + 3] / 255;
+        if (!coverage) continue;
 
         const brightness = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 
@@ -9482,7 +9207,7 @@ const createInkBleedEffect = (settings: Record<string, number>) => {
               if (distance > localRadius) continue;
 
               const falloff = 1 - distance / (localRadius + 0.0001);
-              const weight = bleedStrength * strength * falloff;
+              const weight = bleedStrength * strength * falloff * coverage;
               if (weight <= 0) continue;
 
               const neighborIndex = (ny * width + nx) * 4;
@@ -9501,7 +9226,6 @@ const createInkBleedEffect = (settings: Record<string, number>) => {
                 0,
                 255
               );
-              output[neighborIndex + 3] = a;
             }
           }
 
@@ -9517,7 +9241,6 @@ const createInkBleedEffect = (settings: Record<string, number>) => {
             0,
             255
           );
-          output[index + 3] = a;
         }
       }
     }
@@ -9770,24 +9493,13 @@ const createIridescentSheenEffect = (settings: Record<string, number>) => {
       const luminance = (max + min) / 510;
       const sheen = Math.sin(luminance * Math.PI) * intensity;
 
-      const hueOffset = (Math.sin(luminance * Math.PI * 2) * hueShift) / 180;
-
-      const q =
-        luminance < 0.5 ? luminance * (1 + contrast) : luminance + contrast - luminance * contrast;
-      const p = 2 * luminance - q;
-
-      const hue2rgb = (t: number) => {
-        if (t < 0) t += 1;
-        if (t > 1) t -= 1;
-        if (t < 1 / 6) return p + (q - p) * 6 * t;
-        if (t < 1 / 2) return q;
-        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-        return p;
-      };
-
-      data[i] = Math.min(255, data[i] + sheen * 255 + hue2rgb(hueOffset + 1 / 3) * 20);
-      data[i + 1] = Math.min(255, data[i + 1] + sheen * 255 + hue2rgb(hueOffset) * 20);
-      data[i + 2] = Math.min(255, data[i + 2] + sheen * 255 + hue2rgb(hueOffset - 1 / 3) * 20);
+      // Screen a hue-dependent reflection into the remaining headroom.
+      // Adding a constant white highlight clipped away midtone detail.
+      const hue = 0.6 + (Math.sin(luminance * Math.PI * 2) * hueShift) / 180;
+      const tint = hslToRgb((hue + 1) % 1, contrast, 0.5);
+      data[i] = lerp(r, 255, sheen * tint.r);
+      data[i + 1] = lerp(g, 255, sheen * tint.g);
+      data[i + 2] = lerp(b, 255, sheen * tint.b);
     }
   };
 };
@@ -10266,34 +9978,30 @@ const createInkOutlinePopEffect = (settings: Record<string, number>) => {
 const createTemporalEchoEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data, width, height } = imageData;
-    const delay = settings.delay ?? 0.2;
-    const decay = settings.decay ?? 0.8;
-
-    const tempData = new Uint8ClampedArray(data.length);
-    tempData.set(data);
-
-    // Simulate multiple time-shifted versions
-    const numEchoes = 5;
-
-    for (let echo = 0; echo < numEchoes; echo++) {
-      const offset = Math.floor(delay * (echo + 1) * Math.min(width, height) * 0.1);
-      const opacity = Math.pow(decay, echo + 1);
-
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const index = (y * width + x) * 4;
-
-          // Create directional echo based on brightness gradient
-          const srcX = Math.min(width - 1, Math.max(0, x - offset));
-          const srcY = Math.min(height - 1, Math.max(0, y - offset / 2));
-          const srcIndex = (srcY * width + srcX) * 4;
-
-          // Blend echo with current pixel
-          data[index] = data[index] * (1 - opacity) + tempData[srcIndex] * opacity;
-          data[index + 1] = data[index + 1] * (1 - opacity) + tempData[srcIndex + 1] * opacity;
-          data[index + 2] = data[index + 2] * (1 - opacity) + tempData[srcIndex + 2] * opacity;
+    const decay = settings.decay ?? 0.7;
+    const count = clamp(Math.round(settings.echoes ?? 5), 1, 10);
+    const step =
+      settings.offset ??
+      (settings.delay === undefined ? 5 : settings.delay * Math.min(width, height) * 0.1);
+    const pool = getBufferPool();
+    const original = pool.acquireFrom(data);
+    try {
+      for (let echo = 1; echo <= count; echo++) {
+        const dx = Math.round(step * echo);
+        const dy = Math.round((step * echo) / 2);
+        const opacity = Math.pow(decay, echo);
+        for (let y = 0; y < height; y++) {
+          const row = clamp(y - dy, 0, height - 1) * width;
+          for (let x = 0; x < width; x++) {
+            const index = (y * width + x) * 4;
+            const sample = (row + clamp(x - dx, 0, width - 1)) * 4;
+            for (let c = 0; c < 3; c++)
+              data[index + c] = lerp(data[index + c], original[sample + c], opacity);
+          }
         }
       }
+    } finally {
+      pool.release(original);
     }
   };
 };
@@ -10597,9 +10305,9 @@ const createDatabendingEffect = (settings: Record<string, number>) => {
                 case 'byteshift':
                   // Shift bytes creating color artifacts
                   const shift = Math.floor(distortion * 8);
-                  data[index] = tempData[index + shift] || tempData[index];
-                  data[index + 1] = tempData[index + 1 + shift] || tempData[index + 1];
-                  data[index + 2] = tempData[index + 2 + shift] || tempData[index + 2];
+                  data[index] = tempData[index + shift] ?? tempData[index];
+                  data[index + 1] = tempData[index + 1 + shift] ?? tempData[index + 1];
+                  data[index + 2] = tempData[index + 2 + shift] ?? tempData[index + 2];
                   break;
 
                 case 'channelswap':
@@ -10611,8 +10319,8 @@ const createDatabendingEffect = (settings: Record<string, number>) => {
 
                 case 'compression':
                   // Simulate JPEG compression artifacts
-                  const quality = 1 - distortion;
-                  const quantized = Math.floor(tempData[index] / (quality * 32)) * (quality * 32);
+                  const step = Math.max(1, (1 - distortion) * 32);
+                  const quantized = Math.floor(tempData[index] / step) * step;
                   data[index] = quantized;
                   data[index + 1] = quantized;
                   data[index + 2] = quantized;
@@ -10660,7 +10368,6 @@ const createLensFlareEffect = (settings: Record<string, number>) => {
       for (let x = 0; x < width; x++) {
         const index = (y * width + x) * 4;
 
-        let flareIntensity = 0;
         let flareR = 0,
           flareG = 0,
           flareB = 0;
@@ -10683,7 +10390,6 @@ const createLensFlareEffect = (settings: Record<string, number>) => {
 
           if (dist < flareRadius) {
             const intensity = Math.pow(1 - dist / flareRadius, 2) * flareFactor;
-            flareIntensity += intensity;
             flareR += flareColors[i].r * intensity;
             flareG += flareColors[i].g * intensity;
             flareB += flareColors[i].b * intensity;
@@ -10702,7 +10408,6 @@ const createLensFlareEffect = (settings: Record<string, number>) => {
           Math.exp(-mainDist / (width * 0.5)) *
           strength;
 
-        flareIntensity += rayIntensity;
         flareR += rayIntensity;
         flareG += rayIntensity * 0.9;
         flareB += rayIntensity * 0.7;
@@ -10913,11 +10618,14 @@ const createToneCurveEffect = (settings: Record<string, number>) => {
 const createGradientMapEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data } = imageData;
-    const shadow = settings.shadowColor ? hexToRgb(settings.shadowColor) : { r: 27, g: 31, b: 58 };
-    const mid = settings.midColor ? hexToRgb(settings.midColor) : { r: 185, g: 198, b: 211 };
-    const highlight = settings.highlightColor
-      ? hexToRgb(settings.highlightColor)
-      : { r: 255, g: 214, b: 165 };
+    const shadow =
+      settings.shadowColor != null ? hexToRgb(settings.shadowColor) : { r: 27, g: 31, b: 58 };
+    const mid =
+      settings.midColor != null ? hexToRgb(settings.midColor) : { r: 185, g: 198, b: 211 };
+    const highlight =
+      settings.highlightColor != null
+        ? hexToRgb(settings.highlightColor)
+        : { r: 255, g: 214, b: 165 };
 
     const midpoint = clamp(settings.midpoint ?? 0.5, 0.1, 0.9);
     const strength = clamp(settings.strength ?? 1, 0, 1);
@@ -11180,7 +10888,7 @@ const createDoubleExposureEffect = (settings: Record<string, number>) => {
 const createPosterEdgesEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data, width, height } = imageData;
-    const levels = Math.max(2, Math.min(10, Math.floor(settings.levels ?? 5)));
+    const levels = Math.max(2, Math.min(32, Math.floor(settings.levels ?? 5)));
     const edgeThreshold = clamp(settings.edgeThreshold ?? 0.2, 0, 1);
     const edgeStrength = clamp(settings.edgeStrength ?? 0.9, 0, 1);
     const step = 255 / (levels - 1);
@@ -11228,7 +10936,7 @@ const createPosterEdgesEffect = (settings: Record<string, number>) => {
 const createCutoutEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
     const { data, width, height } = imageData;
-    const levels = Math.max(2, Math.min(12, Math.floor(settings.levels ?? 6)));
+    const levels = Math.max(2, Math.min(32, Math.floor(settings.levels ?? 6)));
     const edgeStrength = clamp(settings.edgeStrength ?? 0.6, 0, 1);
     const soften = clamp(settings.soften ?? 0.2, 0, 1);
     const step = 255 / (levels - 1);
@@ -11572,288 +11280,15 @@ const createDepthBlurEffect = (settings: Record<string, number>) => {
   };
 };
 
-// ============================================================================
-// CONSOLIDATED EFFECT CATEGORIES
-// ============================================================================
-// Phase 2: Redundant effects removed from UI, unified effects featured prominently
-// Legacy effects still work via applyEffect() for backwards compatibility
-
-export const effectCategories = {
-  // ─────────────────────────────────────────────────────────────────────────────
-  // BASIC ADJUSTMENTS - Keep these separate for quick access
-  // ─────────────────────────────────────────────────────────────────────────────
-  Adjust: {
-    icon: '⚙️',
-    description: 'Basic image adjustments',
-    effects: [
-      'brightness',
-      'contrast',
-      'saturation',
-      'hue',
-      'colorTemperature',
-      'dehaze',
-      'relight',
-      'clarity',
-      'exposure',
-    ],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // UNIFIED STUDIOS - Rich preset-based effects with multiple variations
-  // Each studio contains multiple presets accessible via a single control
-  // ─────────────────────────────────────────────────────────────────────────────
-  Studios: {
-    icon: '🎨',
-    description: 'Effect studios with multiple style presets',
-    effects: [
-      'unifiedBlur', // Gaussian, Bokeh, Tilt-Shift, Motion, Radial
-      'unifiedGlow', // Bloom, Dreamy, Neon, Bioluminescence, Halation
-      'unifiedSketch', // Pencil, Crosshatch, Etched, Ink Wash, Bold Outline
-      'unifiedPattern', // Halftone, Dots, Screen, Dither, Stipple
-      'unifiedGlitch', // RGB Shift, Chromatic, Scanlines, VHS, Databend, Pixel Sort
-      'unifiedVintage', // Sepia, Old Photo, Faded, Cross Process, Scratched, Polaroid
-      'unifiedWarp', // Pixelate, Swirl, Kaleidoscope, Fisheye, Spherize, Wave, Shatter
-      'unifiedMono', // Grayscale, B&W, Duotone, Gradient Map
-      'unifiedPrint', // Risograph, Newsprint, Linocut, Screen Print, Letterpress
-      'unifiedFilm', // Portra 400, Cinestill 800T, Kodak Gold, Fuji Pro 400H, Ilford HP5, Kodachrome
-      'advancedDithering', // Floyd-Steinberg, Atkinson, Ordered, + Retro Palettes
-    ],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // STYLIZE - Artistic painting and drawing effects
-  // ─────────────────────────────────────────────────────────────────────────────
-  Stylize: {
-    icon: '🖌️',
-    description: 'Artistic painting and stylization',
-    effects: ['watercolor', 'oilPainting', 'toon', 'posterEdges', 'cutout', 'stainedGlass'],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // COLOR - Color grading and manipulation
-  // ─────────────────────────────────────────────────────────────────────────────
-  Color: {
-    icon: '🎨',
-    description: 'Color grading and manipulation',
-    effects: [
-      'invert',
-      'toneCurve',
-      'gradientMap',
-      'cinematicLut',
-      'selectiveColor',
-      'colorQuantization',
-      'heatmap',
-      'thermalPalette',
-      'holographicInterference',
-      'colorBalance',
-      'splitTone',
-      'hslSecondary',
-      'channelMixer',
-    ],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // TEXTURE - Overlays, patterns, and texture effects
-  // ─────────────────────────────────────────────────────────────────────────────
-  Texture: {
-    icon: '📐',
-    description: 'Textures, patterns, and noise',
-    effects: [
-      'noise',
-      'fractalNoise',
-      'chromaticGrain',
-      'paperRelief',
-      'weavePattern',
-      'topographicContours',
-      'cellular',
-      'geometric',
-      'voronoi',
-    ],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // SPECIAL FX - Unique simulation and experimental effects
-  // ─────────────────────────────────────────────────────────────────────────────
-  'Special FX': {
-    icon: '✨',
-    description: 'Special effects and simulations',
-    effects: [
-      'y2kChrome', // Metallic chrome, holographic rainbow, Y2K aesthetic
-      'brokenGlass', // Shattered glass overlay with displacement
-      'frostedGlass', // Textured frosted glass with blur and displacement
-      'doubleExposure',
-      'liquidMetal',
-      'neuralDream',
-      'magneticField',
-      'inkBleed',
-      'anaglyph',
-      'asciiArt',
-      'circuitBoard',
-      'iridescentSheen',
-      'crystalFacet',
-      'paperCutArt',
-      'pixelExplosion',
-      'temporalEcho',
-      'proMist',
-      'gradND',
-      'bleachBypass',
-      'surfaceBlur',
-    ],
-  },
-
-  // ─────────────────────────────────────────────────────────────────────────────
-  // UTILITY - Edge detection, thresholds, etc.
-  // ─────────────────────────────────────────────────────────────────────────────
-  Utility: {
-    icon: '🔧',
-    description: 'Utility effects and edge detection',
-    effects: ['threshold', 'posterize', 'edgeDetection', 'sharpen', 'vignette', 'lensFlare'],
-  },
-};
-
-// ============================================================================
-// LEGACY/DUPLICATE EFFECTS - Hidden from UI but still functional
-// ============================================================================
-// These effects are presets within unified Studios. They remain in effectsConfig
-// for backwards compatibility but should NOT appear in the UI.
-export const hiddenLegacyEffects = new Set([
-  // Covered by unifiedBlur
-  'blur',
-  'bokeh',
-  'depthBlur',
-  'tiltShiftMiniature',
-  // Covered by unifiedGlow
-  'bloom',
-  'bioluminescence',
-  'neonGlowEdges',
-  'orton',
-  // Covered by unifiedSketch
-  'pencilSketch',
-  'crosshatch',
-  // Covered by unifiedPattern
-  'halftone',
-  'dotScreen',
-  'stippling',
-  'halftonePattern',
-  // Covered by unifiedGlitch
-  'rgbShift',
-  'chromaticAberration',
-  'scanLines',
-  'glitchArt',
-  'databending',
-  'pixelSort',
-  'chromaticGlitch',
-  // Covered by unifiedVintage
-  'sepia',
-  'oldPhoto',
-  'scratchedFilm',
-  // Covered by unifiedWarp
-  'pixelate',
-  'swirl',
-  'kaleidoscope',
-  'kaleidoscopeFracture',
-  'fisheyeWarp',
-  'dispersionShatter',
-  'mosaic',
-  // Covered by unifiedMono
-  'grayscale',
-  'blackAndWhite',
-  'duotone',
-  // Covered by advancedDithering
-  'atkinsonDithering',
-  'orderedDithering',
-  'blueNoiseDithering',
-  'retroDithering',
-  'retroPalette',
-]);
-
-// ============================================================================
-// LEGACY EFFECT ALIASES
-// ============================================================================
-// These effects are now part of unified effects but kept for backwards compatibility.
-// They won't appear in the UI but will still work if called directly.
-export const legacyEffectAliases: Record<string, { unified: string; preset: number }> = {
-  // Blur aliases → unifiedBlur
-  blur: { unified: 'unifiedBlur', preset: 0 }, // Gaussian
-  bokeh: { unified: 'unifiedBlur', preset: 1 }, // Bokeh
-  depthBlur: { unified: 'unifiedBlur', preset: 2 }, // Tilt-Shift
-  tiltShiftMiniature: { unified: 'unifiedBlur', preset: 2 },
-
-  // Glow aliases → unifiedGlow
-  bloom: { unified: 'unifiedGlow', preset: 0 },
-  neonGlowEdges: { unified: 'unifiedGlow', preset: 2 },
-  halationGlow: { unified: 'unifiedGlow', preset: 4 },
-  bioluminescence: { unified: 'unifiedGlow', preset: 3 },
-
-  // Sketch aliases → unifiedSketch
-  pencilSketch: { unified: 'unifiedSketch', preset: 0 },
-  crosshatch: { unified: 'unifiedSketch', preset: 1 },
-  etchedLines: { unified: 'unifiedSketch', preset: 2 },
-  inkWash: { unified: 'unifiedSketch', preset: 3 },
-  inkOutlinePop: { unified: 'unifiedSketch', preset: 4 },
-
-  // Pattern aliases → unifiedPattern
-  halftone: { unified: 'unifiedPattern', preset: 0 },
-  dotScreen: { unified: 'unifiedPattern', preset: 1 },
-  stippling: { unified: 'unifiedPattern', preset: 3 },
-
-  // Glitch aliases → unifiedGlitch
-  rgbShift: { unified: 'unifiedGlitch', preset: 0 },
-  chromaticAberration: { unified: 'unifiedGlitch', preset: 1 },
-  scanLines: { unified: 'unifiedGlitch', preset: 2 },
-  glitchArt: { unified: 'unifiedGlitch', preset: 4 },
-  chromaticGlitch: { unified: 'unifiedGlitch', preset: 4 },
-  databending: { unified: 'unifiedGlitch', preset: 5 },
-  pixelSort: { unified: 'unifiedGlitch', preset: 6 },
-
-  // Vintage aliases → unifiedVintage
-  sepia: { unified: 'unifiedVintage', preset: 0 },
-  oldPhoto: { unified: 'unifiedVintage', preset: 1 },
-  scratchedFilm: { unified: 'unifiedVintage', preset: 4 },
-  retroRaster: { unified: 'unifiedVintage', preset: 2 },
-
-  // Warp aliases → unifiedWarp
-  pixelate: { unified: 'unifiedWarp', preset: 0 },
-  swirl: { unified: 'unifiedWarp', preset: 1 },
-  kaleidoscope: { unified: 'unifiedWarp', preset: 2 },
-  kaleidoscopeFracture: { unified: 'unifiedWarp', preset: 2 },
-  fisheyeWarp: { unified: 'unifiedWarp', preset: 3 },
-  pixelExplosion: { unified: 'unifiedWarp', preset: 7 },
-  dispersionShatter: { unified: 'unifiedWarp', preset: 7 },
-  geometric: { unified: 'unifiedWarp', preset: 6 },
-
-  // Mono aliases → unifiedMono
-  grayscale: { unified: 'unifiedMono', preset: 0 },
-  blackAndWhite: { unified: 'unifiedMono', preset: 1 },
-  duotone: { unified: 'unifiedMono', preset: 2 },
-  gradientMap: { unified: 'unifiedMono', preset: 4 },
-
-  // Dithering aliases → advancedDithering
-  retroDithering: { unified: 'advancedDithering', preset: 0 },
-  atkinsonDithering: { unified: 'advancedDithering', preset: 1 },
-  orderedDithering: { unified: 'advancedDithering', preset: 2 },
-  blueNoiseDithering: { unified: 'advancedDithering', preset: 5 },
-  halftonePattern: { unified: 'advancedDithering', preset: 2 },
-  retroPalette: { unified: 'advancedDithering', preset: 1 },
-  colorQuantization: { unified: 'advancedDithering', preset: 0 },
-};
-
-// Helper function to get category for an effect
-export const getEffectCategory = (effectId: string): string | null => {
-  for (const [category, data] of Object.entries(effectCategories)) {
-    if (data.effects.includes(effectId)) {
-      return category;
-    }
-  }
-  return null;
-};
+export { effectCategories, getEffectCategory } from './effects/categories';
+export { hiddenLegacyEffects, legacyEffectAliases } from './effects/legacy';
 
 // --- NEW 10 EFFECTS IMPLEMENTATIONS ---
 
 // Thermal Palette Effect
 const createThermalPaletteEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
+    const { data } = imageData;
     const sensitivity = settings.sensitivity ?? 0.5;
 
     for (let i = 0; i < data.length; i += 4) {
@@ -12177,13 +11612,15 @@ const createDispersionShatterEffect = (settings: Record<string, number>) => {
 
     // Create shatter points
     const numPoints = Math.floor(20 * intensity);
+    const reach = Math.min(width, height) * 0.22;
+    const reachSquared = reach * reach;
     const shatterPoints: { x: number; y: number; force: number }[] = [];
 
     for (let i = 0; i < numPoints; i++) {
       shatterPoints.push({
         x: rng() * width,
         y: rng() * height,
-        force: rng() * 100 * amount,
+        force: (0.4 + rng()) * amount * reach * 0.5,
       });
     }
 
@@ -12196,11 +11633,12 @@ const createDispersionShatterEffect = (settings: Record<string, number>) => {
         for (const point of shatterPoints) {
           const dx = x - point.x;
           const dy = y - point.y;
-          const dist = Math.sqrt(dx * dx + dy * dy) + 1;
-
-          const force = point.force / (dist * dist);
-          totalForceX += (dx / dist) * force;
-          totalForceY += (dy / dist) * force;
+          const d2 = dx * dx + dy * dy;
+          if (d2 >= reachSquared || d2 === 0) continue;
+          const d = Math.sqrt(d2);
+          const force = (point.force * (1 - d / reach) ** 2) / d;
+          totalForceX += dx * force;
+          totalForceY += dy * force;
         }
 
         // Float source coords + bilinear sampling (was Math.floor nearest-neighbor).
@@ -12385,71 +11823,61 @@ const quantize = (value: number, levels: number): number => {
   return Math.round((value / 255) * (levels - 1)) * (255 / (levels - 1));
 };
 
-// Advanced Dithering Effect - Multiple algorithms in one
-const createAdvancedDitheringEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    const algorithm = Math.floor(settings.algorithm ?? 1);
-    const paletteType = Math.floor(settings.palette ?? 0);
-    const threshold = settings.threshold ?? 0.5;
-    const patternScale = Math.floor(settings.patternScale ?? 2);
-    const contrast = settings.contrast ?? 1;
+const DITHER_PALETTES = [
+  PALETTES.macintosh,
+  [PALETTES.nes[0], PALETTES.nes[6], PALETTES.nes[14], PALETTES.nes[1]],
+  Array.from({ length: 8 }, (_, i) => [i & 4 ? 255 : 0, i & 2 ? 255 : 0, i & 1 ? 255 : 0]),
+  PALETTES.ega,
+  PALETTES.gameboy,
+  PALETTES.cga,
+];
 
-    // Pre-apply contrast
+const createAdvancedDitheringEffect = (settings: Record<string, number>): KonvaFilterFunction => {
+  const algorithm = Math.floor(settings.algorithm ?? 1);
+  const palette = DITHER_PALETTES[Math.floor(settings.palette ?? 0)] ?? PALETTES.macintosh;
+  const bias = (0.5 - (settings.threshold ?? 0.5)) * 255;
+  const scale = Math.max(1, Math.floor(settings.patternScale ?? 2));
+  const contrast = settings.contrast ?? 1;
+  const kernel = [FLOYD_STEINBERG_KERNEL, ATKINSON_KERNEL, null, STUCKI_KERNEL, SIERRA_KERNEL][
+    algorithm
+  ];
+
+  return ({ data, width, height }) => {
+    const mono = palette === PALETTES.macintosh;
     for (let i = 0; i < data.length; i += 4) {
-      for (let c = 0; c < 3; c++) {
-        data[i + c] = Math.max(
-          0,
-          Math.min(255, ((data[i + c] / 255 - 0.5) * contrast + 0.5) * 255)
-        );
+      if (!data[i + 3]) continue;
+      if (mono) {
+        const luma = getLuminance(data[i], data[i + 1], data[i + 2]);
+        data[i] = data[i + 1] = data[i + 2] = (luma - 127.5) * contrast + 127.5 + bias;
+      } else if (contrast !== 1 || bias !== 0) {
+        for (let c = i; c < i + 3; c++) data[c] = (data[c] - 127.5) * contrast + 127.5 + bias;
       }
     }
-
-    // Determine color levels based on palette
-    let levels: number;
-    switch (paletteType) {
-      case 0:
-        levels = 2;
-        break; // B&W
-      case 1:
-        levels = 4;
-        break;
-      case 2:
-        levels = 8;
-        break;
-      case 3:
-        levels = 16;
-        break;
-      case 4:
-        levels = 4;
-        break; // GameBoy
-      case 5:
-        levels = 4;
-        break; // CGA
-      default:
-        levels = 2;
+    if (kernel) {
+      applyErrorDiffusion(data, width, height, palette, kernel);
+      return;
     }
 
-    // Apply selected algorithm
-    switch (algorithm) {
-      case 0: // Floyd-Steinberg
-        applyFloydSteinberg(data, width, height, levels);
-        break;
-      case 1: // Atkinson
-        applyAtkinson(data, width, height, levels);
-        break;
-      case 2: // Ordered (Bayer)
-        applyOrdered(data, width, height, levels, patternScale, threshold);
-        break;
-      case 3: // Stucki
-        applyStucki(data, width, height, levels);
-        break;
-      case 4: // Sierra
-        applySierra(data, width, height, levels);
-        break;
-      case 5: // Blue Noise
-        applyBlueNoise(data, width, height, levels, 1);
-        break;
+    const matrix = scale <= 2 ? BAYER_2x2 : scale <= 4 ? BAYER_4x4 : BAYER_8x8;
+    const n = matrix.length;
+    const spread = mono || palette.length === 8 ? 255 : 128;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        if (!data[i + 3]) continue;
+        const pattern =
+          algorithm === 2 ? (matrix[y % n][x % n] + 0.5) / (n * n) : gradientNoise(x, y, scale);
+        const delta = (pattern - 0.5) * spread;
+        const nearest = findNearestColor(
+          data[i] + delta,
+          data[i + 1] + delta,
+          data[i + 2] + delta,
+          palette
+        );
+        data[i] = nearest[0];
+        data[i + 1] = nearest[1];
+        data[i + 2] = nearest[2];
+      }
     }
   };
 };
@@ -12457,53 +11885,69 @@ const createAdvancedDitheringEffect = (settings: Record<string, number>) => {
 // Error-diffusion kernel descriptor: each tap is [dx, dy, weight].
 type DiffusionKernel = { taps: ReadonlyArray<readonly [number, number, number]>; divisor: number };
 
-/**
- * Generic error-diffusion dithering on a FULL-PRECISION (Float32) working
- * buffer. The previous per-algorithm code accumulated diffused error directly
- * into the 8-bit Uint8ClampedArray, which clamped (and silently lost) error
- * whenever a neighbour was already near 0 or 255 - degrading highlights and
- * shadows - and rounded inconsistently between the first tap and the rest.
- * Diffusing in float and clamping only on the final write fixes both.
- * (Quantisation stays in gamma/byte space to preserve the retro-palette look;
- * a perceptual linear-space variant would be a separate stylistic change.)
- */
+// The longest kernel reaches two rows ahead. Keep only the active rows in
+// Float32 so accumulated error is preserved without a second full-size image.
 const applyErrorDiffusion = (
   data: Uint8ClampedArray,
   width: number,
   height: number,
-  levels: number,
-  kernel: DiffusionKernel
+  colors: number | number[][],
+  kernel: DiffusionKernel,
+  strength = 1
 ) => {
-  const buf = new Float32Array(width * height * 3);
-  for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
-    buf[j] = data[i];
-    buf[j + 1] = data[i + 1];
-    buf[j + 2] = data[i + 2];
-  }
   const { taps, divisor } = kernel;
+  const stride = width * 3;
+  const rows = 1 + Math.max(...taps.map(t => t[1]));
+  const buf = new Float32Array(stride * rows);
+
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const p = (y * width + x) * 3;
-      for (let c = 0; c < 3; c++) {
-        const oldVal = buf[p + c];
-        const newVal = quantize(oldVal, levels);
-        buf[p + c] = newVal;
-        const error = oldVal - newVal;
-        if (error === 0) continue;
-        for (let t = 0; t < taps.length; t++) {
-          const nx = x + taps[t][0];
-          const ny = y + taps[t][1];
-          if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-            buf[(ny * width + nx) * 3 + c] += (error * taps[t][2]) / divisor;
-          }
-        }
+    const first = y === 0 ? 0 : y + rows - 1;
+    for (let row = first; row < Math.min(y + rows, height); row++) {
+      let i = row * width * 4;
+      let j = (row % rows) * stride;
+      for (let x = 0; x < width; x++, i += 4, j += 3) {
+        buf[j] = data[i];
+        buf[j + 1] = data[i + 1];
+        buf[j + 2] = data[i + 2];
       }
     }
-  }
-  for (let i = 0, j = 0; i < data.length; i += 4, j += 3) {
-    data[i] = clampByte(buf[j]);
-    data[i + 1] = clampByte(buf[j + 1]);
-    data[i + 2] = clampByte(buf[j + 2]);
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      if (!data[i + 3]) continue;
+      const p = (y % rows) * stride + x * 3;
+      const r = buf[p],
+        g = buf[p + 1],
+        b = buf[p + 2];
+      let red: number, green: number, blue: number;
+      if (typeof colors === 'number') {
+        red = quantize(r, colors);
+        green = quantize(g, colors);
+        blue = quantize(b, colors);
+      } else {
+        const nearest = findNearestColor(r, g, b, colors);
+        red = nearest[0];
+        green = nearest[1];
+        blue = nearest[2];
+      }
+      data[i] = clampByte(red);
+      data[i + 1] = clampByte(green);
+      data[i + 2] = clampByte(blue);
+      // A saturated source outside the palette gamut can accumulate unbounded
+      // residuals. Cap each contribution at one full channel excursion.
+      const er = clamp(r - red, -255, 255) * strength;
+      const eg = clamp(g - green, -255, 255) * strength;
+      const eb = clamp(b - blue, -255, 255) * strength;
+      for (let t = 0; t < taps.length; t++) {
+        const nx = x + taps[t][0];
+        const ny = y + taps[t][1];
+        if (nx < 0 || nx >= width || ny >= height) continue;
+        const q = (ny % rows) * stride + nx * 3;
+        const w = taps[t][2] / divisor;
+        buf[q] += er * w;
+        buf[q + 1] += eg * w;
+        buf[q + 2] += eb * w;
+      }
+    }
   }
 };
 
@@ -12561,14 +12005,6 @@ const SIERRA_KERNEL: DiffusionKernel = {
   divisor: 32,
 };
 
-// Floyd-Steinberg dithering algorithm
-const applyFloydSteinberg = (
-  data: Uint8ClampedArray,
-  width: number,
-  height: number,
-  levels: number
-) => applyErrorDiffusion(data, width, height, levels, FLOYD_STEINBERG_KERNEL);
-
 // Atkinson dithering - Classic Mac look, only diffuses 6/8 of error
 const applyAtkinson = (data: Uint8ClampedArray, width: number, height: number, levels: number) =>
   applyErrorDiffusion(data, width, height, levels, ATKINSON_KERNEL);
@@ -12606,13 +12042,11 @@ const applyOrdered = (
   }
 };
 
-// Stucki dithering - Higher quality, larger diffusion kernel
-const applyStucki = (data: Uint8ClampedArray, width: number, height: number, levels: number) =>
-  applyErrorDiffusion(data, width, height, levels, STUCKI_KERNEL);
-
-// Sierra dithering - Good balance between quality and speed
-const applySierra = (data: Uint8ClampedArray, width: number, height: number, levels: number) =>
-  applyErrorDiffusion(data, width, height, levels, SIERRA_KERNEL);
+const gradientNoise = (x: number, y: number, scale: number): number => {
+  const fx = (x / scale) * 0.06711056;
+  const fy = (y / scale) * 0.00583715;
+  return (52.9829189 * ((fx + fy) % 1)) % 1;
+};
 
 // Blue noise dithering - Organic, visually pleasing patterns
 const applyBlueNoise = (
@@ -12622,14 +12056,10 @@ const applyBlueNoise = (
   levels: number,
   scale: number
 ) => {
-  // Generate blue noise using void and cluster algorithm approximation
-  const blueNoise = generateBlueNoise(width, height, scale);
-
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
-      const noiseIdx = y * width + x;
-      const noiseValue = blueNoise[noiseIdx];
+      const noiseValue = Math.fround(gradientNoise(x, y, scale));
 
       for (let c = 0; c < 3; c++) {
         const oldVal = data[idx + c] / 255;
@@ -12639,25 +12069,6 @@ const applyBlueNoise = (
       }
     }
   }
-};
-
-// Generate blue noise texture
-const generateBlueNoise = (width: number, height: number, scale: number): Float32Array => {
-  const noise = new Float32Array(width * height);
-
-  // Use interleaved gradient noise as approximation of blue noise
-  // This creates a more organic pattern than Bayer
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const idx = y * width + x;
-      // Interleaved gradient noise formula
-      const fx = (x / scale) * 0.06711056;
-      const fy = (y / scale) * 0.00583715;
-      noise[idx] = (52.9829189 * ((fx + fy) % 1)) % 1;
-    }
-  }
-
-  return noise;
 };
 
 // Standalone Atkinson Dithering Effect
@@ -12729,6 +12140,19 @@ const createBlueNoiseDitheringEffect = (settings: Record<string, number>) => {
   };
 };
 
+// Project all four image corners into grid space before visiting print cells.
+// Starting at grid (0,0) loses a triangle whenever the screen is rotated.
+function printBounds(width: number, height: number, size: number, cos: number, sin: number) {
+  const x = [0, width * cos, height * sin, width * cos + height * sin];
+  const y = [0, -width * sin, height * cos, -width * sin + height * cos];
+  return {
+    left: Math.floor(Math.min(...x) / size) - 2,
+    right: Math.ceil(Math.max(...x) / size) + 2,
+    top: Math.floor(Math.min(...y) / size) - 2,
+    bottom: Math.ceil(Math.max(...y) / size) + 2,
+  };
+}
+
 // Halftone Pattern Effect
 const createHalftonePatternEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
@@ -12752,8 +12176,9 @@ const createHalftonePatternEffect = (settings: Record<string, number>) => {
 
     if (colorMode === 0) {
       // B&W halftone
-      for (let cellY = 0; cellY < Math.ceil(height / dotSize) + 1; cellY++) {
-        for (let cellX = 0; cellX < Math.ceil(width / dotSize) + 1; cellX++) {
+      const bounds = printBounds(width, height, dotSize, cosAngle, sinAngle);
+      for (let cellY = bounds.top; cellY < bounds.bottom; cellY++) {
+        for (let cellX = bounds.left; cellX < bounds.right; cellX++) {
           const cx = cellX * dotSize;
           const cy = cellY * dotSize;
 
@@ -12817,8 +12242,9 @@ const createHalftonePatternEffect = (settings: Record<string, number>) => {
         const chCos = Math.cos(chAngle);
         const chSin = Math.sin(chAngle);
 
-        for (let cellY = 0; cellY < Math.ceil(height / dotSize) + 1; cellY++) {
-          for (let cellX = 0; cellX < Math.ceil(width / dotSize) + 1; cellX++) {
+        const bounds = printBounds(width, height, dotSize, chCos, chSin);
+        for (let cellY = bounds.top; cellY < bounds.bottom; cellY++) {
+          for (let cellX = bounds.left; cellX < bounds.right; cellX++) {
             const cx = cellX * dotSize;
             const cy = cellY * dotSize;
 
@@ -12838,8 +12264,8 @@ const createHalftonePatternEffect = (settings: Record<string, number>) => {
                   if (channel.offset < 3) {
                     totalValue += 255 - data[idx + channel.offset];
                   } else {
-                    const minRGB = Math.min(data[idx], data[idx + 1], data[idx + 2]);
-                    totalValue += 255 - minRGB;
+                    const maxRGB = Math.max(data[idx], data[idx + 1], data[idx + 2]);
+                    totalValue += 255 - maxRGB;
                   }
                   count++;
                 }
@@ -12904,43 +12330,7 @@ const createRetroPaletteEffect = (settings: Record<string, number>) => {
         data[i + 2] = nearest[2];
       }
     } else if (ditheringType === 1) {
-      // Atkinson dithering with palette
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const idx = (y * width + x) * 4;
-
-          const oldR = data[idx];
-          const oldG = data[idx + 1];
-          const oldB = data[idx + 2];
-
-          const nearest = findNearestColor(oldR, oldG, oldB, palette);
-          data[idx] = nearest[0];
-          data[idx + 1] = nearest[1];
-          data[idx + 2] = nearest[2];
-
-          const errorR = ((oldR - nearest[0]) * ditherStrength) / 8;
-          const errorG = ((oldG - nearest[1]) * ditherStrength) / 8;
-          const errorB = ((oldB - nearest[2]) * ditherStrength) / 8;
-
-          // Atkinson diffusion pattern
-          const diffuse = (offset: number) => {
-            if (idx + offset >= 0 && idx + offset < data.length - 3) {
-              data[idx + offset] = clampByte(data[idx + offset] + errorR);
-              data[idx + offset + 1] = clampByte(data[idx + offset + 1] + errorG);
-              data[idx + offset + 2] = clampByte(data[idx + offset + 2] + errorB);
-            }
-          };
-
-          if (x < width - 1) diffuse(4);
-          if (x < width - 2) diffuse(8);
-          if (y < height - 1) {
-            if (x > 0) diffuse((width - 1) * 4);
-            diffuse(width * 4);
-            if (x < width - 1) diffuse((width + 1) * 4);
-          }
-          if (y < height - 2) diffuse(width * 2 * 4);
-        }
-      }
+      applyErrorDiffusion(data, width, height, palette, ATKINSON_KERNEL, ditherStrength);
     } else {
       // Ordered dithering with palette
       const matrix = BAYER_4x4;
@@ -12951,7 +12341,7 @@ const createRetroPaletteEffect = (settings: Record<string, number>) => {
           const idx = (y * width + x) * 4;
           const mx = x % matrixSize;
           const my = y % matrixSize;
-          const bayerValue = (matrix[my][mx] / 16 - 0.5) * ditherStrength * 64;
+          const bayerValue = ((matrix[my][mx] + 0.5) / 16 - 0.5) * ditherStrength * 64;
 
           const r = clampByte(data[idx] + bayerValue);
           const g = clampByte(data[idx + 1] + bayerValue);
@@ -12970,7 +12360,7 @@ const createRetroPaletteEffect = (settings: Record<string, number>) => {
 // Topographic Contours Effect
 const createTopographicContoursEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
+    const { data, width } = imageData;
     const contourLevels = Math.floor(settings.contourLevels ?? 10);
 
     const tempData = new Uint8ClampedArray(data.length);

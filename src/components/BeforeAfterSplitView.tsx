@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
+import Image from 'next/image';
 
 interface BeforeAfterSplitViewProps {
   // Back-compat props expected by tests
@@ -16,6 +17,54 @@ interface BeforeAfterSplitViewProps {
   onClose?: () => void;
 }
 
+function SplitImage({
+  source,
+  width,
+  height,
+  side,
+  onRatio,
+}: {
+  source: BeforeAfterSplitViewProps['beforeImage' | 'afterImage'];
+  width: number;
+  height: number;
+  side: 'Before' | 'After';
+  onRatio?: (ratio: number) => void;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!source || typeof source === 'string') return;
+    const ctx = canvas.current?.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(source, 0, 0, width, height);
+  }, [source, width, height]);
+
+  if (!source) return null;
+  const testId = side.toLowerCase() + '-image';
+  return typeof source === 'string' ? (
+    <Image
+      unoptimized
+      fill
+      src={source}
+      alt={side}
+      data-testid={testId}
+      onLoad={({ currentTarget: photo }) => {
+        if (photo.naturalWidth && photo.naturalHeight)
+          onRatio?.(photo.naturalWidth / photo.naturalHeight);
+      }}
+    />
+  ) : (
+    <canvas
+      ref={canvas}
+      width={width}
+      height={height}
+      aria-label={side}
+      data-testid={testId}
+      className="absolute inset-0 h-full w-full"
+    />
+  );
+}
+
 export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
   beforeImage,
   afterImage,
@@ -27,60 +76,11 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
   onClose,
 }) => {
   const [dividerPosition, setDividerPosition] = useState(initialPosition); // Percentage
+  const [photoRatio, setPhotoRatio] = useState(width / height);
   const [isDragging, setIsDragging] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
-  const beforeCanvasRef = useRef<HTMLCanvasElement>(null);
-  const afterCanvasRef = useRef<HTMLCanvasElement>(null);
-
-  // Draw the before image on canvas (supports src string or HTMLImageElement)
-  useEffect(() => {
-    if (!beforeImage || !beforeCanvasRef.current) return;
-
-    const ctx = beforeCanvasRef.current.getContext('2d');
-    if (!ctx) return;
-
-    beforeCanvasRef.current.width = width;
-    beforeCanvasRef.current.height = height;
-
-    ctx.clearRect(0, 0, width, height);
-    if (typeof beforeImage === 'string') {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-      };
-      img.src = beforeImage;
-    } else {
-      ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(beforeImage as HTMLImageElement, 0, 0, width, height);
-    }
-  }, [beforeImage, width, height]);
-
-  // Copy the after image/canvas content
-  useEffect(() => {
-    if (!afterImage || !afterCanvasRef.current) return;
-
-    const ctx = afterCanvasRef.current.getContext('2d');
-    if (!ctx) return;
-
-    afterCanvasRef.current.width = width;
-    afterCanvasRef.current.height = height;
-
-    ctx.clearRect(0, 0, width, height);
-    if (typeof afterImage === 'string') {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-      };
-      img.src = afterImage;
-    } else {
-      ctx.drawImage(afterImage as HTMLCanvasElement, 0, 0, width, height);
-    }
-  }, [afterImage, width, height]);
-
   const handleMouseDown = useCallback((e: React.MouseEvent | React.TouchEvent) => {
-    e.preventDefault();
+    if (e.type === 'mousedown') e.preventDefault();
     setIsDragging(true);
   }, []);
 
@@ -102,7 +102,7 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
       setDividerPosition(percentage);
       onPositionChange?.(percentage);
     },
-    [isDragging]
+    [isDragging, onPositionChange]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -123,12 +123,14 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
       document.addEventListener('mouseup', handleMouseUp);
       document.addEventListener('touchmove', handleMouseMove);
       document.addEventListener('touchend', handleMouseUp);
+      document.addEventListener('touchcancel', handleMouseUp);
 
       return () => {
         document.removeEventListener('mousemove', handleMouseMove);
         document.removeEventListener('mouseup', handleMouseUp);
         document.removeEventListener('touchmove', handleMouseMove);
         document.removeEventListener('touchend', handleMouseUp);
+        document.removeEventListener('touchcancel', handleMouseUp);
       };
     }
   }, [isDragging, handleMouseMove, handleMouseUp]);
@@ -138,18 +140,12 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
     if (!isActive) return;
 
     const handleKeyPress = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') {
-        setDividerPosition(prev => {
-          const next = Math.max(0, prev - 5);
-          onPositionChange?.(next);
-          return next;
-        });
-      } else if (e.key === 'ArrowRight') {
-        setDividerPosition(prev => {
-          const next = Math.min(100, prev + 5);
-          onPositionChange?.(next);
-          return next;
-        });
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowLeft' ? -5 : 5;
+        const next = Math.max(0, Math.min(100, dividerPosition + delta));
+        setDividerPosition(next);
+        onPositionChange?.(next);
       } else if (e.key === 'Escape' && onClose) {
         onClose();
       }
@@ -157,9 +153,14 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
 
     window.addEventListener('keydown', handleKeyPress);
     return () => window.removeEventListener('keydown', handleKeyPress);
-  }, [isActive, onClose]);
+  }, [isActive, onClose, onPositionChange, dividerPosition]);
 
   if (!isActive || !beforeImage || !afterImage) return null;
+  const aspectRatio =
+    typeof beforeImage !== 'string' && beforeImage.naturalHeight
+      ? beforeImage.naturalWidth / beforeImage.naturalHeight
+      : photoRatio;
+  const maxWidth = Math.min(width, height * aspectRatio);
 
   return (
     <motion.div
@@ -167,6 +168,7 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       className="absolute inset-0 bg-black/80 z-40 flex items-center justify-center"
+      style={{ containerType: 'size' }}
       onClick={e => {
         if (e.target === e.currentTarget && onClose) {
           onClose();
@@ -193,7 +195,7 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
         )}
 
         {/* Labels */}
-        <div className="absolute top-0 left-0 right-0 flex justify-between px-4 -mt-8 text-white text-sm font-medium">
+        <div className="absolute top-0 left-0 right-0 flex justify-between pl-4 pr-12 -mt-8 text-white text-sm font-medium">
           <span className="bg-black/50 px-3 py-1 rounded">Original</span>
           <span className="bg-black/50 px-3 py-1 rounded">Edited</span>
         </div>
@@ -202,21 +204,19 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
         <div
           ref={containerRef}
           className="relative overflow-hidden rounded-lg shadow-2xl cursor-ew-resize"
-          style={{ width, height }}
+          style={{
+            aspectRatio,
+            width: `min(${maxWidth}px, 100cqw - 32px, (100cqh - 120px) * ${aspectRatio})`,
+          }}
           data-testid="split-view-container"
         >
           {/* Before image */}
-          <img
-            src={typeof beforeImage === 'string' ? beforeImage : undefined}
-            alt="Before"
-            className="absolute inset-0 object-cover"
-            style={{ width: '100%', height: '100%', clipPath: `inset(0 0 0 0)` }}
-            data-testid="before-image"
-          />
-          <canvas
-            ref={beforeCanvasRef}
-            className="absolute inset-0"
-            style={{ width: '100%', height: '100%' }}
+          <SplitImage
+            side="Before"
+            source={beforeImage}
+            width={width}
+            height={height}
+            onRatio={setPhotoRatio}
           />
 
           {/* After image with clip */}
@@ -226,24 +226,23 @@ export const BeforeAfterSplitView: React.FC<BeforeAfterSplitViewProps> = ({
               clipPath: `polygon(${dividerPosition}% 0, 100% 0, 100% 100%, ${dividerPosition}% 100%)`,
             }}
           >
-            <img
-              src={typeof afterImage === 'string' ? afterImage : undefined}
-              alt="After"
-              className="absolute inset-0 object-cover"
-              style={{ width: '100%', height: '100%' }}
-              data-testid="after-image"
-            />
-            <canvas
-              ref={afterCanvasRef}
-              className="absolute inset-0"
-              style={{ width: '100%', height: '100%' }}
-            />
+            <SplitImage side="After" source={afterImage} width={width} height={height} />
           </div>
 
           {/* Divider line */}
           <div
             className="absolute top-0 bottom-0 w-1 bg-white shadow-lg cursor-ew-resize"
-            style={{ left: `${dividerPosition}%`, transform: 'translateX(-50%)' }}
+            style={{
+              left: `${dividerPosition}%`,
+              transform: 'translateX(-50%)',
+              touchAction: 'none',
+            }}
+            tabIndex={0}
+            role="slider"
+            aria-label="Comparison divider"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={dividerPosition}
             onMouseDown={handleMouseDown}
             onTouchStart={handleMouseDown}
             data-testid="divider"

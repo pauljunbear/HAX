@@ -1,0 +1,102 @@
+import { z } from 'zod';
+import { BLENDS, TONES, MAX_LAYERS, parseLayer, parseRecipe } from './engine.mjs';
+import { readLocal, RECIPE_LIMIT } from './files.mjs';
+
+export const amount = z.number().min(0).max(1);
+export const id = z.string().min(1).max(80);
+export const filename = z
+  .string()
+  .min(1)
+  .max(180)
+  .describe('Filename in the workspace, no folders.');
+const settings = z.record(z.string().regex(/^[a-zA-Z]\w{0,79}$/), z.number());
+const fields = {
+  settings: settings.optional(),
+  blend: z.enum(BLENDS).optional(),
+  tone: z.enum(TONES).optional(),
+  opacity: amount.optional(),
+  visible: z.boolean().optional(),
+};
+const layer = z.strictObject({ effectId: id, ...fields, locked: z.boolean().optional() });
+export const inline = z.strictObject({
+  version: z.literal(1),
+  layers: z.array(layer).max(MAX_LAYERS),
+  mix: amount.optional(),
+});
+export const recipeInput = z
+  .union([inline, filename])
+  .describe('A Studio recipe or a .json filename.');
+const index = z
+  .int()
+  .min(0)
+  .max(MAX_LAYERS - 1);
+export const edits = z
+  .array(
+    z.discriminatedUnion('op', [
+      z.strictObject({ op: z.literal('append'), layer }),
+      z.strictObject({ op: z.literal('update'), index, ...fields }),
+      z.strictObject({ op: z.literal('lock'), index, locked: z.boolean() }),
+      z.strictObject({ op: z.literal('move'), index, to: index }),
+      z.strictObject({ op: z.literal('remove'), index }),
+    ])
+  )
+  .min(1)
+  .max(MAX_LAYERS);
+
+export async function readRecipe(recipe) {
+  if (typeof recipe !== 'string') return parseRecipe(recipe);
+  const bytes = await readLocal(recipe, ['.json'], RECIPE_LIMIT);
+  try {
+    return parseRecipe(JSON.parse(bytes.toString('utf8')));
+  } catch {
+    throw new Error('This file is not a valid imHAX v1 recipe.');
+  }
+}
+
+// Validate each operation on a private copy. No partial result reaches the caller.
+export async function editRecipe({ recipe, operations = [], mix }) {
+  if (!operations.length && mix === undefined) throw new Error('Supply operations or mix.');
+  const next = await readRecipe(recipe);
+  if (mix !== undefined) next.mix = mix;
+  const { layers } = next;
+  for (const edit of operations) {
+    if (edit.op === 'append') {
+      if (layers.length >= MAX_LAYERS) throw new Error(`Maximum ${MAX_LAYERS} layers.`);
+      layers.push(parseLayer(edit.layer));
+      continue;
+    }
+    const current = layers[edit.index];
+    if (!current) throw new Error('No layer at this index.');
+    if (edit.op === 'lock') {
+      current.locked = edit.locked;
+      continue;
+    }
+    if (current.locked) throw new Error('Unlock this layer before changing it.');
+    if (edit.op === 'remove') {
+      layers.splice(edit.index, 1);
+    } else if (edit.op === 'move') {
+      if (!layers[edit.to]) throw new Error('No layer at the target index.');
+      layers.splice(edit.index, 1);
+      layers.splice(edit.to, 0, current);
+    } else {
+      if (
+        !edit.settings &&
+        edit.opacity === undefined &&
+        edit.visible === undefined &&
+        edit.blend === undefined &&
+        edit.tone === undefined
+      ) {
+        throw new Error('Supply settings, opacity, blend, tone or visibility for this update.');
+      }
+      layers[edit.index] = parseLayer({
+        ...current,
+        settings: { ...current.settings, ...edit.settings },
+        blend: edit.blend ?? current.blend,
+        tone: edit.tone ?? current.tone,
+        opacity: edit.opacity ?? current.opacity,
+        visible: edit.visible ?? current.visible,
+      });
+    }
+  }
+  return { recipe: next };
+}

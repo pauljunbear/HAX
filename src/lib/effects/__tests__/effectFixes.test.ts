@@ -1,4 +1,9 @@
 import { applyEffect } from '../../effects';
+async function requireFilter(id: string, settings: Record<string, number>) {
+  const [fn] = await applyEffect(id, settings);
+  if (!fn) throw new Error('Missing effect ' + id);
+  return fn;
+}
 import { SRGB_TO_LINEAR } from '../color-space';
 
 type Img = { data: Uint8ClampedArray; width: number; height: number };
@@ -31,7 +36,7 @@ describe('effect correctness fixes (live dispatch path)', () => {
   test('colorTemperature warms without changing (linear) luminance', async () => {
     const img = grayImage(8, 8, 128);
     const before = linearLuminance(img.data);
-    const [fn] = await applyEffect('colorTemperature', { temperature: 80, tint: 0 });
+    const fn = await requireFilter('colorTemperature', { temperature: 80, tint: 0 });
     fn(img);
     const after = linearLuminance(img.data);
     // Luminance is preserved per-pixel by construction
@@ -48,9 +53,9 @@ describe('effect correctness fixes (live dispatch path)', () => {
     };
     const a = mk();
     const b = mk();
-    const [fa] = await applyEffect('glitchArt', { blockiness: 0.25, colorShift: 8, seed: 7 });
+    const fa = await requireFilter('glitchArt', { blockiness: 0.25, colorShift: 8, seed: 7 });
     fa(a);
-    const [fb] = await applyEffect('glitchArt', { blockiness: 0.25, colorShift: 8, seed: 7 });
+    const fb = await requireFilter('glitchArt', { blockiness: 0.25, colorShift: 8, seed: 7 });
     fb(b);
     expect(Array.from(a.data)).toEqual(Array.from(b.data));
   });
@@ -69,7 +74,7 @@ describe('effect correctness fixes (live dispatch path)', () => {
       data[i + 3] = 255;
     }
     const img: Img = { data, width: w, height: h };
-    const [fn] = await applyEffect('advancedDithering', {
+    const fn = await requireFilter('advancedDithering', {
       algorithm: 0, // Floyd-Steinberg
       palette: 0, // 2-level B&W
       threshold: 0.5,
@@ -109,7 +114,7 @@ describe('effect correctness fixes (live dispatch path)', () => {
     };
     const before = mk();
     const img = mk();
-    const [fn] = await applyEffect('chromaticAberration', { amount: 0.3, angle: 0 });
+    const fn = await requireFilter('chromaticAberration', { amount: 0.3, angle: 0 });
     fn(img);
     // Old integer-rounding made amount 0.3 a no-op; bilinear sampling shifts it.
     expect(Array.from(img.data)).not.toEqual(Array.from(before.data));

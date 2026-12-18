@@ -1,9 +1,10 @@
+import type { Compositing } from '@/lib/effects/blend';
 import { useState, useCallback } from 'react';
 import { effectsConfig } from '@/lib/effects';
 
 // Canonical effect-layer shape. Lives with the hook that owns layer state
 // (moved here from the now-deleted EffectLayers component).
-export interface EffectLayer {
+export interface EffectLayer extends Compositing {
   id: string;
   effectId: string;
   settings: Record<string, number>;
@@ -27,8 +28,8 @@ const useEffectLayers = () => {
     // Initialize settings with default values
     const defaultSettings: Record<string, number> = {};
     if (effect.settings) {
-      Object.entries(effect.settings).forEach(([key, setting]) => {
-        defaultSettings[key] = setting.defaultValue;
+      effect.settings.forEach(setting => {
+        defaultSettings[setting.id] = setting.defaultValue;
       });
     }
 
@@ -113,19 +114,24 @@ const useEffectLayers = () => {
   // Replace the whole stack from a composed recipe (the Smart Randomizer).
   const setStack = useCallback(
     (
-      recipe: Array<{
-        effectId: string;
-        settings: Record<string, number>;
-        opacity?: number;
-        locked?: boolean;
-      }>
+      recipe: Array<
+        Compositing & {
+          effectId: string;
+          settings: Record<string, number>;
+          opacity?: number;
+          locked?: boolean;
+          visible?: boolean;
+        }
+      >
     ) => {
       const next: EffectLayer[] = recipe.map(r => ({
         id: generateLayerId(),
         effectId: r.effectId,
         settings: { ...r.settings },
         opacity: r.opacity ?? 1,
-        visible: true,
+        blend: r.blend,
+        tone: r.tone,
+        visible: r.visible ?? true,
         locked: r.locked ?? false,
       }));
       setLayers(next);

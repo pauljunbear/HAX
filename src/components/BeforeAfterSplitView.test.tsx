@@ -1,5 +1,4 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BeforeAfterSplitView } from './BeforeAfterSplitView';
 
 describe('BeforeAfterSplitView', () => {
@@ -26,11 +25,86 @@ describe('BeforeAfterSplitView', () => {
     expect(afterImage).toHaveAttribute('src', mockAfterImage);
   });
 
+  it('only dismisses an active comparison from its backdrop, escape key or close button', () => {
+    const close = jest.fn();
+    const { container, rerender } = render(
+      <BeforeAfterSplitView {...defaultProps} isActive={false} onClose={close} />
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    rerender(<BeforeAfterSplitView {...defaultProps} onClose={close} />);
+    fireEvent.click(screen.getByTestId('after-image'));
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.click(container.firstElementChild!);
+    expect(close).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(close).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Close split view' }));
+    expect(close).toHaveBeenCalledTimes(3);
+    rerender(<BeforeAfterSplitView {...defaultProps} />);
+    fireEvent.click(container.firstElementChild!);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('slider')).toBeInTheDocument();
+  });
+
+  it('waits for both sides and retains a decoded portrait’s ratio when no drawing context is available', () => {
+    const before = new Image();
+    Object.defineProperties(before, {
+      naturalWidth: { value: 400 },
+      naturalHeight: { value: 800 },
+    });
+    const { rerender } = render(<BeforeAfterSplitView beforeImage={before} />);
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    rerender(<BeforeAfterSplitView afterImage="edited.png" />);
+    expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+    jest.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce(null);
+    rerender(<BeforeAfterSplitView beforeImage={before} afterImage="edited.png" />);
+    expect(screen.getByTestId('split-view-container').style.aspectRatio).toBe('0.5');
+  });
+
   it('renders divider at initial position', () => {
     render(<BeforeAfterSplitView {...defaultProps} />);
 
     const divider = screen.getByTestId('divider');
     expect(divider).toHaveStyle({ left: '50%' });
+  });
+
+  it('fits the split to the original photo shape and exposes the divider value', async () => {
+    render(<BeforeAfterSplitView {...defaultProps} width={900} height={600} />);
+    const photo = screen.getByTestId('before-image');
+    const split = screen.getByTestId('split-view-container');
+    split.style.position = 'relative';
+    Object.defineProperties(photo, {
+      width: { value: 300 },
+      height: { value: 500 },
+      naturalWidth: { value: 300 },
+      naturalHeight: { value: 500 },
+    });
+    fireEvent.load(photo);
+    await waitFor(() => expect(split.style.aspectRatio).toBe('0.6'));
+    expect(split.style.width).not.toBe('900px');
+    const slider = screen.getByRole('slider', { name: 'Comparison divider' });
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(slider).toHaveAttribute('aria-valuenow', '55');
+  });
+
+  it('copies a decoded photo and canvas without adding duplicate image elements', () => {
+    const before = new Image();
+    const after = document.createElement('canvas');
+    const drawImage = jest.fn();
+    const context = { clearRect: jest.fn(), drawImage } as unknown as CanvasRenderingContext2D;
+    jest
+      .mocked(HTMLCanvasElement.prototype.getContext)
+      .mockReturnValueOnce(context)
+      .mockReturnValueOnce(context);
+    const { container } = render(
+      <BeforeAfterSplitView beforeImage={before} afterImage={after} width={640} height={480} />
+    );
+    expect(container.querySelectorAll('img')).toHaveLength(0);
+    expect(drawImage).toHaveBeenCalledWith(before, 0, 0, 640, 480);
+    expect(drawImage).toHaveBeenCalledWith(after, 0, 0, 640, 480);
   });
 
   it('handles mouse drag correctly', () => {
@@ -85,18 +159,10 @@ describe('BeforeAfterSplitView', () => {
   it('updates clip path on divider movement', () => {
     render(<BeforeAfterSplitView {...defaultProps} />);
 
-    const beforeImage = screen.getByTestId('before-image');
-    const divider = screen.getByTestId('divider');
-
-    // Move divider
-    fireEvent.mouseDown(divider, { clientX: 100 });
-    fireEvent.mouseMove(divider, { clientX: 200 });
-    fireEvent.mouseUp(divider);
-
-    // Verify the image element exists and has some style applied
-    // The clip path is dynamically calculated based on position
-    expect(beforeImage).toBeInTheDocument();
-    expect(beforeImage.style.clipPath).toBeDefined();
+    const clip = screen.getByTestId('after-image').parentElement!;
+    expect(clip.style.clipPath).toContain('polygon(50%');
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(clip.style.clipPath).toContain('polygon(55%');
   });
 
   it('handles keyboard navigation', () => {

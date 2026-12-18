@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 env:
-  NODE_VERSION: '18'
+  NODE_VERSION: '22.13.0'
 
 jobs:
   # Job 1: Build Check (most important - matches Vercel)
@@ -30,7 +30,7 @@ jobs:
       - name: Build Next.js app
         run: npm run build
 
-  # Job 2: Lint Check (optional, non-blocking)
+  # Repository formatting remains advisory until historical files are normalized.
   lint:
     name: Lint & Format
     runs-on: ubuntu-latest
@@ -49,7 +49,7 @@ jobs:
         run: npm ci
 
       - name: Run ESLint
-        run: npm run lint || true
+        run: npm run lint
 
       - name: Check Prettier formatting
-        run: npm run format:check || true
+        run: npm run format:check

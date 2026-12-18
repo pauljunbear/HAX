@@ -45,7 +45,6 @@ out vec4 outColor;
 
 export class WebGL2Renderer {
   private gl: WebGL2RenderingContext | null = null;
-  private canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
   private quad: WebGLBuffer | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private programs = new Map<string, WebGLProgram>();
@@ -68,18 +67,26 @@ export class WebGL2Renderer {
         this.failed = true;
         return null;
       }
-      this.canvas = canvas;
-      this.gl = gl;
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
 
-      this.quad = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-      this.vao = gl.createVertexArray();
-      return gl;
+      const quad = gl.createBuffer();
+      if (!quad) throw new Error('GPU geometry allocation failed');
+      try {
+        gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        const vao = gl.createVertexArray();
+        if (!vao) throw new Error('GPU vertex array allocation failed');
+        this.vao = vao;
+        this.quad = quad;
+        this.gl = gl;
+        return gl;
+      } catch (error) {
+        gl.deleteBuffer(quad);
+        throw error;
+      }
     } catch {
       this.failed = true;
       return null;
@@ -93,66 +100,71 @@ export class WebGL2Renderer {
   private compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader | null {
     const sh = gl.createShader(type);
     if (!sh) return null;
-    gl.shaderSource(sh, src);
-    gl.compileShader(sh);
-    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-      // eslint-disable-next-line no-console
-      console.warn('GPU shader compile failed:', gl.getShaderInfoLog(sh));
-      gl.deleteShader(sh);
-      return null;
+    let compiled = false;
+    try {
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      compiled = gl.getShaderParameter(sh, gl.COMPILE_STATUS);
+      if (!compiled) console.warn('GPU shader compile failed:', gl.getShaderInfoLog(sh));
+      return compiled ? sh : null;
+    } finally {
+      if (!compiled) gl.deleteShader(sh);
     }
-    return sh;
   }
 
   private program(gl: WebGL2RenderingContext, frag: string): WebGLProgram | null {
     const cached = this.programs.get(frag);
     if (cached) return cached;
     const vs = this.compile(gl, gl.VERTEX_SHADER, VERT);
-    const fs = this.compile(gl, gl.FRAGMENT_SHADER, frag);
-    if (!vs || !fs) return null;
-    const prog = gl.createProgram();
-    if (!prog) return null;
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.bindAttribLocation(prog, 0, 'a_pos');
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      // eslint-disable-next-line no-console
-      console.warn('GPU program link failed:', gl.getProgramInfoLog(prog));
-      gl.deleteProgram(prog);
-      return null;
+    if (!vs) return null;
+    let fs: WebGLShader | null = null;
+    let prog: WebGLProgram | null = null;
+    try {
+      fs = this.compile(gl, gl.FRAGMENT_SHADER, frag);
+      if (!fs) return null;
+      prog = gl.createProgram();
+      if (!prog) return null;
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.bindAttribLocation(prog, 0, 'a_pos');
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.warn('GPU program link failed:', gl.getProgramInfoLog(prog));
+        return null;
+      }
+      this.programs.set(frag, prog);
+      return prog;
+    } finally {
+      gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      if (prog && !this.programs.has(frag)) gl.deleteProgram(prog);
     }
-    this.programs.set(frag, prog);
-    return prog;
   }
 
   private makeTexture(
     gl: WebGL2RenderingContext,
     w: number,
     h: number,
-    src: ImageData | null
+    pixels: Uint8Array | Uint8ClampedArray | null
   ): WebGLTexture | null {
     const tex = gl.createTexture();
     if (!tex) return null;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    if (src) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, src.data);
-    } else {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      return tex;
+    } catch (error) {
+      gl.deleteTexture(tex);
+      throw error;
     }
-    return tex;
   }
 
   /** A 256×1 RGBA8 texture holding a per-channel byte→byte LUT, NEAREST-sampled. */
   private makeLutTexture(gl: WebGL2RenderingContext, lut: Uint8ClampedArray): WebGLTexture | null {
-    const tex = gl.createTexture();
-    if (!tex) return null;
     const rgba = new Uint8Array(256 * 4);
     for (let i = 0; i < 256; i++) {
       const v = lut[i] ?? 0;
@@ -161,13 +173,7 @@ export class WebGL2Renderer {
       rgba[i * 4 + 2] = v;
       rgba[i * 4 + 3] = 255;
     }
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-    return tex;
+    return this.makeTexture(gl, 256, 1, rgba);
   }
 
   /**
@@ -187,7 +193,7 @@ export class WebGL2Renderer {
     let fbo: WebGLFramebuffer | null = null;
     let lutTex: WebGLTexture | null = null;
     try {
-      texA = this.makeTexture(gl, w, h, source);
+      texA = this.makeTexture(gl, w, h, source.data);
       texB = this.makeTexture(gl, w, h, null);
       fbo = gl.createFramebuffer();
       if (!texA || !texB || !fbo) return null;

@@ -1,4 +1,4 @@
-import {
+import type {
   WorkerMessage,
   WorkerResponse,
   EffectParams,
@@ -22,12 +22,12 @@ export interface WorkerTask {
   resolve: (result: WorkerTaskResult) => void;
   reject: (error: Error) => void;
   onProgress?: (progress: number) => void;
-  effectId?: string;
 }
 
 export interface WorkerInstance {
   worker: Worker;
   busy: boolean;
+  taskId?: string;
   id: string;
 }
 
@@ -35,13 +35,11 @@ export class WorkerManager {
   private workers: WorkerInstance[] = [];
   private taskQueue: WorkerTask[] = [];
   private activeTasks = new Map<string, WorkerTask>();
-  // Track the latest task key per effect so we can drop outdated ones
-  private latestTaskKey = new Map<string, string>();
   private maxWorkers: number;
   private workerCreated: number = 0;
-  private warmupInterval: NodeJS.Timeout | null = null;
+  private idleInterval: NodeJS.Timeout | null = null;
   private lastActivityTime = Date.now();
-  private warmWorkers = true;
+  private nextTaskId = 1;
 
   constructor(
     maxWorkers = typeof navigator !== 'undefined' &&
@@ -49,64 +47,33 @@ export class WorkerManager {
       ? navigator.hardwareConcurrency
       : 4
   ) {
-    this.maxWorkers = Math.min(maxWorkers, 8); // Cap at 8 workers
+    this.maxWorkers = Math.max(1, Math.min(Math.floor(maxWorkers) || 1, 8)); // Cap at 8 workers
   }
 
   /**
    * Initialize the worker pool with pre-warming
    */
   async initialize(): Promise<void> {
-    // Pre-warm the worker pool with minimum workers
-    const minWorkers =
-      typeof process !== 'undefined' && process.env && process.env.NODE_ENV === 'test'
-        ? Math.min(2, this.maxWorkers)
-        : Math.min(2, this.maxWorkers);
-    const warmupPromises = [];
-
-    for (let i = 0; i < minWorkers; i++) {
-      warmupPromises.push(this.createWorker());
+    const previousCount = this.workers.length;
+    try {
+      while (this.workers.length < Math.min(2, this.maxWorkers)) this.createWorker();
+      if (!this.idleInterval) this.scheduleIdleCleanup();
+    } catch (error) {
+      // A browser may allow the first worker and deny the next. Preserve jobs
+      // that were already running before this initialization attempt.
+      for (const entry of this.workers.splice(previousCount)) entry.worker.terminate();
+      throw error;
     }
-
-    await Promise.all(warmupPromises);
-
-    // Start worker warmup interval
-    this.startWarmupInterval();
-
-    console.log(`Worker pool initialized with ${minWorkers} pre-warmed workers`);
   }
 
-  /**
-   * Start periodic worker warmup
-   */
-  private startWarmupInterval(): void {
-    // Send heartbeat messages every 30 seconds to keep workers warm
-    this.warmupInterval = setInterval(() => {
-      if (!this.warmWorkers) return;
-
-      const now = Date.now();
-      const idleTime = now - this.lastActivityTime;
-
-      // If idle for more than 60 seconds, reduce to minimum workers
-      if (idleTime > 60000 && this.workers.length > 2) {
-        const workersToRemove = this.workers.length - 2;
-        for (let i = 0; i < workersToRemove; i++) {
-          const idleWorker = this.workers.find(w => !w.busy);
-          if (idleWorker) {
-            this.removeWorker(idleWorker.id);
-          }
-        }
+  private scheduleIdleCleanup(): void {
+    this.idleInterval = setInterval(() => {
+      if (Date.now() - this.lastActivityTime <= 60000) return;
+      while (this.workers.length > 2) {
+        const idle = this.getAvailableWorker();
+        if (!idle) break;
+        this.removeWorker(idle.id);
       }
-
-      // Send heartbeat to keep workers responsive
-      this.workers.forEach(worker => {
-        if (!worker.busy) {
-          worker.worker.postMessage({
-            id: `heartbeat-${Date.now()}`,
-            type: 'HEARTBEAT',
-            payload: null,
-          });
-        }
-      });
     }, 30000);
   }
 
@@ -119,7 +86,6 @@ export class WorkerManager {
       const worker = this.workers[index];
       worker.worker.terminate();
       this.workers.splice(index, 1);
-      console.log(`Removed idle worker ${workerId}. Pool size: ${this.workers.length}`);
     }
   }
 
@@ -127,240 +93,35 @@ export class WorkerManager {
    * Warm up workers with a test operation
    */
   async warmupWorkers(): Promise<void> {
-    const testImageData = new ImageData(100, 100);
-    const warmupPromises = this.workers
-      .filter(w => !w.busy)
-      .map(worker => {
-        return new Promise<void>(resolve => {
-          const warmupId = `warmup-${Date.now()}-${Math.random()}`;
-          const timeout = setTimeout(() => resolve(), 1000);
-
-          worker.worker.postMessage({
-            id: warmupId,
-            type: 'WARMUP',
-            payload: { imageData: testImageData },
-          });
-
-          const originalHandler = worker.worker.onmessage;
-          worker.worker.onmessage = event => {
-            if (event.data.id === warmupId) {
-              clearTimeout(timeout);
-              worker.worker.onmessage = originalHandler;
-              resolve();
-            } else if (originalHandler) {
-              originalHandler.call(worker.worker, event);
-            }
-          };
-        });
-      });
-
-    await Promise.all(warmupPromises);
+    const idle = this.workers.filter(worker => !worker.busy);
+    if (!idle.length) return;
+    const sample = new ImageData(4, 4);
+    await Promise.all(idle.map(() => this.applyEffect('blur', { intensity: 1 }, sample)));
   }
 
   /**
    * Create a new worker instance
    */
-  private async createWorker(): Promise<WorkerInstance> {
-    const workerId = `worker-${this.workerCreated++}`;
-
-    // Create worker from blob to avoid build issues
-    const workerBlob = new Blob(
-      [
-        `
-      // Import the worker script
-      importScripts('${window.location.origin}/_next/static/worker/effectsWorker.js');
-      `,
-      ],
-      { type: 'application/javascript' }
-    );
-
-    const workerUrl = URL.createObjectURL(workerBlob);
-
-    let worker: Worker;
-
-    try {
-      if (typeof Worker === 'undefined') {
-        throw new Error('Worker not available');
-      }
-      // Try to load the external worker file first from public directory
-      worker = new Worker('/effectsWorker.js');
-    } catch (workerError) {
-      // Ensure pool is clean
-      this.workers = this.workers.filter(workerInfo => workerInfo.worker !== worker);
-      URL.revokeObjectURL(workerUrl);
-      throw workerError;
-    }
-
-    const workerInstance: WorkerInstance = {
-      worker,
-      busy: false,
-      id: workerId,
-    };
-
-    // Set up message handling
-    worker.onmessage = (
-      event: MessageEvent<
-        WorkerResponse | { id: string; type: 'result'; result: ImageData; frameIndex?: number }
-      >
-    ) => {
-      // Normalize different test mocks that may send { type: 'result', result }
-      const data = event.data;
-      if (data && data.type === 'result' && data.result) {
-        const normalizedResponse: WorkerResponse = {
-          id: data.id,
-          type: 'SUCCESS',
-          payload: { imageData: data.result, frameIndex: data.frameIndex ?? undefined },
-        };
-        this.handleWorkerMessage(workerId, normalizedResponse);
-        return;
-      }
-      this.handleWorkerMessage(workerId, event.data as WorkerResponse);
-    };
-
-    worker.onerror = error => {
-      console.error(`Worker ${workerId} error:`, error);
-      this.handleWorkerError(workerId, new Error(error.message || 'Worker error'));
-    };
-
-    this.workers.push(workerInstance);
-    URL.revokeObjectURL(workerUrl);
-
-    return workerInstance;
-  }
-
-  /**
-   * Get inline worker code as fallback
-   */
-  private async getInlineWorkerCode(): Promise<string> {
-    return `
-    // Inline Web Worker for heavy pixel manipulations
-    
-    const workerFilters = {
-      blur: (imageData, radius) => {
-        const { data, width, height } = imageData;
-        const output = new ImageData(width, height);
-        const outputData = output.data;
-        
-        for (let i = 3; i < data.length; i += 4) {
-          outputData[i] = data[i];
-        }
-        
-        const boxSize = Math.floor(radius) * 2 + 1;
-        const half = Math.floor(boxSize / 2);
-        
-        for (let y = 0; y < height; y++) {
-          for (let x = 0; x < width; x++) {
-            let r = 0, g = 0, b = 0, count = 0;
-            
-            for (let dy = -half; dy <= half; dy++) {
-              for (let dx = -half; dx <= half; dx++) {
-                const ny = y + dy;
-                const nx = x + dx;
-                
-                if (ny >= 0 && ny < height && nx >= 0 && nx < width) {
-                  const idx = (ny * width + nx) * 4;
-                  r += data[idx];
-                  g += data[idx + 1];
-                  b += data[idx + 2];
-                  count++;
-                }
-              }
-            }
-            
-            const idx = (y * width + x) * 4;
-            outputData[idx] = r / count;
-            outputData[idx + 1] = g / count;
-            outputData[idx + 2] = b / count;
-          }
-        }
-        
-        return output;
-      },
-      
-      noise: (imageData, intensity) => {
-        const { data, width, height } = imageData;
-        const output = new ImageData(new Uint8ClampedArray(data), width, height);
-        const outputData = output.data;
-        
-        for (let i = 0; i < outputData.length; i += 4) {
-          const noise = (Math.random() - 0.5) * intensity * 255;
-          outputData[i] = Math.max(0, Math.min(255, outputData[i] + noise));
-          outputData[i + 1] = Math.max(0, Math.min(255, outputData[i + 1] + noise));
-          outputData[i + 2] = Math.max(0, Math.min(255, outputData[i + 2] + noise));
-        }
-        
-        return output;
-      }
-    };
-    
-    self.addEventListener('message', async (event) => {
-      const { id, type, payload } = event.data;
-      
-      try {
-        switch (type) {
-          case 'APPLY_EFFECT': {
-            const { effectId, settings, imageData } = payload;
-            
-            self.postMessage({
-              id,
-              type: 'PROGRESS',
-              payload: { progress: 0 }
-            });
-            
-            let result;
-            if (effectId === 'blur') {
-              result = workerFilters.blur(imageData, settings.intensity || 5);
-            } else if (effectId === 'noise') {
-              result = workerFilters.noise(imageData, settings.intensity || 0.1);
-            } else {
-              // Fallback - return original
-              result = imageData;
-            }
-            
-            self.postMessage({
-              id,
-              type: 'SUCCESS',
-              payload: { imageData: result }
-            });
-            break;
-          }
-          
-          case 'GENERATE_FRAME': {
-            const { imageData, effectId, settings, frameIndex } = payload;
-            
-            let result;
-            if (effectId === 'blur') {
-              result = workerFilters.blur(imageData, settings.intensity || 5);
-            } else if (effectId === 'noise') {
-              result = workerFilters.noise(imageData, settings.intensity || 0.1);
-            } else {
-              result = imageData;
-            }
-            
-            self.postMessage({
-              id,
-              type: 'SUCCESS',
-              payload: { imageData: result, frameIndex }
-            });
-            break;
-          }
-        }
-      } catch (error) {
-        self.postMessage({
-          id,
-          type: 'ERROR',
-          payload: null,
-          error: error.message || 'Unknown error'
-        });
-      }
-    });
-    `;
+  private createWorker(): WorkerInstance {
+    const worker = new Worker('/effectsWorker.js');
+    const id = `worker-${this.workerCreated++}`;
+    const instance = { worker, busy: false, id };
+    worker.onmessage = (event: MessageEvent<WorkerResponse>) =>
+      this.handleWorkerMessage(id, event.data);
+    worker.onerror = event =>
+      this.handleWorkerError(id, new Error(event.message || 'Worker error'));
+    worker.onmessageerror = () =>
+      this.handleWorkerError(id, new Error('Worker response could not be decoded'));
+    this.workers.push(instance);
+    return instance;
   }
 
   /**
    * Handle worker messages
    */
   private handleWorkerMessage(workerId: string, response: WorkerResponse): void {
+    const owner = this.workers.find(worker => worker.id === workerId);
+    if (owner?.taskId !== response.id) return;
     const task = this.activeTasks.get(response.id);
     if (!task) return;
 
@@ -395,17 +156,13 @@ export class WorkerManager {
    * Handle worker errors
    */
   private handleWorkerError(workerId: string, error: Error): void {
-    // Find and reject all tasks for this worker
-    for (const [taskId, task] of this.activeTasks.entries()) {
-      const worker = this.workers.find(w => w.id === workerId);
-      if (worker) {
-        this.activeTasks.delete(taskId);
-        task.reject(error);
-      }
+    const worker = this.workers.find(w => w.id === workerId);
+    if (!worker) return;
+    if (worker.taskId) {
+      this.activeTasks.get(worker.taskId)?.reject(error);
+      this.activeTasks.delete(worker.taskId);
     }
-
-    // Mark worker as available
-    this.markWorkerAvailable(workerId);
+    this.removeWorker(workerId);
     this.processQueue();
   }
 
@@ -416,6 +173,7 @@ export class WorkerManager {
     const worker = this.workers.find(w => w.id === workerId);
     if (worker) {
       worker.busy = false;
+      worker.taskId = undefined;
     }
   }
 
@@ -439,43 +197,24 @@ export class WorkerManager {
   /**
    * Process the task queue
    */
-  private async processQueue(): Promise<void> {
-    if (this.taskQueue.length === 0) return;
-
-    // Update last activity time
+  private processQueue(): void {
     this.lastActivityTime = Date.now();
-
-    let worker = this.getAvailableWorker();
-
-    // If no workers available, try to create a new one
-    if (!worker && this.workers.length < this.maxWorkers) {
+    while (this.taskQueue.length) {
+      let worker = this.getAvailableWorker();
+      if (!worker && this.workers.length >= this.maxWorkers) return;
+      const task = this.taskQueue.shift()!;
       try {
-        worker = await this.createWorker();
+        worker ??= this.createWorker();
+        worker.busy = true;
+        worker.taskId = task.id;
+        this.activeTasks.set(task.id, task);
+        const message: WorkerMessage = { id: task.id, type: task.type, payload: task.payload };
+        worker.worker.postMessage(message);
       } catch (error) {
-        console.error('Failed to create worker:', error);
-        return;
+        this.activeTasks.delete(task.id);
+        if (worker) this.markWorkerAvailable(worker.id);
+        task.reject(error instanceof Error ? error : new Error(String(error)));
       }
-    }
-
-    if (!worker) return; // All workers busy
-
-    const task = this.taskQueue.shift();
-    if (!task) return;
-
-    worker.busy = true;
-    this.activeTasks.set(task.id, task);
-
-    const message: WorkerMessage = {
-      id: task.id,
-      type: task.type,
-      payload: task.payload,
-    };
-
-    worker.worker.postMessage(message);
-
-    // Continue processing if there are more tasks
-    if (this.taskQueue.length > 0) {
-      setTimeout(() => this.processQueue(), 0);
     }
   }
 
@@ -488,12 +227,7 @@ export class WorkerManager {
     imageData: ImageData,
     onProgress?: (progress: number) => void
   ): Promise<ImageData> {
-    const taskId = `effect-${Date.now()}-${Math.random()}`;
-    // "Latest-wins": compute a key for the kind of effect work
-    const key = `${effectId}`;
-    // Mark this task as the latest for this key
-    this.latestTaskKey.set(key, taskId);
-
+    const taskId = `effect-${this.nextTaskId++}`;
     return new Promise<ImageData>((resolve, reject) => {
       const task: WorkerTask = {
         id: taskId,
@@ -508,15 +242,8 @@ export class WorkerManager {
         resolve: result => resolve(result.imageData),
         reject,
         onProgress,
-        effectId,
       };
-      // Drop any queued tasks for the same key that are now outdated
-      this.taskQueue = this.taskQueue.filter(taskItem => {
-        if (taskItem.type !== 'APPLY_EFFECT') return true;
-        const sameKey = taskItem.effectId === effectId;
-        return !sameKey || this.latestTaskKey.get(key) === taskItem.id;
-      });
-
+      // Each call owns a promise. Even repeated effect IDs must settle.
       this.taskQueue.push(task);
       this.processQueue();
     });
@@ -532,7 +259,7 @@ export class WorkerManager {
     frameIndex: number,
     totalFrames: number
   ): Promise<{ imageData: ImageData; frameIndex: number }> {
-    const taskId = `frame-${Date.now()}-${Math.random()}`;
+    const taskId = `frame-${this.nextTaskId++}`;
 
     return new Promise<{ imageData: ImageData; frameIndex: number }>((resolve, reject) => {
       const task: WorkerTask = {
@@ -597,7 +324,7 @@ export class WorkerManager {
     operations: Array<{ effectId: string; settings: Record<string, number> }>,
     onProgress?: (progress: number) => void
   ): Promise<ImageData> {
-    const taskId = `offscreen-${Date.now()}-${Math.random()}`;
+    const taskId = `offscreen-${this.nextTaskId++}`;
 
     return new Promise<ImageData>((resolve, reject) => {
       const task: WorkerTask = {
@@ -649,13 +376,11 @@ export class WorkerManager {
    * Cleanup and terminate all workers
    */
   async cleanup(): Promise<void> {
-    // Stop warmup interval
-    if (this.warmupInterval) {
-      clearInterval(this.warmupInterval);
-      this.warmupInterval = null;
+    // Stop idle cleanup
+    if (this.idleInterval) {
+      clearInterval(this.idleInterval);
+      this.idleInterval = null;
     }
-
-    this.warmWorkers = false;
 
     // Cancel all pending tasks
     for (const task of this.taskQueue) {
@@ -671,12 +396,6 @@ export class WorkerManager {
 
     // Terminate all workers
     for (const workerInstance of this.workers) {
-      workerInstance.worker.postMessage({
-        id: 'terminate',
-        type: 'TERMINATE',
-        payload: null,
-      } as WorkerMessage);
-
       workerInstance.worker.terminate();
     }
 
@@ -684,20 +403,25 @@ export class WorkerManager {
   }
 }
 
-// Singleton instance for the app
-let workerManagerInstance: WorkerManager | null = null;
+// Share startup as well as the ready pool. Failed startup must be retryable.
+let sharedPool: Promise<WorkerManager> | null = null;
 
-export const getWorkerManager = async (): Promise<WorkerManager> => {
-  if (!workerManagerInstance) {
-    workerManagerInstance = new WorkerManager();
-    await workerManagerInstance.initialize();
-  }
-  return workerManagerInstance;
-};
+export function getWorkerManager(): Promise<WorkerManager> {
+  if (sharedPool) return sharedPool;
+  const manager = new WorkerManager();
+  const pending = manager.initialize().then(() => manager);
+  sharedPool = pending;
+  pending.catch(() => {
+    if (sharedPool === pending) sharedPool = null;
+  });
+  return pending;
+}
 
-export const cleanupWorkerManager = async (): Promise<void> => {
-  if (workerManagerInstance) {
-    await workerManagerInstance.cleanup();
-    workerManagerInstance = null;
-  }
-};
+export async function cleanupWorkerManager(): Promise<void> {
+  const previous = sharedPool;
+  sharedPool = null;
+  if (!previous) return;
+  // Failed initialization already released its workers.
+  const manager = await previous.catch(() => null);
+  await manager?.cleanup();
+}

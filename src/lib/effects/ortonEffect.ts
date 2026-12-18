@@ -1,4 +1,5 @@
 import Konva from 'konva';
+import type { Filter } from 'konva/lib/Node';
 
 /**
  * Orton Effect - Creates a dreamy, ethereal glow
@@ -169,19 +170,30 @@ function adjustExposure(value: number, exposure: number): number {
   return Math.max(0, Math.min(255, value * exposure));
 }
 
+interface OrtonNode extends Partial<Konva.Node> {
+  ortonIntensity?(): number;
+  ortonBlurRadius?(): number;
+  ortonContrast?(): number;
+  ortonSaturation?(): number;
+  ortonExposure?(): number;
+  ortonBlend?(): number;
+}
+
 // Main Orton Effect filter
-export const OrtonFilter = function (this: Konva.Image, imageData: ImageData) {
+export const OrtonFilter = function (this: OrtonNode, imageData: ImageData) {
   const width = imageData.width;
   const height = imageData.height;
   const data = imageData.data;
 
   // Get settings from Konva node
-  const intensity = this.ortonIntensity?.() || 0.7;
-  const blurRadius = this.ortonBlurRadius?.() || 15;
-  const contrast = this.ortonContrast?.() || 1.3;
-  const saturation = this.ortonSaturation?.() || 1.2;
-  const exposure = this.ortonExposure?.() || 1.4;
-  const blend = this.ortonBlend?.() || 0.6;
+  const intensity = this.ortonIntensity?.() ?? 0.7;
+  const blurRadius = this.ortonBlurRadius?.() ?? 15;
+  const contrast = this.ortonContrast?.() ?? 1.3;
+  const saturation = this.ortonSaturation?.() ?? 1.2;
+  const exposure = this.ortonExposure?.() ?? 1.4;
+  const blend = this.ortonBlend?.() ?? 0.6;
+
+  if (intensity <= 0) return;
 
   // Create copies for processing
   const originalData = new Uint8ClampedArray(data);
@@ -244,8 +256,8 @@ export const OrtonFilter = function (this: Konva.Image, imageData: ImageData) {
 };
 
 // Register with Konva
-if (typeof window !== 'undefined' && window.Konva) {
-  Konva.Filters.Orton = OrtonFilter;
+if (typeof window !== 'undefined' && 'Konva' in window) {
+  Object.assign(Konva.Filters, { Orton: OrtonFilter satisfies Filter });
 }
 
 export default OrtonFilter;

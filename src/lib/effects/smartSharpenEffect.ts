@@ -1,4 +1,5 @@
 import Konva from 'konva';
+import type { Filter } from 'konva/lib/Node';
 
 /**
  * Smart Sharpen Effect - Intelligent edge detection and sharpening
@@ -71,8 +72,11 @@ function applyKernel(
   width: number,
   height: number,
   kernel: number[][],
-  channel: number = 0
+  channel?: number
 ): Float32Array {
+  // Edge detection passes one byte per pixel. Color blurs select a channel in RGBA.
+  const stride = channel === undefined ? 1 : 4;
+  const offset = channel ?? 0;
   const result = new Float32Array(width * height);
   const kernelSize = kernel.length;
   const halfKernel = Math.floor(kernelSize / 2);
@@ -85,7 +89,7 @@ function applyKernel(
         for (let kx = 0; kx < kernelSize; kx++) {
           const px = Math.max(0, Math.min(width - 1, x + kx - halfKernel));
           const py = Math.max(0, Math.min(height - 1, y + ky - halfKernel));
-          const idx = (py * width + px) * 4 + channel;
+          const idx = (py * width + px) * stride + offset;
           sum += data[idx] * kernel[ky][kx];
         }
       }
@@ -102,47 +106,25 @@ function getLuminance(r: number, g: number, b: number): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 
-// Detect edges using Sobel operator
-function detectEdgesSobel(data: Uint8ClampedArray, width: number, height: number): Float32Array {
-  const luminance = new Uint8ClampedArray(width * height);
-
-  // Convert to luminance
-  for (let i = 0; i < width * height; i++) {
-    const idx = i * 4;
-    luminance[i] = getLuminance(data[idx], data[idx + 1], data[idx + 2]);
-  }
-
-  // Apply Sobel operators
-  // Luminance array is compatible with Uint8ClampedArray for kernel application
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gradX = applyKernel(luminance as unknown as Uint8ClampedArray, width, height, SOBEL_X);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const gradY = applyKernel(luminance as unknown as Uint8ClampedArray, width, height, SOBEL_Y);
-
-  const edges = new Float32Array(width * height);
-  for (let i = 0; i < width * height; i++) {
-    edges[i] = Math.sqrt(gradX[i] * gradX[i] + gradY[i] * gradY[i]);
-  }
-
-  return edges;
-}
-
-// Detect edges using Laplacian operator
-function detectEdgesLaplacian(
+function detectEdges(
   data: Uint8ClampedArray,
   width: number,
-  height: number
+  height: number,
+  mode: 'sobel' | 'laplacian'
 ): Float32Array {
   const luminance = new Uint8ClampedArray(width * height);
-
-  // Convert to luminance
-  for (let i = 0; i < width * height; i++) {
+  for (let i = 0; i < luminance.length; i++) {
     const idx = i * 4;
     luminance[i] = getLuminance(data[idx], data[idx + 1], data[idx + 2]);
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return applyKernel(luminance as unknown as Uint8ClampedArray, width, height, LAPLACIAN);
+  if (mode === 'laplacian') return applyKernel(luminance, width, height, LAPLACIAN);
+  const gradX = applyKernel(luminance, width, height, SOBEL_X);
+  const gradY = applyKernel(luminance, width, height, SOBEL_Y);
+  for (let i = 0; i < gradX.length; i++) {
+    gradX[i] = Math.sqrt(gradX[i] * gradX[i] + gradY[i] * gradY[i]);
+  }
+  return gradX;
 }
 
 // Apply unsharp mask
@@ -229,47 +211,33 @@ function reduceNoise(
   return result;
 }
 
+interface SmartSharpenNode extends Partial<Konva.Node> {
+  smartSharpenAmount?(): number;
+  smartSharpenRadius?(): number;
+  smartSharpenThreshold?(): number;
+  smartSharpenNoiseReduction?(): number;
+  smartSharpenEdgeMode?(): SmartSharpenSettings['edgeMode'];
+  smartSharpenPreserveDetails?(): SmartSharpenSettings['preserveDetails'];
+}
+
 // Main Smart Sharpen filter
-export const SmartSharpenFilter = function (this: Konva.Image, imageData: ImageData) {
+export const SmartSharpenFilter = function (this: SmartSharpenNode, imageData: ImageData) {
   const width = imageData.width;
   const height = imageData.height;
   const data = imageData.data;
 
   // Get settings from Konva node
-  const amount = this.smartSharpenAmount?.() || 1.0;
-  const radius = this.smartSharpenRadius?.() || 1.0;
-  const threshold = this.smartSharpenThreshold?.() || 10;
-  const noiseReduction = this.smartSharpenNoiseReduction?.() || 0.45;
-  const edgeMode = this.smartSharpenEdgeMode?.() || 'sobel';
-  const preserveDetails = this.smartSharpenPreserveDetails?.() || true;
+  const amount = this.smartSharpenAmount?.() ?? 1.0;
+  const radius = this.smartSharpenRadius?.() ?? 1.0;
+  const threshold = this.smartSharpenThreshold?.() ?? 10;
+  const noiseReduction = this.smartSharpenNoiseReduction?.() ?? 0.45;
+  const edgeMode = this.smartSharpenEdgeMode?.() ?? 'sobel';
+  const preserveDetails = this.smartSharpenPreserveDetails?.() ?? true;
+  if (amount <= 0 || radius <= 0) return;
+
   const noiseFactor = Math.pow(Math.max(0, 1 - noiseReduction), 4);
+  const workingData = noiseReduction > 0 ? reduceNoise(data, width, height, noiseReduction) : data;
 
-  // Create working copy
-  let workingData = new Uint8ClampedArray(data);
-
-  // Step 1: Apply noise reduction if requested
-  if (noiseReduction > 0) {
-    workingData = reduceNoise(workingData, width, height, noiseReduction);
-  }
-
-  // Step 2: Detect edges
-  let edges: Float32Array;
-  switch (edgeMode) {
-    case 'laplacian':
-      edges = detectEdgesLaplacian(workingData, width, height);
-      // Boost laplacian contrast to differentiate from sobel
-      for (let i = 0; i < edges.length; i++) edges[i] *= 8.0;
-      break;
-    case 'unsharp':
-      // For unsharp mask, we'll use a simple threshold
-      edges = new Float32Array(width * height);
-      edges.fill(1); // Apply sharpening everywhere for unsharp mask
-      break;
-    default: // sobel
-      edges = detectEdgesSobel(workingData, width, height);
-  }
-
-  // Step 3: Apply sharpening based on edge detection
   if (edgeMode === 'unsharp') {
     // Use traditional unsharp mask
     const amountEffective = Math.max(0, amount * (0.5 + 0.5 * noiseFactor));
@@ -277,7 +245,7 @@ export const SmartSharpenFilter = function (this: Konva.Image, imageData: ImageD
     data.set(sharpened);
   } else {
     // Apply selective sharpening based on edge map
-    const originalData = new Uint8ClampedArray(data);
+    const edges = detectEdges(workingData, width, height, edgeMode);
     const modeBoost = edgeMode === 'laplacian' ? 9.0 : 0.6;
     const amountEffective = Math.max(0, amount * modeBoost * (0.5 + 0.5 * noiseFactor));
     const sharpened = unsharpMask(workingData, width, height, radius, amountEffective);
@@ -314,8 +282,7 @@ export const SmartSharpenFilter = function (this: Konva.Image, imageData: ImageD
 
         const idx = i * 4;
         for (let c = 0; c < 3; c++) {
-          data[idx + c] =
-            originalData[idx + c] * (1 - blendFactor) + sharpened[idx + c] * blendFactor;
+          data[idx + c] = data[idx + c] * (1 - blendFactor) + sharpened[idx + c] * blendFactor;
         }
       }
     }
@@ -380,8 +347,8 @@ export const SmartSharpenPresets = {
 };
 
 // Register with Konva
-if (typeof window !== 'undefined' && window.Konva) {
-  Konva.Filters.SmartSharpen = SmartSharpenFilter;
+if (typeof window !== 'undefined' && 'Konva' in window) {
+  Object.assign(Konva.Filters, { SmartSharpen: SmartSharpenFilter satisfies Filter });
 }
 
 export default SmartSharpenFilter;

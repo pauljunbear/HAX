@@ -22,6 +22,8 @@ export const effectCategories: Record<string, EffectCategory> = {
       'colorTemperature',
       'dehaze',
       'relight',
+      'clarity',
+      'exposure',
     ],
   },
 
@@ -41,6 +43,8 @@ export const effectCategories: Record<string, EffectCategory> = {
       'unifiedVintage', // Sepia, Old Photo, Faded, Cross Process, Scratched, Polaroid
       'unifiedWarp', // Pixelate, Swirl, Kaleidoscope, Fisheye, Spherize, Wave, Shatter
       'unifiedMono', // Grayscale, B&W, Duotone, Gradient Map
+      'unifiedPrint', // Risograph, Newsprint, Linocut, Screen Print, Letterpress
+      'unifiedFilm', // Portra 400, Cinestill 800T, Kodak Gold, Fuji Pro 400H, Ilford HP5, Kodachrome
       'advancedDithering', // Floyd-Steinberg, Atkinson, Ordered, + Retro Palettes
     ],
   },
@@ -51,15 +55,7 @@ export const effectCategories: Record<string, EffectCategory> = {
   Stylize: {
     icon: '🖌️',
     description: 'Artistic painting and stylization',
-    effects: [
-      'watercolor',
-      'oilPainting',
-      'toon',
-      'posterEdges',
-      'cutout',
-      'stainedGlass',
-      'crystallize',
-    ],
+    effects: ['watercolor', 'oilPainting', 'toon', 'posterEdges', 'cutout', 'stainedGlass'],
   },
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -78,6 +74,10 @@ export const effectCategories: Record<string, EffectCategory> = {
       'heatmap',
       'thermalPalette',
       'holographicInterference',
+      'colorBalance',
+      'splitTone',
+      'hslSecondary',
+      'channelMixer',
     ],
   },
 
@@ -107,6 +107,9 @@ export const effectCategories: Record<string, EffectCategory> = {
     icon: '✨',
     description: 'Special effects and simulations',
     effects: [
+      'y2kChrome', // Metallic chrome, holographic rainbow, Y2K aesthetic
+      'brokenGlass', // Shattered glass overlay with displacement
+      'frostedGlass', // Textured frosted glass with blur and displacement
       'doubleExposure',
       'liquidMetal',
       'neuralDream',
@@ -120,6 +123,10 @@ export const effectCategories: Record<string, EffectCategory> = {
       'paperCutArt',
       'pixelExplosion',
       'temporalEcho',
+      'proMist',
+      'gradND',
+      'bleachBypass',
+      'surfaceBlur',
     ],
   },
 

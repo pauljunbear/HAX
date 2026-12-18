@@ -73,8 +73,6 @@ export function applySurfaceBlur(
   const radius = Math.max(0, Math.min(20, Math.floor(p.radius)));
   if (radius < 1 || width < 1 || height < 1) return; // nothing to gather
 
-  const n = width * height;
-
   // --- precompute the spatial Gaussian kernel (resolution of the gather) ---
   // σ_s = radius/2 → the kernel edge (d = radius) still carries e^-2 ≈ 0.135,
   // keeping the full radius meaningfully involved in the smoothing.
@@ -95,60 +93,56 @@ export function applySurfaceBlur(
   const rangeLUT = new Float32Array(256);
   for (let d = 0; d < 256; d++) rangeLUT[d] = Math.exp(-(d * d) * inv2sr);
 
-  // --- decode RGB to linear once (energy-correct averaging) + a display-luma plane
-  // for the range term. Reading from these planes keeps the tap loop branch-light. ---
+  // Stream only the rows in the current window. Clamp the horizontal
+  // borders while loading each row so the inner gather has no edge branches.
+  const stride = width + radius * 2;
+  const n = stride * ksize;
   const linR = new Float32Array(n);
   const linG = new Float32Array(n);
   const linB = new Float32Array(n);
-  const luma = new Float32Array(n); // display-space, 0..255
-  for (let i = 0; i < n; i++) {
-    const j = i * 4;
-    const r = data[j];
-    const g = data[j + 1];
-    const b = data[j + 2];
-    linR[i] = SRGB_TO_LINEAR[r];
-    linG[i] = SRGB_TO_LINEAR[g];
-    linB[i] = SRGB_TO_LINEAR[b];
-    luma[i] = displayLuma(r, g, b);
-  }
+  const luma = new Float32Array(n);
+  const rows = new Uint32Array(ksize);
+  let next = 0;
 
-  // --- the bilateral gather ---
   for (let y = 0; y < height; y++) {
+    while (next <= Math.min(height - 1, y + radius)) {
+      const row = next * width;
+      const base = (next % ksize) * stride;
+      for (let x = 0; x < stride; x++) {
+        const j = (row + Math.min(width - 1, Math.max(0, x - radius))) * 4;
+        const r = data[j],
+          g = data[j + 1],
+          b = data[j + 2];
+        linR[base + x] = SRGB_TO_LINEAR[r];
+        linG[base + x] = SRGB_TO_LINEAR[g];
+        linB[base + x] = SRGB_TO_LINEAR[b];
+        luma[base + x] = displayLuma(r, g, b);
+      }
+      next++;
+    }
+    for (let k = 0; k < ksize; k++) {
+      rows[k] = (Math.max(0, Math.min(height - 1, y + k - radius)) % ksize) * stride;
+    }
     for (let x = 0; x < width; x++) {
       const ci = y * width + x;
-      const Yc = luma[ci];
-
+      const Yc = luma[rows[radius] + x + radius];
       let accR = 0;
       let accG = 0;
       let accB = 0;
       let wsum = 0;
+      let tap = 0;
 
-      for (let dy = -radius; dy <= radius; dy++) {
-        let sy = y + dy;
-        if (sy < 0)
-          sy = 0; // clamp edges
-        else if (sy >= height) sy = height - 1;
-        const rowK = (dy + radius) * ksize + radius;
-        const rowI = sy * width;
-        for (let dx = -radius; dx <= radius; dx++) {
-          let sx = x + dx;
-          if (sx < 0) sx = 0;
-          else if (sx >= width) sx = width - 1;
-
-          const si = rowI + sx;
-          // |ΔY| → range weight (round + clamp the index into the LUT)
-          let d = luma[si] - Yc;
-          if (d < 0) d = -d;
-          const di = d >= 255 ? 255 : (d + 0.5) | 0;
-          const w = spatial[rowK + dx] * rangeLUT[di];
-
+      for (let k = 0; k < ksize; k++) {
+        const start = rows[k] + x;
+        for (let si = start; si < start + ksize; si++) {
+          const di = (Math.abs(luma[si] - Yc) + 0.5) | 0;
+          const w = spatial[tap++] * rangeLUT[di];
           accR += linR[si] * w;
           accG += linG[si] * w;
           accB += linB[si] * w;
           wsum += w;
         }
       }
-
       // wsum >= spatial(center)*range(0) = 1 > 0, so the divide is always safe.
       const inv = 1 / wsum;
       const j = ci * 4;

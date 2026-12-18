@@ -1,4 +1,4 @@
-import { PrefixRenderCache, applyLayer, filterThis } from '../LayerPipeline';
+import { PrefixRenderCache, applyLayer } from '../LayerPipeline';
 import type { PipelineImage, LayerSpec } from '../LayerPipeline';
 import { applyEffect } from '@/lib/effects';
 
@@ -96,5 +96,40 @@ describe('LayerPipeline correctness', () => {
     const b = img(24, 24, 90);
     cache.renderUncached(b, specs);
     expect(Array.from(a.data)).toEqual(Array.from(b.data));
+  });
+});
+
+describe('cache limits and layer alpha', () => {
+  test('still reuses the longest available prefix when early layers have been evicted', () => {
+    const specs = [L('a', 10), L('b', 20), L('c', 5), L('d', 3)];
+    const cache = new PrefixRenderCache(2);
+    expect(cache.render(img(8, 8), specs)).toBe(4);
+    expect(cache.render(img(8, 8), specs)).toBe(0);
+    const changed = img(8, 8);
+    expect(cache.render(changed, [...specs.slice(0, 3), L('e', 9)])).toBe(1);
+    expect(changed.data[0]).toBe(44);
+  });
+
+  test('a large frame cannot overrun the cache byte budget', () => {
+    const cache = new PrefixRenderCache(12, 256);
+    const specs = [L('a', 10), L('b', 20)];
+    cache.render(img(8, 8), specs);
+    expect(cache.size()).toBe(1);
+    const large = img(9, 8);
+    expect(cache.render(large, specs)).toBe(2);
+    expect(large.data[0]).toBe(30);
+    expect(cache.size()).toBe(1);
+    cache.clear();
+    expect(cache.size()).toBe(0);
+  });
+
+  test('zero opacity skips expensive work and fractional opacity also blends alpha', () => {
+    const filter = jest.fn((source: PipelineImage) => source.data.set([200, 100, 50, 1]));
+    const frame = img(1, 1);
+    applyLayer(frame, { sig: 'skip', params: {}, filter, opacity: 0 });
+    expect(filter).not.toHaveBeenCalled();
+    expect(Array.from(frame.data)).toEqual([0, 0, 0, 255]);
+    applyLayer(frame, { sig: 'mix', params: {}, filter, opacity: 0.5 });
+    expect(Array.from(frame.data)).toEqual([100, 50, 25, 128]);
   });
 });

@@ -10,7 +10,6 @@ declare module 'gif.js' {
 }
 
 // Jest DOM matchers global typing (fallback if not picked up)
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
 declare namespace jest {
   interface Matchers<R> {
     toBeInTheDocument(): R;

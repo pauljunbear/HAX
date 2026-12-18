@@ -24,4 +24,6 @@ Thumbs.db
 
 # Public assets
 public/effectsWorker.js
-public/*.wasm 
+public/*.wasm
+next-env.d.ts
+mcp/package-lock.json

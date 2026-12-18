@@ -1,3 +1,4 @@
+import type { Compositing } from '../effects/blend';
 /**
  * Smart Randomizer — mood-seeded constrained-stack composer.
  *
@@ -12,10 +13,11 @@ import { makeRng } from './seed';
 import { makePalette, type Palette } from './palette';
 import { EFFECT_META, RANDOMIZER_EFFECT_IDS, SLOT_ORDER, MOODS, type Slot } from './effectMeta';
 
-export interface RecipeLayer {
+export interface RecipeLayer extends Compositing {
   effectId: string;
   settings: Record<string, number>;
   opacity: number;
+  visible?: boolean;
   locked: boolean;
 }
 export interface Recipe {
@@ -57,6 +59,11 @@ export function compose(
   // later extra-grain texture. Seeded from locked layers too.
   const excludedIds = new Set<string>();
   for (const l of locked) (EFFECT_META[l.effectId]?.excl || []).forEach(e => excludedIds.add(e));
+  // A held texture can also rule out a grade that supplies its own grain.
+  const held = new Set(locked.map(l => l.effectId));
+  for (const id of RANDOMIZER_EFFECT_IDS) {
+    if (EFFECT_META[id].excl?.some(other => held.has(other))) excludedIds.add(id);
+  }
   const picks: Array<{ effectId: string; t: number; opacity: number; hero?: boolean }> = [];
 
   for (const slot of SLOT_ORDER) {
@@ -85,6 +92,15 @@ export function compose(
     (EFFECT_META[pick].excl || []).forEach(e => excludedIds.add(e));
   }
 
+  // The slot draws can all miss. Choose the strongest eligible mood preference
+  // in that case so a remix never accidentally clears the user's entire edit.
+  if (!picks.length) {
+    const id = RANDOMIZER_EFFECT_IDS.filter(
+      key => !lockedSlots.has(slotOf(key)) && !excludedIds.has(key)
+    ).sort((a, b) => (mood.prefer[b] || 0) - (mood.prefer[a] || 0))[0];
+    if (id) picks.push({ effectId: id, t: mood.mean, opacity: 1 });
+  }
+
   // Promote exactly one fresh layer to "hero" (one loud gesture + quiet support).
   if (picks.length) {
     const hero = picks[Math.floor(rng() * picks.length)];
@@ -108,5 +124,9 @@ export function compose(
   all.sort(
     (a, b) => SLOT_ORDER.indexOf(slotOf(a.effectId)) - SLOT_ORDER.indexOf(slotOf(b.effectId))
   );
-  return { layers: all, seed, moodId, palette };
+  // A user may have deliberately reordered their pinned layers. Keep that
+  // order as well as their settings when filling the fresh slots around them.
+  let heldIndex = 0;
+  const layers = all.map(layer => (layer.locked ? locked[heldIndex++] : layer));
+  return { layers, seed, moodId, palette };
 }

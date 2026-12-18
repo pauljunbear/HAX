@@ -1,6 +1,9 @@
-import { defineConfig } from 'cypress'
+import { randomUUID } from 'node:crypto';
+import { defineConfig } from 'cypress';
 
 export default defineConfig({
+  // A prior export must never count as proof if Cypress cannot clear the last run.
+  downloadsFolder: `cypress/downloads/${randomUUID()}`,
   e2e: {
     baseUrl: 'http://localhost:3000',
     supportFile: 'cypress/support/e2e.ts',
@@ -9,9 +12,6 @@ export default defineConfig({
     screenshotOnRunFailure: true,
     viewportWidth: 1280,
     viewportHeight: 720,
-    setupNodeEvents(on, config) {
-      // implement node event listeners here
-    },
   },
   component: {
     devServer: {
@@ -19,4 +19,4 @@ export default defineConfig({
       bundler: 'webpack',
     },
   },
-}) 
+});

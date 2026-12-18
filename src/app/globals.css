@@ -2,7 +2,6 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-@import '../styles/terminal-theme.css';
 
 /* ========================================
    UNIVERSAL STYLES (Both Themes)
@@ -10,8 +9,6 @@
 
 /* Universal Sidebar Panel - adapts to current theme */
 .sidebar-panel {
-  /* Light theme styles will be applied via html.theme-light */
-  /* Terminal theme styles will be applied via html.theme-terminal */
   flex-shrink: 0;
   overflow: hidden;
   transition: all 0.2s ease-in-out;
@@ -45,81 +42,17 @@
    LIGHT THEME STYLES
    ======================================== */
 
-html.theme-light .layout-bg {
-  background-color: #f0f2f5; /* A slightly cooler, more modern gray */
-}
-
 /* Base styles for panels are now in light-theme.css under .glass-panel-surface */
-html.theme-light .sidebar-panel,
-html.theme-light .canvas-area {
-  /* This ensures the components have a transparent base to show the layout-bg */
-  background-color: transparent;
-  border: none;
-  box-shadow: none;
-  border-radius: 0; /* Let the inner component handle radius */
-}
 
 /* --- The Final, Clean Panel Border Solution --- */
-html.theme-light .sidebar-panel.left-panel {
-  border-right: 1px solid #e5e7eb;
-}
-
-html.theme-light .sidebar-panel.right-panel {
-  border-left: 1px solid #e5e7eb;
-}
 /* ------------------------------------------- */
 
-/* ========================================
-   TERMINAL THEME STYLES  
-   ======================================== */
-
-html.theme-terminal .layout-bg {
-  background-color: #000000;
-}
-
-html.theme-terminal .sidebar-panel,
-html.theme-terminal .canvas-area {
-  background-color: #111111; /* Slightly off-black */
-  border-radius: 12px;
-  border: 1px solid #2a2a2a;
-  box-shadow: none; /* No shadow for terminal theme */
-}
-
 /* Ensure terminal panels are NEVER transparent */
-html.theme-terminal .sidebar-panel {
-  background-color: #000000 !important;
-}
-
-html.theme-terminal .sidebar-panel.left-panel {
-  border-right: 1px solid #1a1a1a;
-}
-
-html.theme-terminal .sidebar-panel.right-panel {
-  border-left: 1px solid #1a1a1a;
-}
 /* Ensure canvas is black */
-html.theme-terminal .canvas-area {
-  background-color: #000000 !important;
-}
 
 /* Remove all old/conflicting styles that caused the bugs */
 /* NUKING all of these legacy styles to prevent any further conflicts. */
-.canvas-bg,
-html.theme-light .effect-card,
-html.theme-light .effect-card:hover,
-html.theme-light .effect-category-button,
-html.theme-light .effect-category-button:hover,
-html.theme-light .effect-category-button:hover::before,
-html.theme-light .active-effect,
-html.theme-light .liquid-glass-button,
-html.theme-light .liquid-glass-button:hover,
-html.theme-light .liquid-glass-button:active,
-html.theme-light .liquid-glass-input,
-html.theme-light .liquid-glass-input:focus,
-html.theme-light .liquid-glass-slider,
-html.theme-light .liquid-glass-slider::-webkit-slider-thumb,
-html.theme-light .liquid-glass-slider::-webkit-slider-thumb:hover,
-html.theme-light .liquid-glass-slider::-webkit-slider-thumb:active {
+.canvas-bg {
   background: none !important;
   border: none !important;
   box-shadow: none !important;
@@ -543,53 +476,8 @@ body.mobile-menu-open {
   color: rgba(0, 0, 0, 0.7);
 }
 
-/* Terminal Theme Overrides for Effect Buttons */
-html.theme-terminal .effect-button-modern {
-  background: rgba(0, 20, 0, 0.5);
-  border: 1px solid rgba(0, 255, 0, 0.1);
-  color: rgba(0, 255, 0, 0.8);
-}
-
-html.theme-terminal .effect-button-modern:hover:not(.effect-button-active):not(:disabled) {
-  background: rgba(0, 30, 0, 0.7);
-  border-color: rgba(0, 255, 0, 0.3);
-  box-shadow: 0 0 12px rgba(0, 255, 0, 0.15);
-}
-
-html.theme-terminal .effect-button-active {
-  background: rgba(0, 255, 0, 0.2) !important;
-  border: 1px solid rgba(0, 255, 0, 0.5) !important;
-  color: #00ff00 !important;
-  box-shadow: 0 0 20px rgba(0, 255, 0, 0.3) !important;
-}
-
-html.theme-terminal .category-header {
-  background: rgba(0, 20, 0, 0.3);
-  border: 1px solid rgba(0, 255, 0, 0.1);
-  color: rgba(0, 255, 0, 0.9);
-}
-
-html.theme-terminal .category-header:hover {
-  background: rgba(0, 255, 0, 0.1);
-  border: none;
-}
-
-html.theme-terminal .view-mode-toggle {
-  background: rgba(0, 255, 0, 0.1);
-  color: rgba(0, 255, 0, 0.6);
-}
-
-html.theme-terminal .view-mode-toggle:hover {
-  background: rgba(0, 255, 0, 0.2);
-  color: rgba(0, 255, 0, 0.9);
-}
-
 /* Remove old janky hover styles */
 .effect-button:not(.active-effect):not(:disabled):hover {
-  /* Removed - using new modern styling */
-}
-
-html.theme-terminal .effect-button:not(.active-effect):not(:disabled):hover {
   /* Removed - using new modern styling */
 }
 
@@ -652,74 +540,9 @@ html.theme-terminal .effect-button:not(.active-effect):not(:disabled):hover {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 
-/* Terminal theme slider styling */
-html.theme-terminal .slider::-webkit-slider-thumb {
-  background: rgba(0, 255, 0, 0.9);
-  border: 2px solid rgba(0, 255, 0, 0.3);
-  box-shadow: 0 0 8px rgba(0, 255, 0, 0.3);
-}
-
-html.theme-terminal .slider::-moz-range-thumb {
-  background: rgba(0, 255, 0, 0.9);
-  border: 2px solid rgba(0, 255, 0, 0.3);
-}
-
-/* ========================================
-   TERMINAL THEME: CONTROLS PANEL OVERRIDE
-   ======================================== */
-
-html.theme-terminal .control-panel-title,
-html.theme-terminal .control-panel-label {
-  color: #d1d5db; /* gray-300 */
-}
-
-html.theme-terminal .control-panel-category {
-  color: #9ca3af; /* gray-400 */
-}
-
-html.theme-terminal .slider {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 6px;
-  border-radius: 6px;
-  outline: none;
-  opacity: 0.8;
-  transition: opacity 0.2s;
-  --thumb-color: #10b981; /* emerald-500 */
-  --thumb-shadow: 0 0 12px #10b981, 0 0 6px #10b981;
-}
-
-html.theme-terminal .slider:hover {
-  opacity: 1;
-}
-
-html.theme-terminal .slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 22px;
-  height: 22px;
-  background: var(--thumb-color);
-  border-radius: 50%;
-  border: 3px solid #000;
-  cursor: pointer;
-  box-shadow: var(--thumb-shadow);
-  transition: all 0.2s ease-in-out;
-}
-
-html.theme-terminal .slider::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
-}
-
 /* ========================================
    SEARCH INPUT OVERRIDE
    ======================================== */
-
-html.theme-terminal .search-input-container input {
-  background-color: #1a1a1a !important;
-  border: 1px solid #3a3a3a !important;
-  color: #a0a0a0 !important;
-  padding-left: 2.5rem !important; /* 40px */
-}
 
 @layer base {
   :root {
@@ -784,50 +607,4 @@ html.theme-terminal .search-input-container input {
   body {
     @apply bg-background text-foreground;
   }
-}
-
-/* STUDIO (new editor) — styled range slider: spark fill + ink thumb */
-input[type='range'].haxr {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 4px;
-  border-radius: 999px;
-  outline: none;
-  cursor: pointer;
-  background: linear-gradient(
-    to right,
-    #f53001 var(--pct, 40%),
-    rgba(236, 234, 227, 0.12) var(--pct, 40%)
-  );
-}
-input[type='range'].haxr::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #eceae3;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-  cursor: pointer;
-}
-input[type='range'].haxr::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border: 0;
-  border-radius: 50%;
-  background: #eceae3;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
-  cursor: pointer;
-}
-input[type='range'].haxr::-moz-range-track {
-  height: 4px;
-  border-radius: 999px;
-  background: transparent;
-}
-.studio-scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-}
-.studio-input::placeholder {
-  color: #8b8780;
 }

@@ -1,15 +1,7 @@
-// Import commands.js using ES2015 syntax:
-import './commands'
-
-// Alternatively you can use CommonJS syntax:
-// require('./commands')
+import type axe from 'axe-core';
 
 declare global {
-  namespace Cypress {
-    interface Chainable {
-      // Add custom commands here
-      checkA11y(): Chainable<void>
-      skipToContent(): Chainable<void>
-    }
+  interface Window {
+    axe: typeof axe;
   }
-} 
+}

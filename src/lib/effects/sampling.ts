@@ -43,7 +43,7 @@ export function sampleBilinear(
 
   for (let c = 0; c < 4; c++) {
     out[outOffset + c] =
-      data[i00 + c] * w00 + data[i10 + c] * w10 + data[i01 + c] * w01 + data[i11 + c] * w11 + 0.5;
+      data[i00 + c] * w00 + data[i10 + c] * w10 + data[i01 + c] * w01 + data[i11 + c] * w11;
   }
 }
 

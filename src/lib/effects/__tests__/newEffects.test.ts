@@ -8,80 +8,80 @@ class MockKonvaImage {
 
   // Orton Effect settings
   ortonIntensity() {
-    return this.settings.ortonIntensity || 0.7;
+    return this.settings.ortonIntensity ?? 0.7;
   }
   ortonBlurRadius() {
-    return this.settings.ortonBlurRadius || 15;
+    return this.settings.ortonBlurRadius ?? 15;
   }
   ortonContrast() {
-    return this.settings.ortonContrast || 1.3;
+    return this.settings.ortonContrast ?? 1.3;
   }
   ortonSaturation() {
-    return this.settings.ortonSaturation || 1.2;
+    return this.settings.ortonSaturation ?? 1.2;
   }
   ortonExposure() {
-    return this.settings.ortonExposure || 1.4;
+    return this.settings.ortonExposure ?? 1.4;
   }
   ortonBlend() {
-    return this.settings.ortonBlend || 0.6;
+    return this.settings.ortonBlend ?? 0.6;
   }
 
   // Light Leak settings
   lightLeakIntensity() {
-    return this.settings.lightLeakIntensity || 0.6;
+    return this.settings.lightLeakIntensity ?? 0.6;
   }
   lightLeakColorR() {
-    return this.settings.lightLeakColorR || 255;
+    return this.settings.lightLeakColorR ?? 255;
   }
   lightLeakColorG() {
-    return this.settings.lightLeakColorG || 200;
+    return this.settings.lightLeakColorG ?? 200;
   }
   lightLeakColorB() {
-    return this.settings.lightLeakColorB || 100;
+    return this.settings.lightLeakColorB ?? 100;
   }
   lightLeakPositionX() {
-    return this.settings.lightLeakPositionX || 0.8;
+    return this.settings.lightLeakPositionX ?? 0.8;
   }
   lightLeakPositionY() {
-    return this.settings.lightLeakPositionY || 0.2;
+    return this.settings.lightLeakPositionY ?? 0.2;
   }
   lightLeakSize() {
-    return this.settings.lightLeakSize || 0.4;
+    return this.settings.lightLeakSize ?? 0.4;
   }
   lightLeakSpread() {
-    return this.settings.lightLeakSpread || 0.6;
+    return this.settings.lightLeakSpread ?? 0.6;
   }
   lightLeakSoftness() {
-    return this.settings.lightLeakSoftness || 0.7;
+    return this.settings.lightLeakSoftness ?? 0.7;
   }
   lightLeakAngle() {
-    return this.settings.lightLeakAngle || Math.PI / 4;
+    return this.settings.lightLeakAngle ?? Math.PI / 4;
   }
   lightLeakOpacity() {
-    return this.settings.lightLeakOpacity || 0.8;
+    return this.settings.lightLeakOpacity ?? 0.8;
   }
   lightLeakBlendMode() {
-    return this.settings.lightLeakBlendMode || 'screen';
+    return this.settings.lightLeakBlendMode ?? 'screen';
   }
 
   // Smart Sharpen settings
   smartSharpenAmount() {
-    return this.settings.smartSharpenAmount || 1.0;
+    return this.settings.smartSharpenAmount ?? 1.0;
   }
   smartSharpenRadius() {
-    return this.settings.smartSharpenRadius || 1.0;
+    return this.settings.smartSharpenRadius ?? 1.0;
   }
   smartSharpenThreshold() {
-    return this.settings.smartSharpenThreshold || 10;
+    return this.settings.smartSharpenThreshold ?? 10;
   }
   smartSharpenNoiseReduction() {
-    return this.settings.smartSharpenNoiseReduction || 0.3;
+    return this.settings.smartSharpenNoiseReduction ?? 0.3;
   }
   smartSharpenEdgeMode() {
-    return this.settings.smartSharpenEdgeMode || 'sobel';
+    return this.settings.smartSharpenEdgeMode ?? 'sobel';
   }
   smartSharpenPreserveDetails() {
-    return this.settings.smartSharpenPreserveDetails || true;
+    return this.settings.smartSharpenPreserveDetails ?? true;
   }
 
   setSetting(key: string, value: any) {
@@ -223,6 +223,7 @@ describe('New Effects', () => {
     it('should respect color settings', () => {
       const imageData = createTestImageData();
       const mockImage = new MockKonvaImage();
+      const original = imageData.data.slice();
 
       // Set a specific color (pure red)
       mockImage.setSetting('lightLeakColorR', 255);
@@ -234,14 +235,49 @@ describe('New Effects', () => {
         LightLeakFilter.call(mockImage, imageData);
       }).not.toThrow();
 
-      // The effect should have been applied
-      expect(imageData.data).toBeDefined();
+      expect(imageData.data.some((value, i) => i % 4 === 0 && value > original[i])).toBe(true);
+      expect(imageData.data.every((value, i) => i % 4 === 0 || value === original[i])).toBe(true);
       expect(imageData.width).toBe(100);
       expect(imageData.height).toBe(100);
     });
   });
 
+  it('respects explicit zero strength on each legacy filter', () => {
+    const image = createTestImageData(20, 16);
+    const original = image.data.slice();
+    OrtonFilter.call({ ortonIntensity: () => 0 }, image);
+    expect(image.data).toEqual(original);
+    LightLeakFilter.call({ lightLeakOpacity: () => 0 }, image);
+    expect(image.data).toEqual(original);
+    SmartSharpenFilter.call({ smartSharpenAmount: () => 0 }, image);
+    expect(image.data).toEqual(original);
+  });
+
   describe('Smart Sharpen Effect', () => {
+    it.each(['sobel', 'laplacian'] as const)('%s sharpens the same edge on every row', mode => {
+      const image = new ImageData(16, 32);
+      const { data, width, height } = image;
+      for (let i = 0; i < width * height; i++) {
+        const gray = i % width < 8 ? 70 : 180;
+        data.set([gray, gray, gray, i % 256], i * 4);
+      }
+      const original = data.slice();
+      SmartSharpenFilter.call(
+        {
+          smartSharpenEdgeMode: () => mode,
+          smartSharpenRadius: () => 2,
+          smartSharpenNoiseReduction: () => 0,
+        },
+        image
+      );
+      for (let y = 0; y < height; y++) {
+        const edge = (y * width + 8) * 4;
+        expect(data[edge - 4]).toBeLessThan(70);
+        expect(data[edge]).toBeGreaterThan(180);
+      }
+      expect(data.every((value, i) => i % 4 !== 3 || value === original[i])).toBe(true);
+    });
+
     it('should apply smart sharpen effect without errors', () => {
       const imageData = createTestImageData();
       const originalData = new Uint8ClampedArray(imageData.data);
@@ -344,10 +380,7 @@ describe('New Effects', () => {
       expect(diff1).toBeGreaterThan(0);
       expect(diff2).toBeGreaterThan(0);
 
-      // Different noise reduction settings should produce results
-      // The actual difference may be small depending on the image content
-      expect(diff1).toBeDefined();
-      expect(diff2).toBeDefined();
+      expect(diff1).not.toBe(diff2);
     });
   });
 

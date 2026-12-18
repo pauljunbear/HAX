@@ -1,3 +1,6 @@
+import type { Compositing } from '../effects/blend';
+import { MIXES } from './mixes';
+import { FILM_STOCKS } from '../effects';
 /**
  * Curated "Looks" library — named, one-click, fully-editable recipes.
  *
@@ -12,7 +15,7 @@
  * a typo can never ship silently.
  */
 
-export interface LookLayer {
+export interface LookLayer extends Compositing {
   effectId: string;
   /** Subset of the effect's real settings (effectsConfig). Defaults fill the rest. */
   settings: Record<string, number>;
@@ -28,42 +31,8 @@ export interface Look {
   layers: LookLayer[];
 }
 
-/**
- * `unifiedFilm` preset indices = position in FILM_STOCKS (src/lib/effects.ts):
- * kodak-negative → kodak-slide → fuji → cinema → bw. Named here so the recipes
- * below read as stocks, not magic numbers. (Source order verified against
- * src/lib/effects/film/stocks/*.ts.)
- */
-const FILM = {
-  portra160: 0,
-  portra400: 1,
-  portra800: 2,
-  ektar100: 3,
-  gold200: 4,
-  kodachrome64: 5,
-  kodachrome25: 6,
-  kodachrome200: 7,
-  ektachrome100: 8,
-  ektachrome100vs: 9,
-  velvia50: 10,
-  velvia100: 11,
-  provia100f: 12,
-  astia100f: 13,
-  pro400h: 14,
-  superia400: 15,
-  cinestill800t: 16,
-  cinestill50d: 17,
-  vision3_250d: 18,
-  vision3_500t: 19,
-  crossProcess: 20,
-  trix400: 21,
-  hp5: 22,
-  fp4: 23,
-  tmax100: 24,
-  tmax400: 25,
-  acros100: 26,
-  delta3200: 27,
-} as const;
+// Use the renderer's order. A numeric copy silently selected Kodachrome 25 for 64.
+const FILM = Object.fromEntries(FILM_STOCKS.map((stock, index) => [stock.name, index]));
 
 /** unifiedVintage preset indices (effectsConfig.unifiedVintage.presetNames). */
 const VINTAGE = {
@@ -75,7 +44,7 @@ const VINTAGE = {
   polaroid: 5,
 } as const;
 
-export const LOOKS: Look[] = [
+export const BASE_LOOKS: Look[] = [
   {
     id: 'kodachrome-summer',
     name: 'Kodachrome Summer',
@@ -486,6 +455,7 @@ export const LOOKS: Look[] = [
   },
 ];
 
+export const LOOKS: Look[] = [...BASE_LOOKS, ...MIXES];
 export const LOOK_IDS: string[] = LOOKS.map(l => l.id);
 
 /** Looks grouped by tag (a Look appears under each of its tags). */
@@ -509,13 +479,10 @@ export function getLook(id: string): Look | undefined {
  * ({ effectId, settings, opacity, locked }) so a Look can be dropped onto the
  * existing layer stack. Pure — clones settings so callers can mutate freely.
  */
-export function lookToStackLayers(
-  look: Look
-): Array<{ effectId: string; settings: Record<string, number>; opacity: number; locked: boolean }> {
+export function lookToStackLayers(look: Look): Array<LookLayer & { locked: boolean }> {
   return look.layers.map(layer => ({
-    effectId: layer.effectId,
+    ...layer,
     settings: { ...layer.settings },
-    opacity: layer.opacity,
     locked: false,
   }));
 }

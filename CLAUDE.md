@@ -3,12 +3,16 @@
 > This file is the central knowledge base for Claude Code when working on imHAX.
 > Update this file whenever patterns, conventions, or architecture changes.
 
+## Studio revision, December 2026
+
+Start with the [current guide](README.md), [audit](docs/studio-audit.md), [plan](docs/studio-plan.md) and [verification map](.agents/skills/verify-imhax/features/README.md). Earlier implementation notes below describe the original build. The working stack is Next 16 with Webpack and React 19. Studio owns / and /studio, Classic owns /classic. Check the registry and generated catalog before adding effects. Keep the private gallery outside Git. The local MCP uses the same recipe parser and renderer. See mcp/README.md for its separate installation.
+
 ## Project Identity
 
 **Name:** imHAX (HAX - Real-time Image Effects)
 **Type:** Client-side image editing web application
 **Purpose:** Apply real-time artistic effects and filters to images
-**Status:** Production-ready, deployed on Vercel
+**Status:** Studio revision in local review. Hosted status is separate.
 
 ## Quick Start
 

@@ -52,7 +52,7 @@ describe('proMist diffusion', () => {
 
   it('never darkens any pixel (diffusion is additive light)', () => {
     const before = ramp(W, H);
-    const after = Uint8Array.from(before);
+    const after = Uint8ClampedArray.from(before);
     applyProMist(after, W, H, {}); // defaults
     for (let i = 0; i < before.length; i += 4) {
       expect(after[i]).toBeGreaterThanOrEqual(before[i]);

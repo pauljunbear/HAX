@@ -2,7 +2,7 @@
  * Pro-effect preview renderer (RENDER=1 guarded; not a unit test).
  *   RENDER=1 npx jest proPreview
  */
-import { createCanvas, loadImage, type CanvasRenderingContext2D as NodeCtx } from 'canvas';
+import { createCanvas, loadImage } from 'canvas';
 import * as fs from 'fs';
 import * as path from 'path';
 import { applyClarity } from '../pro/clarity';
@@ -16,10 +16,9 @@ import { applyChannelMixer } from '../pro/channelMixer';
 import { applyBleachBypass } from '../pro/bleachBypass';
 import { applySurfaceBlur } from '../pro/surfaceBlur';
 
+import { previewDirectory, previewSamples } from '../test-support/preview';
+
 const RUN = process.env.RENDER === '1';
-const REPO = path.resolve(__dirname, '../../../..');
-const OUT =
-  '/private/tmp/claude-501/-Users-paul/c8210d3d-5609-4ce7-adb2-65e6a1595eb4/scratchpad/film-preview';
 
 type Item = { label: string; fn: (d: Uint8ClampedArray, w: number, h: number) => void };
 const ITEMS: Item[] = [
@@ -63,23 +62,18 @@ const ITEMS: Item[] = [
   },
 ];
 
-const SAMPLES = [
-  'design-system/studio/samples/color.jpg',
-  'design-system/studio/samples/portrait.jpg',
-];
-
 (RUN ? describe : describe.skip)('pro effect preview render', () => {
   it('renders a pro-effect contact sheet', async () => {
-    fs.mkdirSync(OUT, { recursive: true });
+    const OUT = previewDirectory();
     const MAXW = 360;
-    for (const rel of SAMPLES) {
-      const img = await loadImage(path.join(REPO, rel));
+    for (const rel of previewSamples('color', 'portrait')) {
+      const img = await loadImage(rel);
       const scale = Math.min(1, MAXW / img.width);
       const w = Math.round(img.width * scale);
       const h = Math.round(img.height * scale);
       const base = createCanvas(w, h);
-      const bctx = base.getContext('2d') as unknown as NodeCtx;
-      bctx.drawImage(img as unknown as HTMLImageElement, 0, 0, w, h);
+      const bctx = base.getContext('2d');
+      bctx.drawImage(img, 0, 0, w, h);
       const baseData = bctx.getImageData(0, 0, w, h);
 
       const cols = 4;
@@ -89,7 +83,7 @@ const SAMPLES = [
       const cw = w + PAD;
       const ch = h + LABEL + PAD;
       const sheet = createCanvas(cols * cw + PAD, rows * ch + PAD);
-      const sctx = sheet.getContext('2d') as unknown as NodeCtx;
+      const sctx = sheet.getContext('2d');
       sctx.fillStyle = '#0b0b0c';
       sctx.fillRect(0, 0, sheet.width, sheet.height);
       sctx.font = '12px sans-serif';
@@ -103,16 +97,15 @@ const SAMPLES = [
         const cx = PAD + (i % cols) * cw;
         const cy = PAD + Math.floor(i / cols) * ch;
         const tmp = createCanvas(w, h);
-        const tctx = tmp.getContext('2d') as unknown as NodeCtx;
-        tctx.putImageData(out as unknown as import('canvas').ImageData, 0, 0);
-        sctx.drawImage(tmp as unknown as HTMLImageElement, cx, cy);
+        const tctx = tmp.getContext('2d');
+        tctx.putImageData(out, 0, 0);
+        sctx.drawImage(tmp, cx, cy);
         sctx.fillStyle = '#eceae3';
         sctx.fillText(item.label, cx + 2, cy + h + 2);
       });
 
       const name = path.basename(rel, path.extname(rel));
       fs.writeFileSync(path.join(OUT, `pro-${name}.png`), sheet.toBuffer('image/png'));
-      // eslint-disable-next-line no-console
       console.log('wrote', path.join(OUT, `pro-${name}.png`));
     }
     expect(ITEMS.length).toBe(11);

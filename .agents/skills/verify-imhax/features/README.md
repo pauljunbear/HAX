@@ -1,0 +1,8 @@
+# Verification map
+
+| Surface                              | Entry                                                   | Drive                                       |
+| ------------------------------------ | ------------------------------------------------------- | ------------------------------------------- |
+| Studio, Classic and optional studies | `/`, `/studio`, `/classic`, `/examples/` in review mode | [Edit and compare](studio.md)               |
+| Assistant and Origami                | Local standard input and output, Studio Loop            | [Render, trace and carry an edit](tools.md) |
+
+For each run keep a new evidence directory outside the checkout. Capture `git rev-parse HEAD`, `git status --short`, `.next/BUILD_ID` for production, versions and hashes of any changed test or external checker and source fixture. Keep test downloads unique. Cypress uses a per-run directory. Use the same app build for health, interaction and export.

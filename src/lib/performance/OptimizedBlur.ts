@@ -3,7 +3,6 @@
  *
  * Uses separable convolution (2D blur = horizontal 1D + vertical 1D)
  * This reduces complexity from O(n² × r²) to O(n² × 2r)
- * For a 50px radius: ~2500x operations → ~100x operations per pixel
  */
 
 import { getBufferPool } from './BufferPool';
@@ -49,6 +48,52 @@ function createGaussianKernel(radius: number, sigma?: number): Float32Array {
   kernelCache.set(key, kernel);
 
   return kernel;
+}
+
+// Single-channel Gaussian for sparse, linear-light bloom. A nonzero sample
+// contributes to a contiguous span of the output row. Traversing samples in
+// source order preserves the gather's accumulation order, including repeated
+// edge samples. Transposing the result keeps both passes contiguous on read.
+function spreadRows(
+  input: Float32Array,
+  output: Float32Array,
+  width: number,
+  height: number,
+  kernel: Float32Array,
+  divisor = 1
+) {
+  const radius = kernel.length >> 1;
+  const sum = new Float64Array(width);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    sum.fill(0);
+    for (let x = -radius; x < width + radius; x++) {
+      const value = input[row + Math.min(width - 1, Math.max(0, x))];
+      if (value === 0) continue;
+      const end = Math.min(width, x + radius + 1);
+      for (let dx = Math.max(0, x - radius); dx < end; dx++) {
+        sum[dx] += value * kernel[x - dx + radius];
+      }
+    }
+    for (let x = 0; x < width; x++) output[x * height + y] = sum[x] / divisor;
+  }
+}
+
+export function blurPlane(
+  input: Float32Array,
+  output: Float32Array,
+  scratch: Float32Array,
+  width: number,
+  height: number,
+  sigma: number
+) {
+  if (sigma <= 0.5) {
+    output.set(input);
+    return;
+  }
+  const kernel = createGaussianKernel(Math.ceil(sigma * 3), sigma);
+  spreadRows(input, scratch, width, height, kernel);
+  spreadRows(scratch, output, height, width, kernel);
 }
 
 /**
@@ -306,13 +351,10 @@ export function stackBlur(
   }
 }
 
-/**
- * Separable Gaussian blur over a Float32 RGBA buffer (in-place).
- * Used by the linear-light blur path; identical structure to the byte version
- * but keeps full precision so linear values aren't crushed into 8 bits.
- */
-export function separableGaussianBlurF32(
-  data: Float32Array,
+// Work a single channel at a time. A linear-light blur of a 12-megapixel
+// photo needs two scalar float planes rather than two float RGBA frames.
+function blurChannels(
+  data: Uint8ClampedArray | Float32Array,
   width: number,
   height: number,
   radius: number,
@@ -321,68 +363,47 @@ export function separableGaussianBlurF32(
   if (radius <= 0 || width === 0 || height === 0) return;
   const clampedRadius = Math.min(Math.max(1, Math.floor(radius)), 100);
   const kernel = createGaussianKernel(clampedRadius, sigma);
-  const k = kernel.length;
-  const half = k >> 1;
-  const temp = new Float32Array(data.length);
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let r = 0,
-        g = 0,
-        b = 0,
-        a = 0,
-        ws = 0;
-      for (let i = 0; i < k; i++) {
-        const sx = Math.min(width - 1, Math.max(0, x + i - half));
-        const idx = (y * width + sx) * 4;
-        const w = kernel[i];
-        r += data[idx] * w;
-        g += data[idx + 1] * w;
-        b += data[idx + 2] * w;
-        a += data[idx + 3] * w;
-        ws += w;
+  const weight = kernel.reduce((a, b) => a + b, 0);
+  const n = width * height;
+  const channel = new Float32Array(n);
+  const scratch = new Float32Array(n);
+  const encoded = data instanceof Uint8ClampedArray;
+  for (let c = 0; c < 4; c++) {
+    if (!encoded) {
+      for (let i = 0; i < n; i++) channel[i] = data[i * 4 + c];
+    } else if (c === 3) {
+      let opaque = true;
+      for (let i = 0; i < n; i++) {
+        const alpha = data[i * 4 + 3];
+        if (alpha !== 255) opaque = false;
+        channel[i] = alpha / 255;
       }
-      const o = (y * width + x) * 4;
-      temp[o] = r / ws;
-      temp[o + 1] = g / ws;
-      temp[o + 2] = b / ws;
-      temp[o + 3] = a / ws;
+      if (opaque) continue;
+    } else {
+      for (let i = 0; i < n; i++) channel[i] = SRGB_TO_LINEAR[data[i * 4 + c]];
     }
-  }
-
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let r = 0,
-        g = 0,
-        b = 0,
-        a = 0,
-        ws = 0;
-      for (let i = 0; i < k; i++) {
-        const sy = Math.min(height - 1, Math.max(0, y + i - half));
-        const idx = (sy * width + x) * 4;
-        const w = kernel[i];
-        r += temp[idx] * w;
-        g += temp[idx + 1] * w;
-        b += temp[idx + 2] * w;
-        a += temp[idx + 3] * w;
-        ws += w;
-      }
-      const o = (y * width + x) * 4;
-      data[o] = r / ws;
-      data[o + 1] = g / ws;
-      data[o + 2] = b / ws;
-      data[o + 3] = a / ws;
+    spreadRows(channel, scratch, width, height, kernel, weight);
+    spreadRows(scratch, channel, height, width, kernel, weight);
+    if (!encoded) {
+      for (let i = 0; i < n; i++) data[i * 4 + c] = channel[i];
+    } else if (c === 3) {
+      for (let i = 0; i < n; i++) data[i * 4 + 3] = Math.round(channel[i] * 255);
+    } else {
+      for (let i = 0; i < n; i++) data[i * 4 + c] = linearToSrgbByte(channel[i]);
     }
   }
 }
 
-/**
- * Gaussian blur performed in LINEAR light, in place on an sRGB byte buffer.
- * Decodes RGB to linear, blurs (energy-correct spreading), re-encodes. This is
- * the physically-correct way to spread light for bloom / glow / halation: a
- * gamma-space blur darkens bright spreads and produces muddy halos.
- * Allocates one transient Float32 buffer; freed on return.
- */
+export function separableGaussianBlurF32(
+  data: Float32Array,
+  width: number,
+  height: number,
+  radius: number,
+  sigma?: number
+): void {
+  blurChannels(data, width, height, radius, sigma);
+}
+
 export function gaussianBlurLinear(
   data: Uint8ClampedArray,
   width: number,
@@ -390,21 +411,7 @@ export function gaussianBlurLinear(
   radius: number,
   sigma?: number
 ): void {
-  if (radius <= 0 || width === 0 || height === 0) return;
-  const lin = new Float32Array(data.length);
-  for (let i = 0; i < data.length; i += 4) {
-    lin[i] = SRGB_TO_LINEAR[data[i]];
-    lin[i + 1] = SRGB_TO_LINEAR[data[i + 1]];
-    lin[i + 2] = SRGB_TO_LINEAR[data[i + 2]];
-    lin[i + 3] = data[i + 3] / 255;
-  }
-  separableGaussianBlurF32(lin, width, height, radius, sigma);
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = linearToSrgbByte(lin[i]);
-    data[i + 1] = linearToSrgbByte(lin[i + 1]);
-    data[i + 2] = linearToSrgbByte(lin[i + 2]);
-    data[i + 3] = Math.round(lin[i + 3] * 255);
-  }
+  blurChannels(data, width, height, radius, sigma);
 }
 
 /**

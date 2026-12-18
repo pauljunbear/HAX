@@ -1,4 +1,5 @@
 import Konva from 'konva';
+import type { Filter } from 'konva/lib/Node';
 
 /**
  * Light Leak Effect - Simulates light leaking into a camera
@@ -146,25 +147,42 @@ function generateNoise(width: number, height: number, scale: number): Float32Arr
   return noise;
 }
 
+interface LightLeakNode extends Partial<Konva.Node> {
+  lightLeakIntensity?(): number;
+  lightLeakColorR?(): number;
+  lightLeakColorG?(): number;
+  lightLeakColorB?(): number;
+  lightLeakPositionX?(): number;
+  lightLeakPositionY?(): number;
+  lightLeakSize?(): number;
+  lightLeakSpread?(): number;
+  lightLeakSoftness?(): number;
+  lightLeakAngle?(): number;
+  lightLeakOpacity?(): number;
+  lightLeakBlendMode?(): LightLeakSettings['blendMode'];
+}
+
 // Main Light Leak filter
-export const LightLeakFilter = function (this: Konva.Image, imageData: ImageData) {
+export const LightLeakFilter = function (this: LightLeakNode, imageData: ImageData) {
   const width = imageData.width;
   const height = imageData.height;
   const data = imageData.data;
 
   // Get settings from Konva node
-  const intensity = this.lightLeakIntensity?.() || 0.6;
-  const colorR = this.lightLeakColorR?.() || 255;
-  const colorG = this.lightLeakColorG?.() || 200;
-  const colorB = this.lightLeakColorB?.() || 100;
-  const positionX = this.lightLeakPositionX?.() || 0.8;
-  const positionY = this.lightLeakPositionY?.() || 0.2;
-  const size = this.lightLeakSize?.() || 0.4;
-  const spread = this.lightLeakSpread?.() || 0.6;
-  const softness = this.lightLeakSoftness?.() || 0.7;
-  const angle = this.lightLeakAngle?.() || Math.PI / 4;
-  const opacity = this.lightLeakOpacity?.() || 0.8;
-  const blendMode = this.lightLeakBlendMode?.() || 'screen';
+  const intensity = this.lightLeakIntensity?.() ?? 0.6;
+  const colorR = this.lightLeakColorR?.() ?? 255;
+  const colorG = this.lightLeakColorG?.() ?? 200;
+  const colorB = this.lightLeakColorB?.() ?? 100;
+  const positionX = this.lightLeakPositionX?.() ?? 0.8;
+  const positionY = this.lightLeakPositionY?.() ?? 0.2;
+  const size = this.lightLeakSize?.() ?? 0.4;
+  const spread = this.lightLeakSpread?.() ?? 0.6;
+  const softness = this.lightLeakSoftness?.() ?? 0.7;
+  const angle = this.lightLeakAngle?.() ?? Math.PI / 4;
+  const opacity = this.lightLeakOpacity?.() ?? 0.8;
+  const blendMode = this.lightLeakBlendMode?.() ?? 'screen';
+
+  if (intensity <= 0 || opacity <= 0) return;
 
   // Create gradients
   const radialGradient = createRadialGradient(width, height, positionX, positionY, size, softness);
@@ -268,8 +286,8 @@ export const LightLeakPresets = {
 };
 
 // Register with Konva
-if (typeof window !== 'undefined' && window.Konva) {
-  Konva.Filters.LightLeak = LightLeakFilter;
+if (typeof window !== 'undefined' && 'Konva' in window) {
+  Object.assign(Konva.Filters, { LightLeak: LightLeakFilter satisfies Filter });
 }
 
 export default LightLeakFilter;

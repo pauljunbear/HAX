@@ -51,7 +51,6 @@ interface ImageEditorProps {
 }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB in bytes
-const MAX_CACHE_ENTRIES = 50; // Reduced from 200 to prevent memory bloat
 
 const createTemporaryStage = (imageElement: DecodedImage): TemporaryStageResources => {
   const container = document.createElement('div');
@@ -89,150 +88,6 @@ const createTemporaryStage = (imageElement: DecodedImage): TemporaryStageResourc
   tempLayer.add(tempImageNode);
 
   return { container, tempStage, tempLayer, tempImageNode };
-};
-
-const cropCanvasToContent = (sourceCanvas: HTMLCanvasElement): HTMLCanvasElement => {
-  const width = sourceCanvas.width;
-  const height = sourceCanvas.height;
-
-  if (width === 0 || height === 0) {
-    return sourceCanvas;
-  }
-
-  const ctx = sourceCanvas.getContext('2d');
-  if (!ctx) {
-    return sourceCanvas;
-  }
-
-  const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
-
-  const collectBorderColors = () => {
-    const counts = new Map<string, number>();
-    const push = (x: number, y: number) => {
-      const index = (y * width + x) * 4;
-      const key = `${data[index]},${data[index + 1]},${data[index + 2]},${data[index + 3]}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    };
-
-    for (let x = 0; x < width; x++) {
-      push(x, 0);
-      push(x, height - 1);
-    }
-    for (let y = 0; y < height; y++) {
-      push(0, y);
-      push(width - 1, y);
-    }
-
-    let selectedKey = `${data[0]},${data[1]},${data[2]},${data[3]}`;
-    let maxCount = -1;
-    counts.forEach((count, key) => {
-      if (count > maxCount) {
-        selectedKey = key;
-        maxCount = count;
-      }
-    });
-
-    return selectedKey.split(',').map(Number) as [number, number, number, number];
-  };
-
-  const [bgR, bgG, bgB, bgA] = collectBorderColors();
-  const tolerance = 2;
-
-  const isDifferentFromBorder = (x: number, y: number): boolean => {
-    const index = (y * width + x) * 4;
-    const r = data[index];
-    const g = data[index + 1];
-    const b = data[index + 2];
-    const a = data[index + 3];
-
-    return (
-      Math.abs(r - bgR) > tolerance ||
-      Math.abs(g - bgG) > tolerance ||
-      Math.abs(b - bgB) > tolerance ||
-      Math.abs(a - bgA) > tolerance
-    );
-  };
-
-  let top = 0;
-  while (top < height) {
-    let rowHasContent = false;
-    for (let x = 0; x < width; x++) {
-      if (isDifferentFromBorder(x, top)) {
-        rowHasContent = true;
-        break;
-      }
-    }
-    if (rowHasContent) break;
-    top++;
-  }
-
-  let bottom = height - 1;
-  while (bottom >= top) {
-    let rowHasContent = false;
-    for (let x = 0; x < width; x++) {
-      if (isDifferentFromBorder(x, bottom)) {
-        rowHasContent = true;
-        break;
-      }
-    }
-    if (rowHasContent) break;
-    bottom--;
-  }
-
-  let left = 0;
-  while (left < width) {
-    let columnHasContent = false;
-    for (let y = top; y <= bottom; y++) {
-      if (isDifferentFromBorder(left, y)) {
-        columnHasContent = true;
-        break;
-      }
-    }
-    if (columnHasContent) break;
-    left++;
-  }
-
-  let right = width - 1;
-  while (right >= left) {
-    let columnHasContent = false;
-    for (let y = top; y <= bottom; y++) {
-      if (isDifferentFromBorder(right, y)) {
-        columnHasContent = true;
-        break;
-      }
-    }
-    if (columnHasContent) break;
-    right--;
-  }
-
-  if (left === 0 && right === width - 1 && top === 0 && bottom === height - 1) {
-    return sourceCanvas;
-  }
-
-  const croppedWidth = Math.max(1, right - left + 1);
-  const croppedHeight = Math.max(1, bottom - top + 1);
-
-  const croppedCanvas = document.createElement('canvas');
-  croppedCanvas.width = croppedWidth;
-  croppedCanvas.height = croppedHeight;
-  const croppedContext = croppedCanvas.getContext('2d');
-
-  if (croppedContext) {
-    croppedContext.drawImage(
-      sourceCanvas,
-      left,
-      top,
-      croppedWidth,
-      croppedHeight,
-      0,
-      0,
-      croppedWidth,
-      croppedHeight
-    );
-  }
-
-  return croppedCanvas;
 };
 
 const cleanupTemporaryStage = (resources: TemporaryStageResources | null | undefined) => {
@@ -274,7 +129,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
     // Prefix cache of cumulative processed buffers, so editing layer k reuses
     // the cached result of layers [0..k-1] instead of re-running the whole stack.
     const prefixCacheRef = useRef<PrefixRenderCache>(new PrefixRenderCache());
-    // Off-main-thread render (opt-in: localStorage 'hax:worker'='1'). Same pipeline
+    // Off-main-thread render (opt out with localStorage 'hax:worker'='0'). Same pipeline
     // as the main thread (byte-identical, verified at /devtest/worker), just run off
     // the UI thread so heavy stacks don't freeze it. Scratch canvases are reused.
     const workerClientRef = useRef<RenderWorkerClient | null>(null);
@@ -308,14 +163,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
 
           // Resolve the stack into LayerSpecs via the SHARED renderStack module
           // (the same one the render worker uses, so main == worker byte-for-byte).
-          // effectCacheRef memoizes the built closures across renders; buildSpecs
-          // only inserts, so bound it here.
           const specs = await buildSpecs(effectLayers, effectCacheRef.current);
-          while (effectCacheRef.current.size > MAX_CACHE_ENTRIES) {
-            const firstKey = effectCacheRef.current.keys().next().value;
-            if (!firstKey) break;
-            effectCacheRef.current.delete(firstKey);
-          }
 
           if (specs.length === 0) {
             konvaNode.filters([]);
@@ -335,7 +183,12 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
             specs.length > 0 &&
             // opacity<1 needs the CPU blend path; only go GPU when every layer is full-opacity
             specs.every(
-              s => !!s.effectId && isGpuSupportedEffect(s.effectId) && (s.opacity ?? 1) === 1
+              s =>
+                !!s.effectId &&
+                isGpuSupportedEffect(s.effectId) &&
+                (s.opacity ?? 1) === 1 &&
+                !s.blend &&
+                !s.tone
             );
           const composite = (imageData: ImageData) => {
             if (allGpu) {
@@ -407,11 +260,6 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
               ? Math.max(0.01, Math.min(1, quality / 100))
               : JPEG_EXPORT_QUALITY
             : undefined;
-        if (!image) {
-          console.error('Base image unavailable for export');
-          return;
-        }
-
         let exportResources: TemporaryStageResources | null = null;
 
         try {
@@ -424,8 +272,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           await applyEffectsToNode(exportResources.tempImageNode, 1);
           exportResources.tempLayer.draw();
 
-          const offscreenCanvas = exportResources.tempStage.toCanvas();
-          const targetCanvas = cropCanvasToContent(offscreenCanvas);
+          const targetCanvas = exportResources.tempStage.toCanvas();
 
           // toBlob over toDataURL: same encoder + identical pixels, no synchronous
           // base64 inflation of a multi-MB string on the main thread.
@@ -632,6 +479,8 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
             effectId: l.effectId,
             settings: (l.settings || {}) as Record<string, number>,
             opacity: l.opacity ?? 1,
+            tone: l.tone,
+            blend: l.blend,
             visible: true,
           }));
           const res = await client.render(layers);
@@ -650,6 +499,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
           setError(null);
           return true;
         } catch (err) {
+          if (epoch !== versionRef.current) return true;
           console.warn('worker render failed; falling back to main thread', err);
           try {
             if (konvaNode.image() !== image) {
@@ -676,7 +526,10 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
 
       // Discrete (add/remove/toggle/reorder/Look/compare) vs slider drag of one layer.
       const struct = (effectLayers || [])
-        .map(l => `${l.id}:${l.effectId}:${l.visible === false ? 0 : 1}:${l.opacity ?? 1}`)
+        .map(
+          l =>
+            `${l.id}:${l.effectId}:${l.visible === false ? 0 : 1}:${l.opacity ?? 1}:${l.blend ?? ''}:${l.tone ?? ''}`
+        )
         .join('|');
       const discrete = struct !== prevStructRef.current;
       prevStructRef.current = struct;
@@ -687,7 +540,7 @@ const ImageEditor = forwardRef<ImageEditorHandle, ImageEditorProps>(
         if (myVersion !== versionRef.current) return; // superseded
         if (workerEnabled()) {
           const handled = await applyEffectsViaWorker(node, ratio, myVersion);
-          if (handled) return;
+          if (handled || myVersion !== versionRef.current) return;
         }
         await applyEffectsToNode(node, ratio);
       };

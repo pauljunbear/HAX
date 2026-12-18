@@ -5,11 +5,6 @@ import StudioApp from './StudioApp';
 
 // This test exercises the actual layer controls and state. The raster output is
 // checked separately in a browser with the shipped image and Canvas renderer.
-jest.mock('@/components/ImageEditor', () => {
-  const { forwardRef } = jest.requireActual('react');
-  return { __esModule: true, default: forwardRef(() => null) };
-});
-
 describe('Studio property reset', () => {
   beforeEach(() => {
     useAppStore.setState({ selectedImage: '/studio-sample.jpg' });
@@ -87,5 +82,21 @@ describe('Studio property reset', () => {
     await user.click(screen.getByRole('button', { name: 'Reset Number of Points to 100' }));
     expect(points).toHaveValue('100');
     expect(points).toHaveAttribute('aria-valuetext', '100');
+  });
+
+  it('explains a mode-specific control and preserves it through a mode change', async () => {
+    const user = userEvent.setup();
+    render(<StudioApp />);
+    await user.click(screen.getByRole('button', { name: 'Dithering' }));
+    const algo = screen.getByRole('combobox', { name: 'Algorithm menu' });
+    expect(screen.queryByRole('slider', { name: 'Pattern Scale' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Try Ordered/)).toBeVisible();
+    await user.selectOptions(algo, '2');
+    fireEvent.change(screen.getByRole('slider', { name: 'Pattern Scale' }), {
+      target: { value: '4' },
+    });
+    await user.selectOptions(algo, '0');
+    await user.selectOptions(algo, '2');
+    expect(screen.getByRole('slider', { name: 'Pattern Scale' })).toHaveValue('4');
   });
 });

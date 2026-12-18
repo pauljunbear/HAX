@@ -32,3 +32,14 @@ describe('BufferPool clear semantics', () => {
     expect(Array.from(got)).toEqual(Array.from(src)); // overwritten, no stale 255s
   });
 });
+
+test('a worker retains at most its byte budget across many image dimensions', () => {
+  const pool = new BufferPool(100);
+  for (let size = 1; size < 500; size++) pool.release(new Uint8ClampedArray(size));
+  expect(pool.getStats().totalMemory).toBeLessThanOrEqual(100);
+  const last = pool.acquire(100);
+  expect(pool.getStats().totalMemory).toBe(0);
+  pool.release(last);
+  pool.clear();
+  expect(pool.getStats().totalMemory).toBe(0);
+});

@@ -1,12 +1,12 @@
 {
-  "name": "HAX - Real-time Image Effects",
-  "short_name": "HAX",
-  "description": "A React-based image editing app with real-time artistic effects",
+  "name": "imHAX Studio",
+  "short_name": "imHAX",
+  "description": "Mix filters, inspect layers and export an editable recipe.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#007aff",
-  "orientation": "portrait-primary",
+  "background_color": "#0c0c0d",
+  "theme_color": "#0c0c0d",
+  "orientation": "any",
   "scope": "/",
   "lang": "en",
   "categories": ["photo", "graphics", "productivity"]

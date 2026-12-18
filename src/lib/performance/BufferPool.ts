@@ -13,7 +13,10 @@ interface PooledBuffer {
 export class BufferPool {
   private pools = new Map<number, PooledBuffer[]>();
   private maxPoolSize = 4; // Max buffers per size
-  private maxIdleTime = 30000; // 30 seconds before cleanup
+  private maxIdleTime = 30000;
+  private retainedBytes = 0;
+
+  constructor(private readonly maxBytes = 64 * 1024 * 1024) {}
 
   /**
    * Acquire a buffer of the specified size
@@ -24,6 +27,8 @@ export class BufferPool {
 
     if (pool && pool.length > 0) {
       const pooledBuffer = pool.pop()!;
+      this.retainedBytes -= size;
+      if (!pool.length) this.pools.delete(size);
       // Zero only when the caller will read before fully writing. Callers that
       // overwrite every element first (blur temp buffers, acquireFrom) pass
       // clear:false to skip an O(n) fill of up to ~48MB per 4000x3000 frame.
@@ -41,20 +46,25 @@ export class BufferPool {
   release(buffer: Uint8ClampedArray): void {
     const size = buffer.length;
 
+    if (!size || size > this.maxBytes || (this.pools.get(size)?.length ?? 0) >= this.maxPoolSize)
+      return;
+    // Workers have no window cleanup timer. Bound retained memory across sizes,
+    // including a long series of resizes where no two buffers have the same size.
+    while (this.retainedBytes + size > this.maxBytes) {
+      const oldest = this.pools.keys().next().value;
+      if (oldest === undefined) break;
+      this.retainedBytes -= oldest * this.pools.get(oldest)!.length;
+      this.pools.delete(oldest);
+    }
+
     if (!this.pools.has(size)) {
       this.pools.set(size, []);
     }
 
     const pool = this.pools.get(size)!;
 
-    // Only keep up to maxPoolSize buffers per size
-    if (pool.length < this.maxPoolSize) {
-      pool.push({
-        buffer,
-        lastUsed: Date.now(),
-      });
-    }
-    // Otherwise, let garbage collector handle it
+    pool.push({ buffer, lastUsed: Date.now() });
+    this.retainedBytes += size;
   }
 
   /**
@@ -76,6 +86,7 @@ export class BufferPool {
     for (const [size, pool] of this.pools.entries()) {
       const filtered = pool.filter(pb => now - pb.lastUsed < this.maxIdleTime);
 
+      this.retainedBytes -= size * (pool.length - filtered.length);
       if (filtered.length === 0) {
         this.pools.delete(size);
       } else {
@@ -89,6 +100,7 @@ export class BufferPool {
    */
   clear(): void {
     this.pools.clear();
+    this.retainedBytes = 0;
   }
 
   /**

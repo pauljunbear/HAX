@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "lib": ["es2020", "dom"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "types": ["cypress", "node"],
+    "skipLibCheck": true
+  },
+  "include": ["e2e/*.ts", "support/*.ts"]
+}

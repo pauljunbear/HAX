@@ -41,7 +41,8 @@
  * No randomness is used, so the live preview is byte-identical to the export.
  */
 
-import { SRGB_TO_LINEAR, linearToSrgbByte } from '../color-space';
+import { SRGB_TO_LINEAR } from '../color-space';
+import { screenDiffusion, smoothstep } from '../glow';
 
 export interface ProMistParams {
   /** Overall diffusion strength (0..100). Scales the screened-back glow. */
@@ -70,63 +71,6 @@ const TIGHT_RATIO = 0.35; // tight bloom sigma = wide sigma * this
 const W_TIGHT = 0.6; // weight of the tight bloom in the summed glow
 const W_WIDE = 1.0; // weight of the wide veil in the summed glow
 
-function smoothstep(a: number, b: number, x: number): number {
-  if (b <= a) return x >= b ? 1 : 0;
-  let t = (x - a) / (b - a);
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Separable Gaussian blur of a single-channel Float32 plane, edges clamped.
- * Operates in linear light (caller passes linear values), which is the
- * physically correct space to spread light energy.
- */
-function blurPlane(src: Float32Array, width: number, height: number, sigma: number): Float32Array {
-  if (sigma <= SIGMA_BASE) return Float32Array.from(src);
-  const radius = Math.max(1, Math.ceil(sigma * 3));
-  const kernel = new Float32Array(radius * 2 + 1);
-  const inv2s2 = 1 / (2 * sigma * sigma);
-  let sum = 0;
-  for (let k = -radius; k <= radius; k++) {
-    const v = Math.exp(-(k * k) * inv2s2);
-    kernel[k + radius] = v;
-    sum += v;
-  }
-  for (let k = 0; k < kernel.length; k++) kernel[k] /= sum;
-
-  const tmp = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    for (let x = 0; x < width; x++) {
-      let acc = 0;
-      for (let k = -radius; k <= radius; k++) {
-        let sx = x + k;
-        if (sx < 0) sx = 0;
-        else if (sx >= width) sx = width - 1;
-        acc += src[row + sx] * kernel[k + radius];
-      }
-      tmp[row + x] = acc;
-    }
-  }
-
-  const out = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      let acc = 0;
-      for (let k = -radius; k <= radius; k++) {
-        let sy = y + k;
-        if (sy < 0) sy = 0;
-        else if (sy >= height) sy = height - 1;
-        acc += tmp[sy * width + x] * kernel[k + radius];
-      }
-      out[y * width + x] = acc;
-    }
-  }
-  return out;
-}
-
 /**
  * Apply Pro-Mist / Black-Mist diffusion in place. `data` is RGBA bytes
  * (display sRGB). Mutates `data`; alpha is left untouched.
@@ -153,10 +97,7 @@ export function applyProMist(
   const sigmaTight = Math.max(SIGMA_BASE, sigmaWide * TIGHT_RATIO);
 
   const n = width * height;
-  const baseR = new Float32Array(n);
-  const baseG = new Float32Array(n);
-  const baseB = new Float32Array(n);
-  const baseY = new Float32Array(n);
+  const wideGate = new Float64Array(n);
   const srcR = new Float32Array(n);
   const srcG = new Float32Array(n);
   const srcB = new Float32Array(n);
@@ -168,11 +109,9 @@ export function applyProMist(
     const lr = SRGB_TO_LINEAR[data[j]];
     const lg = SRGB_TO_LINEAR[data[j + 1]];
     const lb = SRGB_TO_LINEAR[data[j + 2]];
-    baseR[i] = lr;
-    baseG[i] = lg;
-    baseB[i] = lb;
     const Y = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
-    baseY[i] = Y;
+    const lit = smoothstep(0, T > 0 ? T : 1e-4, Math.fround(Y));
+    wideGate[i] = lit + (1 - retention) * (1 - lit);
     const m = smoothstep(T, T + knee, Y);
     if (m > 0) {
       // Highlight source keeps the pixel's own colour, scaled by the mask.
@@ -182,39 +121,14 @@ export function applyProMist(
     }
   }
 
-  const tR = blurPlane(srcR, width, height, sigmaTight);
-  const tG = blurPlane(srcG, width, height, sigmaTight);
-  const tB = blurPlane(srcB, width, height, sigmaTight);
-  const wR = blurPlane(srcR, width, height, sigmaWide);
-  const wG = blurPlane(srcG, width, height, sigmaWide);
-  const wB = blurPlane(srcB, width, height, sigmaWide);
-
-  for (let i = 0; i < n; i++) {
-    // How "lit" the underlying pixel is: 1 in highlights, 0 in deep shadow.
-    const lit = smoothstep(0, T > 0 ? T : 1e-4, baseY[i]);
-    // Black retention gates only the WIDE veil in the shadows.
-    const gate = lit + (1 - retention) * (1 - lit);
-
-    let gr = I * (W_TIGHT * tR[i] + W_WIDE * wR[i] * gate);
-    let gg = I * (W_TIGHT * tG[i] + W_WIDE * wG[i] * gate);
-    let gb = I * (W_TIGHT * tB[i] + W_WIDE * wB[i] * gate);
-    if (gr > 1) gr = 1;
-    else if (gr < 0) gr = 0;
-    if (gg > 1) gg = 1;
-    else if (gg < 0) gg = 0;
-    if (gb > 1) gb = 1;
-    else if (gb < 0) gb = 0;
-
-    // Screen the glow over the base, in linear light.
-    const outR = 1 - (1 - baseR[i]) * (1 - gr);
-    const outG = 1 - (1 - baseG[i]) * (1 - gg);
-    const outB = 1 - (1 - baseB[i]) * (1 - gb);
-
-    const j = i * 4;
-    data[j] = linearToSrgbByte(outR);
-    data[j + 1] = linearToSrgbByte(outG);
-    data[j + 2] = linearToSrgbByte(outB);
-  }
+  screenDiffusion(data, width, height, [srcR, srcG, srcB], {
+    tightSigma: sigmaTight,
+    wideSigma: sigmaWide,
+    tightWeight: W_TIGHT,
+    wideWeight: W_WIDE,
+    intensity: I,
+    wideGate,
+  });
 }
 
 /** HAX effect descriptor. settings[].id matches ProMistParams; defaults match PROMIST_DEFAULTS. */

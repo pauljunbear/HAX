@@ -1,17 +1,17 @@
-/**
- * Determinism gate: the render worker must be byte-identical to the main thread.
- * Drives /devtest/worker (which renders the same stack both ways and diffs bytes)
- * and asserts PASS. Cypress waits for the async worker round-trip to settle.
- */
-describe('render worker determinism', () => {
-  it('worker output is byte-identical to the main thread', () => {
+describe('Render worker determinism', () => {
+  it('renders all four layers and matches the main thread on every byte', () => {
     cy.visit('/devtest/worker');
     cy.get('[data-testid="report"]', { timeout: 45000 })
       .should('not.contain', 'running')
-      .then($el => {
-        // surface the full report in the Cypress log for diagnosis
-        // eslint-disable-next-line no-console
-        cy.log($el.text());
+      .then($report => {
+        const report = JSON.parse($report.text());
+        expect(report.status, $report.text()).to.match(/^PASS/);
+        expect(report.workerRecomputed).to.equal(4);
+        const [width, height] = report.dims.split('x').map(Number);
+        expect(report.totalBytes).to.be.greaterThan(0);
+        expect(report.totalBytes).to.equal(width * height * 4);
+        expect(report.maxDiff).to.equal(0);
+        expect(report.diffCount).to.equal(0);
       });
     cy.get('[data-testid="status"]').should('contain', 'PASS');
   });

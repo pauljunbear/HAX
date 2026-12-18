@@ -13,7 +13,7 @@ export interface EffectSetting {
   max: number;
   defaultValue: number;
   step: number;
-  type?: string;
+  group?: string;
   description?: string; // Tooltip text explaining the setting
 }
 
@@ -21,7 +21,7 @@ export interface EffectSetting {
 export interface EffectConfig {
   label: string;
   category: string;
-  description?: string;
+  presetNames?: string[];
   settings?: EffectSetting[];
 }
 
@@ -37,11 +37,6 @@ export type KonvaFilterFunction = (imageData: KonvaImageData) => void;
 
 // Filter parameters
 export type FilterParams = Record<string, unknown>;
-
-// Konva module type
-export type KonvaModule = typeof import('konva') & {
-  Filters: Record<string, KonvaFilterFunction>;
-};
 
 // Effect category definition
 export interface EffectCategory {

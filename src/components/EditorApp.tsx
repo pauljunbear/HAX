@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import Head from 'next/head';
 import { useAppStore } from '@/lib/store';
+import { getEffectPreviewCache } from '@/lib/performance/EffectPreviewCache';
 import ImageEditor from '@/components/ImageEditor';
 import IntroScreen from '@/components/IntroScreen';
 import { motion } from 'framer-motion';
@@ -10,7 +11,6 @@ import { motion } from 'framer-motion';
 // Import new components
 import AppleStyleLayout from '@/components/AppleStyleLayout';
 import RandomizerBar from '@/components/RandomizerBar';
-import useHistory from '@/hooks/useHistory';
 import useEffectLayers from '@/hooks/useEffectLayers';
 import type { EffectLayer } from '@/hooks/useEffectLayers';
 import type { ImageEditorHandle } from './ImageEditor';
@@ -24,18 +24,15 @@ export default function EditorApp() {
   const selectedImage = useAppStore(state => state.selectedImage);
   const setSelectedImage = useAppStore(state => state.setSelectedImage);
 
-  // This prevents the intro screen from flashing on page load if an image is already selected
-  const [isReady, setIsReady] = useState(false);
+  useEffect(() => {
+    const previews = getEffectPreviewCache();
+    return () => previews.clearCache();
+  }, [selectedImage]);
 
+  const [capturedEffectedUrl, setCapturedEffectedUrl] = useState<string | null>(null);
   const [imageLoading, setImageLoading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const imageEditorRef = useRef<ImageEditorHandle | null>(null);
-
-  // Initialize history with empty state
-  const { clearHistory } = useHistory({
-    activeEffect: null,
-    effectSettings: {},
-  });
 
   // Initialize effect layers
   const {
@@ -82,6 +79,9 @@ export default function EditorApp() {
           effectId: l.effectId,
           settings: l.settings,
           opacity: l.opacity,
+          tone: l.tone,
+          blend: l.blend,
+          visible: l.visible,
           locked: true,
         })),
     [effectLayers]
@@ -133,9 +133,7 @@ export default function EditorApp() {
     [effectLayers.length, seed, moodId, lockedRecipe, setStack]
   );
 
-  // keep latest reroll for the keydown effect so it doesn't re-subscribe per change
-  const rerollRef = useRef(handleReroll);
-  rerollRef.current = handleReroll;
+  const rerollFromKeyboard = useEffectEvent(handleReroll);
 
   // SPACEBAR = roll; Cmd/Ctrl+Z = undo. Scoped so it never fires while typing or
   // when an interactive element is focused — avoids the destructive accidental-
@@ -144,6 +142,12 @@ export default function EditorApp() {
     if (!selectedImage) return;
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        const field = document.activeElement;
+        if (
+          field instanceof HTMLElement &&
+          (field.isContentEditable || field.matches('textarea,select,input:not([type="range"])'))
+        )
+          return;
         const prev = undoStackRef.current.pop();
         if (prev) {
           e.preventDefault();
@@ -161,15 +165,11 @@ export default function EditorApp() {
         return;
       }
       e.preventDefault();
-      rerollRef.current();
+      rerollFromKeyboard();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selectedImage, setStack]);
-
-  useEffect(() => {
-    setIsReady(true);
-  }, []);
 
   const handleImageUpload = useCallback(
     (file: File) => {
@@ -177,9 +177,10 @@ export default function EditorApp() {
       setImageError(null);
       setImageLoading(true);
 
-      // Reset active effect and clear history when a new image is uploaded
-      clearHistory({ activeEffect: null, effectSettings: {} });
       clearEffectLayers();
+      setCapturedEffectedUrl(null);
+      undoStackRef.current = [];
+      setSeed('');
 
       const reader = new FileReader();
       reader.onload = e => {
@@ -217,7 +218,7 @@ export default function EditorApp() {
 
       reader.readAsDataURL(file);
     },
-    [clearHistory, clearEffectLayers, setSelectedImage]
+    [clearEffectLayers, setSelectedImage]
   );
 
   const handleImageSelect = useCallback(() => {
@@ -356,23 +357,19 @@ export default function EditorApp() {
     []
   );
 
-  // ---- Before/after compare ----
-  const [showBeforeAfter, setShowBeforeAfter] = useState(false);
-  const [capturedEffectedUrl, setCapturedEffectedUrl] = useState<string | null>(null);
-
+  const showBeforeAfter = capturedEffectedUrl !== null;
   const handleToggleBeforeAfter = useCallback(() => {
-    setShowBeforeAfter(prev => {
-      const next = !prev;
-      if (next) {
-        // Capture the current effected canvas at toggle time (accept ~1 frame lag).
-        const url =
-          imageEditorRef.current?.getStage()?.toDataURL({ mimeType: 'image/png', pixelRatio: 1 }) ??
-          null;
-        setCapturedEffectedUrl(url);
-      }
-      return next;
-    });
-  }, []);
+    if (showBeforeAfter) {
+      setCapturedEffectedUrl(null);
+      return;
+    }
+    // The stage includes letterboxing. Both sides of the divider need the photo alone.
+    const photo = imageEditorRef.current?.getStage()?.findOne('Image');
+    if (photo) {
+      const bounds = photo.getClientRect();
+      setCapturedEffectedUrl(photo.toDataURL({ ...bounds, mimeType: 'image/png', pixelRatio: 1 }));
+    }
+  }, [showBeforeAfter]);
 
   // ---- Keyboard shortcuts (Ctrl/Cmd + …). Undo (Cmd+Z) + reroll (Space) stay
   // in the scoped manual listener above; everything safe-to-fire lives here. ----
@@ -405,10 +402,6 @@ export default function EditorApp() {
     ]
   );
   useKeyboardShortcuts({ shortcuts, enabled: !!selectedImage });
-
-  if (!isReady) {
-    return null; // Or a very minimal loader
-  }
 
   return (
     <>

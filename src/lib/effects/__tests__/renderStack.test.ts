@@ -1,19 +1,7 @@
-/**
- * Determinism + correctness gate for the shared renderStack module — the ONE
- * pipeline both the main thread and the render worker call. If these pass, a
- * worker that imports the same module produces byte-identical pixels.
- *
- * Stack is deliberately deterministic: unifiedFilm (seeded grain via
- * settings.seed), contrast (Konva built-in, no RNG), proMist (pure pro effect).
- * `noise`/`fractalNoise`-via-Konva are intentionally excluded — Konva's Noise
- * reads Math.random at apply time, so it is non-deterministic by design.
- */
-
 import { buildSpecs, renderStackInto } from '../renderStack';
 import type { SerializableLayer } from '../renderStack';
 import { PrefixRenderCache, applyLayer } from '../../performance/LayerPipeline';
 import type { PipelineImage } from '../../performance/LayerPipeline';
-import { mulberry32 } from '../color-space';
 
 function makeImage(w = 24, h = 24): PipelineImage {
   const data = new Uint8ClampedArray(w * h * 4);
@@ -31,26 +19,16 @@ function makeImage(w = 24, h = 24): PipelineImage {
 
 const STACK: SerializableLayer[] = [
   { effectId: 'unifiedFilm', settings: { seed: 7 } },
-  { effectId: 'contrast', settings: { contrast: 25 } },
+  { effectId: 'contrast', settings: { value: 25 } },
+  { effectId: 'noise', settings: { seed: 13, value: 0.1 } },
   { effectId: 'proMist', settings: {} },
 ];
-
-// Pin Math.random exactly like goldenEffects so any incidental RNG is stable.
-let origRandom: () => number;
-beforeEach(() => {
-  origRandom = Math.random;
-  const r = mulberry32(0xc0ffee);
-  Math.random = () => r();
-});
-afterEach(() => {
-  Math.random = origRandom;
-});
 
 describe('renderStack — shared main/worker pipeline', () => {
   it('builds one spec per visible layer', async () => {
     const specs = await buildSpecs(STACK);
-    expect(specs.length).toBe(3);
-    expect(specs.map(s => s.effectId)).toEqual(['unifiedFilm', 'contrast', 'proMist']);
+    expect(specs.length).toBe(4);
+    expect(specs.map(s => s.effectId)).toEqual(['unifiedFilm', 'contrast', 'noise', 'proMist']);
   });
 
   it('prefix-cached render is byte-identical to uncached (no cache drift)', async () => {
@@ -68,9 +46,6 @@ describe('renderStack — shared main/worker pipeline', () => {
     const a = makeImage();
     await renderStackInto(a, STACK, new PrefixRenderCache());
 
-    // fresh RNG + fresh caches: a second independent render must match the first
-    const r = mulberry32(0xc0ffee);
-    Math.random = () => r();
     const b = makeImage();
     await renderStackInto(b, STACK, new PrefixRenderCache());
 
@@ -84,4 +59,15 @@ describe('renderStack — shared main/worker pipeline', () => {
     ]);
     expect(specs.map(s => s.effectId)).toEqual(['unifiedFilm']);
   });
+});
+
+test('repeated edits do not retain an unbounded history of filter functions', async () => {
+  const cache = new Map();
+  for (let value = 0; value < 100; value++) {
+    await buildSpecs([{ effectId: 'brightness', settings: { value } }], cache);
+  }
+  expect(cache.size).toBeLessThanOrEqual(50);
+  expect(
+    await buildSpecs([{ effectId: 'brightness', settings: { value: 100 }, opacity: 0 }], cache)
+  ).toHaveLength(0);
 });

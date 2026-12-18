@@ -2,30 +2,25 @@ import { applyEffect, effectsConfig } from '@/lib/effects';
 import { filterThis } from '@/lib/performance/LayerPipeline';
 
 interface CacheEntry {
-  imageUrl: string;
-  effectId: string;
-  settings: Record<string, number>;
   thumbnail: string; // Base64 data URL
   timestamp: number;
 }
 
 export class EffectPreviewCache {
   private cache = new Map<string, CacheEntry>();
+  private source: string | null = null;
   private maxCacheSize = 100; // Maximum number of cached previews
   private thumbnailSize = 150; // Thumbnail dimensions
   private cacheExpiryMs = 1000 * 60 * 30; // 30 minutes
 
   constructor() {
-    // Load cache from localStorage if available
-    this.loadFromStorage();
-  }
-
-  private getCacheKey(
-    imageUrl: string,
-    effectId: string,
-    settings: Record<string, number>
-  ): string {
-    return `${imageUrl}-${effectId}-${JSON.stringify(settings)}`;
+    // Older metadata keys embedded the entire photo as a data URL.
+    try {
+      localStorage.removeItem('effectPreviewCacheMetadata');
+      localStorage.removeItem('effectPreviewCache');
+    } catch {
+      // Private browsing may block access to storage.
+    }
   }
 
   async generatePreview(
@@ -33,33 +28,24 @@ export class EffectPreviewCache {
     effectId: string,
     settings?: Record<string, number>
   ): Promise<string> {
-    const effectSettings = settings || this.getDefaultSettings(effectId);
-    const cacheKey = this.getCacheKey(imageUrl, effectId, effectSettings);
-
-    // Check cache first
-    const cached = this.cache.get(cacheKey);
+    if (this.source !== imageUrl) {
+      this.clearCache();
+      this.source = imageUrl;
+    }
+    const cache = this.cache;
+    const effectSettings = settings ?? this.getDefaultSettings(effectId);
+    const key = JSON.stringify([effectId, effectSettings]);
+    const cached = cache.get(key);
     if (cached && Date.now() - cached.timestamp < this.cacheExpiryMs) {
       return cached.thumbnail;
     }
 
-    // Generate preview
     const thumbnail = await this.renderThumbnail(imageUrl, effectId, effectSettings);
-
-    // Update cache
-    this.cache.set(cacheKey, {
-      imageUrl,
-      effectId,
-      settings: effectSettings,
-      thumbnail,
-      timestamp: Date.now(),
-    });
-
-    // Manage cache size
-    this.evictOldEntries();
-
-    // Save to storage
-    this.saveToStorage();
-
+    // A previous photo may finish rendering after a replacement or clear.
+    if (cache === this.cache) {
+      cache.set(key, { thumbnail, timestamp: Date.now() });
+      this.evictOldEntries();
+    }
     return thumbnail;
   }
 
@@ -138,35 +124,8 @@ export class EffectPreviewCache {
   }
 
   clearCache(): void {
-    this.cache.clear();
-    localStorage.removeItem('effectPreviewCache');
-  }
-
-  private saveToStorage(): void {
-    try {
-      // Only save metadata, not the actual thumbnails (too large)
-      const metadata = Array.from(this.cache.entries()).map(([key, entry]) => ({
-        key,
-        effectId: entry.effectId,
-        timestamp: entry.timestamp,
-      }));
-      localStorage.setItem('effectPreviewCacheMetadata', JSON.stringify(metadata));
-    } catch (error) {
-      console.warn('Failed to save preview cache metadata:', error);
-    }
-  }
-
-  private loadFromStorage(): void {
-    try {
-      const metadata = localStorage.getItem('effectPreviewCacheMetadata');
-      if (metadata) {
-        const entries = JSON.parse(metadata);
-        // We only restore metadata, thumbnails will be regenerated on demand
-        console.log(`Loaded ${entries.length} preview cache metadata entries`);
-      }
-    } catch (error) {
-      console.warn('Failed to load preview cache metadata:', error);
-    }
+    this.source = null;
+    this.cache = new Map();
   }
 
   // Pregenerate previews for common effects

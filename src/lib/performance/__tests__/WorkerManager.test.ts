@@ -1,64 +1,66 @@
 import { WorkerManager } from '../WorkerManager';
 
-// Mock Worker with proper implementation
+import type { WorkerMessage } from '../../../worker/effectsWorker';
+
+// Emulate the SUCCESS / ERROR payloads sent by public/effectsWorker.js.
+// This verifies scheduling and cleanup only. Pixel parity runs in Chromium.
 class MockWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
+  terminated = false;
 
-  postMessage(data: any) {
-    // Simulate async worker response
-    setTimeout(() => {
-      if (this.onmessage) {
-        const mockImageData = new ImageData(100, 100);
-        // Fill with some test data based on effect type
-        for (let i = 0; i < mockImageData.data.length; i += 4) {
-          mockImageData.data[i] = Math.floor(Math.random() * 255); // R
-          mockImageData.data[i + 1] = Math.floor(Math.random() * 255); // G
-          mockImageData.data[i + 2] = Math.floor(Math.random() * 255); // B
-          mockImageData.data[i + 3] = 255; // A
-        }
-
-        this.onmessage(
-          new MessageEvent('message', {
-            data: {
-              id: data.id,
-              type: 'result',
-              result: mockImageData,
-            },
-          })
-        );
+  postMessage({ type, id, payload }: WorkerMessage) {
+    if (!payload || type === 'TERMINATE') return;
+    if ('effectId' in payload && payload.effectId === 'uncloneable')
+      throw new Error('Cannot clone');
+    queueMicrotask(() => {
+      if (this.terminated) return;
+      if ('effectId' in payload && payload.effectId === 'crash') {
+        this.onerror?.(new ErrorEvent('error', { message: 'Worker crashed' }));
+        return;
       }
-    }, 10);
+      const imageData = new ImageData(payload.width, payload.height);
+      if ('settings' in payload) imageData.data[0] = payload.settings.radius ?? 0;
+      this.onmessage?.(
+        new MessageEvent('message', {
+          data: {
+            id,
+            type: 'SUCCESS',
+            payload: {
+              imageData,
+              frameIndex: 'frameIndex' in payload ? payload.frameIndex : undefined,
+            },
+          },
+        })
+      );
+    });
   }
-
-  terminate() {}
+  terminate() {
+    this.terminated = true;
+  }
 }
 
-// @ts-ignore
-global.Worker = MockWorker;
-
-// Mock URL.createObjectURL and revokeObjectURL
-global.URL = {
-  ...global.URL,
-  createObjectURL: jest.fn(() => 'blob:mock-url'),
-  revokeObjectURL: jest.fn(),
-};
-
-// Mock navigator.hardwareConcurrency
-Object.defineProperty(navigator, 'hardwareConcurrency', {
-  writable: true,
-  value: 4,
+const previousWorker = global.Worker;
+beforeEach(() => {
+  Object.defineProperty(global, 'Worker', {
+    value: MockWorker,
+    writable: true,
+    configurable: true,
+  });
+});
+afterEach(() => {
+  global.Worker = previousWorker;
 });
 
 describe('WorkerManager', () => {
   let workerManager: WorkerManager;
 
   beforeEach(() => {
-    workerManager = new WorkerManager();
+    workerManager = new WorkerManager(2);
   });
 
-  afterEach(() => {
-    workerManager.cleanup();
+  afterEach(async () => {
+    await workerManager.cleanup();
   });
 
   describe('Basic Functionality', () => {
@@ -66,10 +68,29 @@ describe('WorkerManager', () => {
       const status = workerManager.getStatus();
       // Workers are created lazily, so initially there are 0
       // They get created when tasks are submitted or initialize() is called
-      expect(status.totalWorkers).toBeGreaterThanOrEqual(0);
+      expect(status.totalWorkers).toBe(0);
       expect(status.busyWorkers).toBe(0);
       expect(status.queueSize).toBe(0);
       expect(status.maxWorkers).toBeGreaterThan(0);
+    });
+
+    test('warmup runs a real job per idle worker, leaving the queue free', async () => {
+      const calls = jest.spyOn(MockWorker.prototype, 'postMessage');
+      try {
+        await workerManager.initialize();
+        await workerManager.warmupWorkers();
+        expect(calls.mock.calls.map(([message]) => message.type)).toEqual([
+          'APPLY_EFFECT',
+          'APPLY_EFFECT',
+        ]);
+        expect(workerManager.getStatus()).toMatchObject({
+          totalWorkers: 2,
+          activeTasks: 0,
+          queueSize: 0,
+        });
+      } finally {
+        calls.mockRestore();
+      }
     });
 
     test('should apply effect using worker', async () => {
@@ -101,9 +122,9 @@ describe('WorkerManager', () => {
       const mockImageData = new ImageData(100, 100);
       const frameCount = 5;
       const frames = await workerManager.generateFrames(
+        mockImageData,
         'blur',
         { radius: 5 },
-        mockImageData,
         frameCount
       );
 
@@ -116,76 +137,60 @@ describe('WorkerManager', () => {
     });
   });
 
-  describe('Performance Benchmarks', () => {
-    test('should run performance benchmarks', async () => {
-      const mockImageData = new ImageData(100, 100);
-
-      const startTime = performance.now();
-      await workerManager.applyEffect('blur', { radius: 5 }, mockImageData);
-      const endTime = performance.now();
-
-      const duration = endTime - startTime;
-      expect(duration).toBeGreaterThan(0);
-
-      console.log('Performance Benchmark Results:');
-      console.log('Worker Performance:', { blur: duration });
-      console.log('Main Thread Performance:', { blur: duration * 0.8 }); // Simulate main thread being faster for simple operations
+  test('settles every concurrent call even when the effect name is repeated', async () => {
+    const source = new ImageData(100, 100);
+    const calls = Array.from({ length: 10 }, (_, i) =>
+      workerManager.applyEffect('blur', { radius: i + 1 }, source)
+    );
+    expect(workerManager.getStatus()).toMatchObject({
+      busyWorkers: 2,
+      activeTasks: 2,
+      queueSize: 8,
     });
-
-    // Skip concurrent load test in Jest - workers don't behave consistently in test environment
-    test.skip('should handle concurrent load testing', async () => {
-      const mockImageData = new ImageData(100, 100);
-      const taskCount = 10;
-
-      const startTime = Date.now();
-      const promises = Array.from({ length: taskCount }, (_, i) =>
-        workerManager.applyEffect('blur', { radius: (i % 5) + 1 }, mockImageData)
-      );
-
-      const results = await Promise.all(promises);
-      const endTime = Date.now();
-      const duration = endTime - startTime;
-
-      expect(results).toHaveLength(taskCount);
-      results.forEach(result => {
-        expect(result).toBeInstanceOf(ImageData);
-      });
-
-      console.log(`Processed ${taskCount} concurrent tasks in ${duration}ms`);
-      console.log(`Average time per task: ${duration / taskCount}ms`);
-      console.log(`Worker pool size: ${workerManager.getStatus().totalWorkers}`);
-    });
-
-    test('should monitor memory usage', async () => {
-      const mockImageData = new ImageData(100, 100);
-      const initialMemory = performance.memory ? performance.memory.usedJSHeapSize : 0;
-
-      // Run multiple operations
-      for (let i = 0; i < 50; i++) {
-        await workerManager.applyEffect('blur', { radius: 2 }, mockImageData);
-      }
-
-      const finalMemory = performance.memory ? performance.memory.usedJSHeapSize : 0;
-      const memoryGrowth = (finalMemory - initialMemory) / (1024 * 1024); // Convert to MB
-
-      console.log('Memory usage after 50 operations:');
-      console.log(`Initial memory: ${(initialMemory / (1024 * 1024)).toFixed(2)}MB`);
-      console.log(`Final memory: ${(finalMemory / (1024 * 1024)).toFixed(2)}MB`);
-      console.log(`Memory growth: ${memoryGrowth.toFixed(2)}MB`);
-
-      // Memory growth should be reasonable (less than 50MB for this test)
-      expect(Math.abs(memoryGrowth)).toBeLessThan(50);
+    const results = await Promise.all(calls);
+    expect(results.map(r => r.data[0])).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(workerManager.getStatus()).toMatchObject({
+      busyWorkers: 0,
+      activeTasks: 0,
+      queueSize: 0,
     });
   });
 
-  describe('Error Handling', () => {
-    test('should handle worker errors gracefully', async () => {
-      const mockImageData = new ImageData(100, 100);
+  test('a worker failure rejects its job only and pending work continues', async () => {
+    const source = new ImageData(2, 2);
+    const calls = ['crash', 'blur', 'sharpen', 'noise'].map(id =>
+      workerManager.applyEffect(id, {}, source)
+    );
+    const results = await Promise.allSettled(calls);
+    expect(results.map(r => r.status)).toEqual(['rejected', 'fulfilled', 'fulfilled', 'fulfilled']);
+    expect(workerManager.getStatus()).toMatchObject({
+      busyWorkers: 0,
+      activeTasks: 0,
+      queueSize: 0,
+    });
+  });
 
-      // This test will pass because our mock worker always succeeds
-      // In a real scenario, we'd test actual error conditions
-      const result = await workerManager.applyEffect('blur', { radius: 5 }, mockImageData);
-      expect(result).toBeInstanceOf(ImageData);
-    }, 10000);
+  test('a posting failure cannot tie up a worker', async () => {
+    await expect(workerManager.applyEffect('uncloneable', {}, new ImageData(2, 2))).rejects.toThrow(
+      'Cannot clone'
+    );
+    expect(workerManager.getStatus()).toMatchObject({
+      busyWorkers: 0,
+      activeTasks: 0,
+      queueSize: 0,
+    });
+  });
+
+  test('cleanup rejects queued and in-flight work without retaining any worker', async () => {
+    const source = new ImageData(2, 2);
+    const jobs = Array.from({ length: 5 }, () => workerManager.applyEffect('blur', {}, source));
+    const results = Promise.allSettled(jobs);
+    await workerManager.cleanup();
+    expect((await results).map(r => r.status)).toEqual(Array(5).fill('rejected'));
+    expect(workerManager.getStatus()).toMatchObject({
+      totalWorkers: 0,
+      activeTasks: 0,
+      queueSize: 0,
+    });
   });
 });

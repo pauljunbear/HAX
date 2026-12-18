@@ -12,9 +12,12 @@
  * PNG dumps are opt-in (VISUAL=1) and written outside the repo tree so they're
  * never committed. The pixel-diff utility test always runs.
  */
-import { applyEffect } from '../../effects';
+import { createCanvas } from 'canvas';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { applyPreview, previewDirectory } from '../test-support/preview';
+import { buildSpecs } from '../renderStack';
 import { PrefixRenderCache } from '../../performance/LayerPipeline';
-import type { LayerSpec } from '../../performance/LayerPipeline';
 
 type Img = { data: Uint8ClampedArray; width: number; height: number };
 
@@ -106,8 +109,7 @@ function clone(img: Img): Img {
 
 async function render(effect: string, settings: Record<string, number>, base: Img): Promise<Img> {
   const img = clone(base);
-  const res = await applyEffect(effect, settings);
-  if (Array.isArray(res) && typeof res[0] === 'function') (res[0] as (i: Img) => void)(img);
+  await applyPreview(img, effect, settings);
   return img;
 }
 
@@ -131,25 +133,11 @@ describe('visual harness', () => {
     if (!process.env.VISUAL) {
       return; // opt-in; no file writes in normal/CI runs
     }
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fs = require('fs');
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const path = require('path');
-    let createCanvas: ((w: number, h: number) => unknown) | null = null;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      createCanvas = require('canvas').createCanvas;
-    } catch {
-      console.warn('canvas not available; skipping PNG dump');
-      return;
-    }
-    const outDir = process.env.VISUAL_DIR || path.join(process.cwd(), 'test', 'visual');
-    fs.mkdirSync(outDir, { recursive: true });
+    const outDir = previewDirectory(process.env.VISUAL_DIR || process.env.RENDER_DIR);
     const base = makeRichImage(256);
 
     const writePng = (name: string, img: Img) => {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const cv: any = createCanvas!(img.width, img.height);
+      const cv = createCanvas(img.width, img.height);
       const ctx = cv.getContext('2d');
       const id = ctx.createImageData(img.width, img.height);
       id.data.set(img.data);
@@ -172,11 +160,7 @@ describe('visual harness', () => {
       ['colorTemperature', { temperature: 70, tint: 0 }],
     ];
     for (const [name, s] of subjects) {
-      try {
-        writePng(name, await render(name, s, base));
-      } catch (e) {
-        console.warn(`skip ${name}:`, (e as Error).message);
-      }
+      writePng(name, await render(name, s, base));
     }
 
     // Stacked render THROUGH the prefix pipeline (validates layer caching).
@@ -185,17 +169,10 @@ describe('visual harness', () => {
       ['chromaticAberration', { amount: 5, angle: 30 }],
       ['colorTemperature', { temperature: 50, tint: 0 }],
     ];
-    const specs: LayerSpec[] = [];
-    for (const [name, s] of stackDefs) {
-      const res = await applyEffect(name, s);
-      if (Array.isArray(res) && typeof res[0] === 'function') {
-        specs.push({
-          sig: `${name}:${JSON.stringify(s)}`,
-          filter: res[0] as (i: Img) => void,
-          params: (res[1] || {}) as Record<string, number>,
-        });
-      }
-    }
+    const specs = await buildSpecs(
+      stackDefs.map(([effectId, settings]) => ({ effectId, settings }))
+    );
+    expect(specs).toHaveLength(stackDefs.length);
     const cache = new PrefixRenderCache();
     const stackImg = clone(base);
     cache.render(stackImg, specs);
@@ -209,6 +186,7 @@ describe('visual harness', () => {
     console.log(
       `visual harness: wrote PNGs to ${outDir}; stack cached-vs-uncached maxDiff=${maxd}`
     );
+    expect(maxd).toBe(0);
     expect(fs.existsSync(path.join(outDir, '_original.png'))).toBe(true);
   });
 });

@@ -13,6 +13,9 @@
  * still owns rasterisation and display, so this is a contained change.
  */
 
+import { blendAdjustment, type Compositing } from '../effects/blend';
+import { getBufferPool } from './BufferPool';
+
 export interface PipelineImage {
   data: Uint8ClampedArray;
   width: number;
@@ -23,7 +26,7 @@ export interface PipelineImage {
 // `this`); Konva built-ins read params via getter functions on `this`.
 export type PipelineFilter = (img: PipelineImage) => void;
 
-export interface LayerSpec {
+export interface LayerSpec extends Compositing {
   /** Stable identity of this layer (effectId + serialized settings + opacity). */
   sig: string;
   /** Effect id, used to route a layer to the GPU path when supported. */
@@ -52,21 +55,40 @@ export function filterThis(params: Record<string, number>): unknown {
   );
 }
 
-/** Apply one layer's filter to the image in place, honouring layer opacity
- *  (blends the filtered result over the layer's input). */
+// Some effects also expose an internal opacity. Use one blend rule for those
+// controls and for the opacity of the layer itself, including transparent PNGs.
+export function withOpacity(filter: PipelineFilter, opacity = 1): PipelineFilter {
+  if (opacity >= 1) return filter;
+  return function (this: unknown, img) {
+    if (opacity <= 0) return;
+    const pool = getBufferPool();
+    const before = pool.acquireFrom(img.data);
+    try {
+      filter.call(this, img);
+      const inv = 1 - opacity;
+      for (let i = 0; i < before.length; i++) {
+        img.data[i] = img.data[i] * opacity + before[i] * inv;
+      }
+    } finally {
+      pool.release(before);
+    }
+  };
+}
+
 export function applyLayer(img: PipelineImage, spec: LayerSpec): void {
-  const op = spec.opacity ?? 1;
-  if (op >= 1) {
-    spec.filter.call(filterThis(spec.params), img);
+  const { blend = 'normal', tone = 'all', opacity = 1 } = spec;
+  if (blend === 'normal' && tone === 'all') {
+    withOpacity(spec.filter, opacity).call(filterThis(spec.params), img);
     return;
   }
-  const before = img.data.slice();
-  spec.filter.call(filterThis(spec.params), img);
-  const d = img.data;
-  const inv = 1 - op;
-  for (let i = 0; i < d.length; i++) {
-    if (i % 4 === 3) continue; // keep alpha
-    d[i] = d[i] * op + before[i] * inv;
+  if (opacity <= 0) return;
+  const pool = getBufferPool();
+  const before = pool.acquireFrom(img.data);
+  try {
+    spec.filter.call(filterThis(spec.params), img);
+    blendAdjustment(before, img.data, blend, tone, opacity);
+  } finally {
+    pool.release(before);
   }
 }
 
@@ -76,14 +98,16 @@ function cloneImage(img: PipelineImage): PipelineImage {
 
 export class PrefixRenderCache {
   private cache = new Map<string, PipelineImage>();
-  private readonly max: number;
+  private retainedBytes = 0;
 
-  constructor(max = 12) {
-    this.max = max;
-  }
+  constructor(
+    private readonly max = 12,
+    private readonly maxBytes = 64 * 1024 * 1024
+  ) {}
 
   clear(): void {
     this.cache.clear();
+    this.retainedBytes = 0;
   }
 
   size(): number {
@@ -92,11 +116,13 @@ export class PrefixRenderCache {
 
   // LRU touch: re-insert so most-recently-used is last; evict oldest over cap.
   private touch(key: string, val: PipelineImage): void {
-    this.cache.delete(key);
+    if (this.cache.delete(key)) this.retainedBytes -= val.data.byteLength;
     this.cache.set(key, val);
-    while (this.cache.size > this.max) {
+    this.retainedBytes += val.data.byteLength;
+    while (this.cache.size > this.max || this.retainedBytes > this.maxBytes) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
+      this.retainedBytes -= this.cache.get(oldest)!.data.byteLength;
       this.cache.delete(oldest);
     }
   }
@@ -109,18 +135,25 @@ export class PrefixRenderCache {
   render(source: PipelineImage, specs: LayerSpec[]): number {
     const dimsKey = `${source.width}x${source.height}`;
 
-    // Walk forward while each next prefix is cached.
+    if (this.max <= 0 || source.data.byteLength > this.maxBytes) {
+      this.renderUncached(source, specs);
+      return specs.length;
+    }
+
+    // A later checkpoint can still exist after its ancestors were evicted.
+    // Every key includes its full chain, so a gap does not invalidate that hit.
+    const signatures: string[] = [];
     let prefixSig = dimsKey;
     let start = 0;
     let startImage: PipelineImage | null = null;
     for (let k = 0; k < specs.length; k++) {
-      const sig = `${prefixSig}|${specs[k].sig}`;
-      const hit = this.cache.get(sig);
-      if (!hit) break;
-      prefixSig = sig;
+      prefixSig += `|${specs[k].sig}`;
+      signatures.push(prefixSig);
+      const hit = this.cache.get(prefixSig);
+      if (!hit) continue;
       start = k + 1;
       startImage = hit;
-      this.touch(sig, hit);
+      this.touch(prefixSig, hit);
     }
 
     // Start from the cached prefix (if any), else from the raw source.
@@ -130,8 +163,11 @@ export class PrefixRenderCache {
     for (let k = start; k < specs.length; k++) {
       applyLayer(source, specs[k]);
       recomputed++;
-      prefixSig = `${prefixSig}|${specs[k].sig}`;
-      this.touch(prefixSig, cloneImage(source));
+      // Never copy frames that the remainder of this same render would evict.
+      const remaining = specs.length - k;
+      if (remaining <= this.max && remaining * source.data.byteLength <= this.maxBytes) {
+        this.touch(signatures[k], cloneImage(source));
+      }
     }
     return recomputed;
   }

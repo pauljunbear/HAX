@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 
 export type DecodedImage = HTMLImageElement | ImageBitmap;
 type Status = { status: string; error?: string };
@@ -19,106 +19,76 @@ type Status = { status: string; error?: string };
  * Konva, drawImage, and createImageBitmap all accept ImageBitmap, so the rest of
  * the pipeline is unchanged.
  */
-const useImage = (src: string): [DecodedImage | null, Status] => {
-  const [image, setImage] = useState<DecodedImage | null>(null);
-  const [status, setStatus] = useState<Status>({ status: 'loading' });
-  const [isBrowser, setIsBrowser] = useState(false);
-  const liveBitmapRef = useRef<ImageBitmap | null>(null);
-
-  useEffect(() => {
-    setIsBrowser(true);
-  }, []);
-
-  useEffect(() => {
-    if (!isBrowser) return;
-
-    if (!src) {
-      setImage(null);
-      setStatus({ status: 'idle' });
-      return;
+async function decode(src: string, signal: AbortSignal): Promise<DecodedImage> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const response = await fetch(src, { signal });
+      const blob = await response.blob();
+      signal.throwIfAborted();
+      return await createImageBitmap(blob, {
+        imageOrientation: 'from-image',
+        premultiplyAlpha: 'none',
+      });
+    } catch {
+      signal.throwIfAborted();
     }
+  }
 
-    let cancelled = false;
-    setStatus({ status: 'loading' });
+  const image = new Image();
+  if (typeof image.decode === 'function') {
+    image.src = src;
+    await image.decode();
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error('image load failed'));
+      image.src = src;
+    });
+  }
+  return image;
+}
 
-    // Free the previously-decoded bitmap, but defer so any in-flight Konva draw
-    // referencing it has completed (the node swaps to the new image on the React
-    // commit before the next draw). Closing eagerly could draw a closed bitmap.
-    const retirePrevBitmap = () => {
-      const prev = liveBitmapRef.current;
-      liveBitmapRef.current = null;
-      if (prev) window.setTimeout(() => prev.close(), 2000);
-    };
+type Result = { src: string; image: DecodedImage | null; status: Status };
 
-    const decodeViaImg = async () => {
-      const img = new Image();
-      img.src = src;
-      if (typeof img.decode === 'function') {
-        await img.decode();
-      } else {
-        await new Promise<void>((res, rej) => {
-          img.onload = () => res();
-          img.onerror = () => rej(new Error('image load failed'));
-        });
-      }
-      if (cancelled) return;
-      retirePrevBitmap();
-      setImage(img);
-      setStatus({ status: 'loaded' });
-    };
+export default function useImage(src: string): [DecodedImage | null, Status] {
+  const [result, setResult] = useState<Result | null>(null);
+  // Returning to the same URL after a change must never reuse a retired bitmap.
+  if (result && result.src !== src) setResult(null);
 
-    (async () => {
-      try {
-        if (typeof createImageBitmap === 'function') {
-          const resp = await fetch(src);
-          const blob = await resp.blob();
-          if (cancelled) return;
-          const bmp = await createImageBitmap(blob, {
-            imageOrientation: 'from-image',
-            premultiplyAlpha: 'none',
-          });
-          if (cancelled) {
-            bmp.close();
-            return;
-          }
-          retirePrevBitmap();
-          liveBitmapRef.current = bmp;
-          setImage(bmp);
-          setStatus({ status: 'loaded' });
+  useEffect(() => {
+    if (!src) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let bitmap: ImageBitmap | undefined;
+    decode(src, signal).then(
+      image => {
+        if (signal.aborted) {
+          if ('close' in image) image.close();
           return;
         }
-        await decodeViaImg();
-      } catch {
-        // Any failure in the fast path → fall back to the <img> decode.
-        try {
-          await decodeViaImg();
-        } catch (err) {
-          if (cancelled) return;
-          setImage(null);
-          setStatus({
+        if ('close' in image) bitmap = image;
+        setResult({ src, image, status: { status: 'loaded' } });
+      },
+      error => {
+        if (signal.aborted) return;
+        setResult({
+          src,
+          image: null,
+          status: {
             status: 'error',
-            error: err instanceof Error ? err.message : 'decode failed',
-          });
-        }
+            error: error instanceof Error ? error.message : 'decode failed',
+          },
+        });
       }
-    })();
-
+    );
     return () => {
-      cancelled = true;
+      controller.abort();
+      // Konva may have queued a draw with this bitmap before the photo changed.
+      if (bitmap) window.setTimeout(bitmap.close.bind(bitmap), 2000);
     };
-  }, [src, isBrowser]);
+  }, [src]);
 
-  // Close the live bitmap on unmount.
-  useEffect(() => {
-    return () => {
-      if (liveBitmapRef.current) {
-        liveBitmapRef.current.close();
-        liveBitmapRef.current = null;
-      }
-    };
-  }, []);
-
-  return [image, status];
-};
-
-export default useImage;
+  if (!src) return [null, { status: 'idle' }];
+  if (!result || result.src !== src) return [null, { status: 'loading' }];
+  return [result.image, result.status];
+}

@@ -19,7 +19,7 @@ import { PrefixRenderCache } from '@/lib/performance/LayerPipeline';
 
 const STACK: SerializableLayer[] = [
   { effectId: 'unifiedFilm', settings: { seed: 7 } },
-  { effectId: 'contrast', settings: { contrast: 25 } }, // Konva built-in
+  { effectId: 'contrast', settings: { value: 25 } }, // Konva built-in
   { effectId: 'proMist', settings: {} },
   { effectId: 'clarity', settings: {} },
 ];

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, memo, useEffect, useRef } from 'react';
+import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
 import { effectsConfig, effectCategories, hiddenLegacyEffects } from '@/lib/effects';
 import { ChevronRight, Plus, Search, Star, Clock, Check } from 'lucide-react';
@@ -75,7 +76,11 @@ const EffectButton = memo(function EffectButton({
 }: EffectButtonProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [thumb, setThumb] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ imageUrl: string; effectId: string; url: string }>();
+  const thumb =
+    hasImage && preview && preview.imageUrl === imageUrl && preview.effectId === effectId
+      ? preview.url
+      : null;
   const gradient = useMemo(() => getEffectGradient(effectId), [effectId]);
 
   // Only render the preview once the tile scrolls into view.
@@ -98,12 +103,11 @@ const EffectButton = memo(function EffectButton({
   // Generate (or fetch cached) preview when visible + image present; reset on image change.
   useEffect(() => {
     let cancelled = false;
-    setThumb(null);
     if (!visible || !hasImage || !imageUrl) return;
     getEffectPreviewCache()
       .generatePreview(imageUrl, effectId)
-      .then(t => {
-        if (!cancelled) setThumb(t);
+      .then(url => {
+        if (!cancelled) setPreview({ imageUrl, effectId, url });
       })
       .catch(() => {});
     return () => {
@@ -143,8 +147,7 @@ const EffectButton = memo(function EffectButton({
         whileTap={hasImage ? { scale: 0.98 } : {}}
       >
         {thumb ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={thumb} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <Image src={thumb} alt="" unoptimized fill className="object-cover" />
         ) : (
           <div
             className={`absolute inset-0 bg-gradient-to-br ${gradient.from} ${gradient.to} opacity-50`}

@@ -80,31 +80,42 @@ function gaussianNode(ix: number, iy: number, seed: number): number {
  */
 function makeNoiseField(
   width: number,
-  height: number,
   cell: number,
   seed: number
 ): (x: number, y: number) => number {
   const s = Math.max(1, cell);
   const cols = Math.ceil(width / s) + 2;
-  const rows = Math.ceil(height / s) + 2;
-  const grid = new Float32Array(cols * rows);
-  for (let j = 0; j < rows; j++) {
-    for (let i = 0; i < cols; i++) {
-      grid[j * cols + i] = gaussianNode(i, j, seed);
-    }
-  }
+  // Scanline order means only the current and next lattice row can contribute.
+  // Keep Float32 rounding and coordinate seeds identical to the full grid.
+  const rows = [new Float32Array(cols), new Float32Array(cols)];
+  const indices = [-1, -1];
+  const fill = (index: number) => {
+    const slot = index & 1;
+    if (indices[slot] === index) return rows[slot];
+    const row = rows[slot];
+    for (let i = 0; i < cols; i++) row[i] = gaussianNode(i, index, seed);
+    indices[slot] = index;
+    return row;
+  };
+  let y0 = -1;
+  let upper = rows[0],
+    lower = rows[1];
   return (x: number, y: number): number => {
     const fx = x / s;
     const fy = y / s;
     const ix = fx | 0;
     const iy = fy | 0;
+    if (iy !== y0) {
+      upper = fill(iy);
+      lower = fill(iy + 1);
+      y0 = iy;
+    }
     const tx = fx - ix;
     const ty = fy - iy;
-    const i00 = iy * cols + ix;
-    const a = grid[i00];
-    const b = grid[i00 + 1];
-    const c = grid[i00 + cols];
-    const d = grid[i00 + cols + 1];
+    const a = upper[ix];
+    const b = upper[ix + 1];
+    const c = lower[ix];
+    const d = lower[ix + 1];
     const top = a + (b - a) * tx;
     const bot = c + (d - c) * tx;
     return top + (bot - top) * ty;
@@ -132,17 +143,16 @@ export function applyGrain(
 
   const s = Math.max(1, p.grainSize);
   // Octave 1 dominant clump size; octave 2 a touch of fine structure.
-  const lum1 = makeNoiseField(width, height, s, p.seed);
-  const lum2 =
-    p.roughness > 0 ? makeNoiseField(width, height, Math.max(1, s / 2), p.seed ^ 0x9e37) : null;
+  const lum1 = makeNoiseField(width, s, p.seed);
+  const lum2 = p.roughness > 0 ? makeNoiseField(width, Math.max(1, s / 2), p.seed ^ 0x9e37) : null;
   // Normalise the 2-octave mix so Var(n) ≈ 1 (variances add for independent fields).
   const w2 = p.roughness;
   const octNorm = 1 / Math.sqrt((1 - w2) * (1 - w2) + w2 * w2);
 
   const useChroma = p.colorAmount > 0;
-  const cR = useChroma ? makeNoiseField(width, height, s, p.seed ^ 0x1111) : null;
-  const cG = useChroma ? makeNoiseField(width, height, s, p.seed ^ 0x2222) : null;
-  const cB = useChroma ? makeNoiseField(width, height, s, p.seed ^ 0x3333) : null;
+  const cR = useChroma ? makeNoiseField(width, s, p.seed ^ 0x1111) : null;
+  const cG = useChroma ? makeNoiseField(width, s, p.seed ^ 0x2222) : null;
+  const cB = useChroma ? makeNoiseField(width, s, p.seed ^ 0x3333) : null;
 
   const amp = p.intensity * 255;
 
