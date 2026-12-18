@@ -2,12 +2,18 @@ import { BLENDS, TONES, type Compositing, type BlendMode, type Tone } from './ef
 import { effectsConfig } from './effects';
 import {
   MAX_BRUSH_RADIUS,
+  MAX_COLOR_SAMPLES,
+  MAX_MASK_SCALE,
+  MIN_MASK_SCALE,
   MIN_BRUSH_RADIUS,
   checkMaskUsage,
   roundMaskCoordinate,
   type BrushMask,
   type BrushStroke,
+  type ColorRange,
+  type MaskMotion,
   type MaskUsage,
+  type RGB,
 } from './mask';
 
 export const MAX_LAYERS = 64;
@@ -49,8 +55,47 @@ function coordinate(value: unknown) {
   return roundMaskCoordinate(bounded(value, 'Mask coordinate'));
 }
 
+function channel(value: unknown) {
+  const byte = bounded(value, 'Color channel', 0, 255);
+  if (!Number.isInteger(byte)) throw new Error('Color channels must be integers');
+  return byte;
+}
+
+function parseColor(input: unknown): ColorRange {
+  const { samples, tolerance, softness } = record(input, 'color range', [
+    'samples',
+    'tolerance',
+    'softness',
+  ]);
+  if (!Array.isArray(samples) || !samples.length || samples.length > MAX_COLOR_SAMPLES)
+    throw new Error(`Expected 1 to ${MAX_COLOR_SAMPLES} color samples`);
+  return {
+    samples: Array.from(samples, (sample): RGB => {
+      if (!Array.isArray(sample) || sample.length !== 3) throw new Error('Expected an RGB color');
+      return [channel(sample[0]), channel(sample[1]), channel(sample[2])];
+    }),
+    tolerance: bounded(tolerance, 'Color tolerance'),
+    softness: bounded(softness, 'Color softness'),
+  };
+}
+
+function parseMotion(input: unknown): MaskMotion {
+  const { x, y, scale, progress } = record(input, 'mask motion', ['x', 'y', 'scale', 'progress']);
+  return {
+    x: bounded(x, 'Horizontal mask travel', -1, 1),
+    y: bounded(y, 'Vertical mask travel', -1, 1),
+    scale: bounded(scale, 'Mask scale', MIN_MASK_SCALE, MAX_MASK_SCALE),
+    progress: bounded(progress, 'Mask progress'),
+  };
+}
+
 function parseMask(input: unknown, used: MaskUsage): BrushMask {
-  const { inverted, strokes } = record(input, 'mask', ['inverted', 'strokes']);
+  const { inverted, strokes, color, motion } = record(input, 'mask', [
+    'inverted',
+    'strokes',
+    'color',
+    'motion',
+  ]);
   if (typeof inverted !== 'boolean') throw new Error('Mask inverted must be true or false');
   if (!Array.isArray(strokes)) throw new Error('Expected a mask strokes array');
   used.strokes += strokes.length;
@@ -58,11 +103,12 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
   return {
     inverted,
     strokes: Array.from(strokes, (stroke): BrushStroke => {
-      const { mode, radius, softness, opacity, points } = record(stroke, 'stroke', [
+      const { mode, radius, softness, opacity, edge, points } = record(stroke, 'stroke', [
         'mode',
         'radius',
         'softness',
         'opacity',
+        'edge',
         'points',
       ]);
       if (mode !== 'paint' && mode !== 'erase') throw new Error('Unknown brush mode');
@@ -75,6 +121,7 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
         radius: bounded(radius, 'Brush radius', MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS),
         softness: bounded(softness, 'Brush softness'),
         opacity: bounded(opacity, 'Brush opacity'),
+        ...(edge === undefined ? {} : { edge: bounded(edge, 'Brush edge guidance') }),
         points: Array.from(points, (point): [number, number] => {
           if (!Array.isArray(point) || point.length !== 2)
             throw new Error('Expected an [x, y] point');
@@ -82,6 +129,8 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
         }),
       };
     }),
+    ...(color === undefined ? {} : { color: parseColor(color) }),
+    ...(motion === undefined ? {} : { motion: parseMotion(motion) }),
   };
 }
 

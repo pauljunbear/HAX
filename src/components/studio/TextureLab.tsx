@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { PRESS_STYLES } from '@/lib/effects/pressScreen';
+import { toneSamples } from './toneSamples';
 import { pixelHex } from '@/lib/effects/trace';
 import { pressRecipe, suggestPress, type PressStyle } from '@/lib/press';
 import { randSeed } from '@/lib/randomizer/seed';
@@ -63,21 +64,6 @@ function LabHeader({ title, onClose }: { title: string; onClose: () => void }) {
       </button>
     </header>
   );
-}
-
-function sampleColors(frame: ImageData) {
-  const { width, height, data } = frame;
-  const samples: number[] = [];
-  const stride = Math.max(1, Math.floor((width * height) / 4096));
-  for (let i = 0; i < width * height; i += stride) if (data[4 * i + 3] > 0) samples.push(i);
-  const luma = (i: number) => 3 * data[4 * i] + 6 * data[4 * i + 1] + data[4 * i + 2];
-  samples.sort((a, b) => luma(a) - luma(b));
-  return samples.length
-    ? [0.03, 0.25, 0.5, 0.75, 0.97].map(n => {
-        const i = samples[Math.floor(n * samples.length)];
-        return pixelHex(frame, i % width, Math.floor(i / width));
-      })
-    : [];
 }
 
 const ProofTile = memo(function ProofTile({
@@ -176,7 +162,15 @@ function Workspace({
   const style = batch.styles.find(s => s.style === selected)!;
   const { frame, sequence, error } = useSequence(proof, style, keepColor, phase);
   const palette = keepColor ? proof.before : sequence?.frames[50 / phaseStep];
-  const swatches = useMemo(() => (palette ? sampleColors(palette) : []), [palette]);
+  const swatches = useMemo(
+    () =>
+      palette
+        ? toneSamples(palette).map(i =>
+            pixelHex(palette, i % palette.width, Math.floor(i / palette.width))
+          )
+        : [],
+    [palette]
+  );
   const busy = saving !== null;
   const phaseRef = useRef(phase);
   useEffect(() => () => exporting.current?.abort(), []);

@@ -3,6 +3,14 @@ import { createCanvas, loadImage } from 'canvas';
 import { imageSize } from 'image-size';
 import {
   PRESS_STYLES,
+  PRESS_PHASES,
+  PRESS_GRID,
+  maskAt,
+  mixMask,
+  prepareMotionMask,
+  maskPixel,
+  sampleColor,
+  origamiArchive,
   pressRecipe,
   suggestPress,
   traceLayers,
@@ -35,18 +43,31 @@ async function decode(source) {
   }
 }
 
-async function apply(pixels, recipe, cache) {
-  const original = recipe.mix < 1 ? pixels.data.slice() : null;
-  const layers =
-    recipe.mix === 0 ? [] : recipe.layers.filter(layer => layer.visible && layer.opacity > 0);
-  const specs = await buildSpecs(layers);
-  if (specs.length !== layers.length) {
+function raster(image, width, height, compare = false) {
+  const output = createCanvas(compare ? 2 * width : width, height);
+  const ctx = output.getContext('2d');
+  // Exact color masks depend on every path using the same resize kernel.
+  ctx.patternQuality = 'best';
+  ctx.drawImage(image, 0, 0, width, height);
+  return { output, ctx, pixels: ctx.getImageData(0, 0, width, height) };
+}
+
+async function prepare(layers) {
+  const active = layers.filter(layer => layer.visible && layer.opacity > 0);
+  const specs = await buildSpecs(active);
+  if (specs.length !== active.length) {
     throw new Error('An effect could not be loaded. Rendering stopped to avoid dropping a layer.');
   }
+  return specs;
+}
+
+async function apply(pixels, recipe, cache) {
+  const original = recipe.mix < 1 ? pixels.data.slice() : null;
+  const specs = await prepare(recipe.mix === 0 ? [] : recipe.layers);
   if (cache) cache.render(pixels, specs);
   else new PrefixRenderCache().renderUncached(pixels, specs);
   if (original) mixPixels(original, pixels.data, recipe.mix);
-  return layers.map(layer => layer.effectId);
+  return specs.map(spec => spec.effectId);
 }
 
 async function renderSheet(image, width, height, sheet) {
@@ -66,10 +87,7 @@ async function renderSheet(image, width, height, sheet) {
   ctx.font = '14px sans-serif';
   ctx.fillStyle = '#f5f4ef';
 
-  const panel = createCanvas(width, height);
-  const photo = panel.getContext('2d');
-  photo.drawImage(image, 0, 0, width, height);
-  const original = photo.getImageData(0, 0, width, height);
+  const { output: panel, ctx: photo, pixels: original } = raster(image, width, height);
   const pixels = photo.createImageData(width, height);
   const cache = new PrefixRenderCache(12, 16 * 1024 * 1024);
   for (const [index, { name, recipe }] of cells.entries()) {
@@ -92,6 +110,41 @@ async function renderSheet(image, width, height, sheet) {
   };
 }
 
+async function renderMaskMotion(source, recipe, { index, seconds }) {
+  const { width, height } = source;
+  const layer = recipe.layers[index];
+  const { motion } = layer.mask;
+  const recipes = PRESS_PHASES.map(phase =>
+    maskAt(recipe, index, { ...motion, progress: phase / 100 })
+  );
+  const atlas = createCanvas(PRESS_GRID * width, PRESS_GRID * height);
+  const ctx = atlas.getContext('2d');
+  const frame = ctx.createImageData(width, height);
+  // Only the mask and effects above it change across the sequence.
+  const pipeline = new PrefixRenderCache(0);
+  frame.data.set(source.data);
+  pipeline.renderUncached(frame, await prepare(recipe.layers.slice(0, index)));
+  const before = frame.data.slice();
+  const coverage = prepareMotionMask(layer.mask, width, height, before);
+  pipeline.renderUncached(frame, await prepare([{ ...layer, mask: undefined }]));
+  const after = frame.data.slice();
+  const suffix = await prepare(recipe.layers.slice(index + 1));
+  for (const [i, step] of recipes.entries()) {
+    frame.data.set(after);
+    mixMask(before, frame.data, coverage(step.layers[index].mask.motion));
+    pipeline.renderUncached(frame, suffix);
+    mixPixels(source.data, frame.data, step.mix);
+    ctx.putImageData(frame, (i % PRESS_GRID) * width, Math.floor(i / PRESS_GRID) * height);
+  }
+  return {
+    width,
+    height,
+    seconds,
+    frames: recipes.length,
+    bytes: origamiArchive(atlas.toBuffer('image/png'), recipes, width, height, seconds, 'mask'),
+  };
+}
+
 async function render({
   source,
   recipe,
@@ -101,6 +154,8 @@ async function render({
   transition,
   point,
   press,
+  pick,
+  maskMotion,
 }) {
   const image = await decode(source);
   const longest = Math.max(image.width, image.height);
@@ -111,14 +166,19 @@ async function render({
   if (width * height > 8_000_000 || Math.max(width, height) > 8192) {
     throw new Error('Render limit is 8 megapixels per panel. Try maxEdge 2400.');
   }
-  const output = createCanvas(compare ? 2 * width : width, height);
-  const ctx = output.getContext('2d');
-  if (point || press) ctx.patternQuality = 'best';
-  ctx.drawImage(image, 0, 0, width, height);
-  const pixels = ctx.getImageData(0, 0, width, height);
+  const { output, ctx, pixels } = raster(image, width, height, compare);
+  if (maskMotion) return renderMaskMotion(pixels, recipe, maskMotion);
+  if (pick) {
+    await apply(pixels, recipe);
+    const x = maskPixel(pick.x, width);
+    const y = maskPixel(pick.y, height);
+    if (!pixels.data[(y * width + x) * 4 + 3])
+      throw new Error('Sample a visible pixel inside the photo.');
+    return { x, y, width, height, sample: sampleColor(pixels.data, width, height, pick.x, pick.y) };
+  }
   if (point) {
-    const x = Math.min(width - 1, Math.floor(point.x * width));
-    const y = Math.min(height - 1, Math.floor(point.y * height));
+    const x = maskPixel(point.x, width);
+    const y = maskPixel(point.y, height);
     const frames = await traceLayers(pixels, recipe);
     const colors = frames.map(frame => pixelHex(frame, x, y));
     return {

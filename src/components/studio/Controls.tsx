@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Brush,
+  MoveRight,
   ChevronDown,
   ChevronRight,
   Eye,
@@ -16,6 +17,7 @@ import { inactiveReason } from '@/lib/effects/activeControls';
 import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { variantNames } from '@/lib/presets';
 import { effectsConfig, getEffectSettings } from '@/lib/effects';
+import { hasSelection } from '@/lib/mask';
 import { type Edit, moveLayer, replaceLayer } from './document';
 
 type Property = ReturnType<typeof getEffectSettings>[number];
@@ -36,6 +38,7 @@ export function Range({
   max = 1,
   step = 0.01,
   text,
+  disabled,
 }: {
   label: string;
   value: number;
@@ -44,10 +47,12 @@ export function Range({
   max?: number;
   step?: number;
   text?: string;
+  disabled?: boolean;
 }) {
   return (
     <input
       className="hx-range"
+      disabled={disabled}
       aria-label={label}
       aria-valuetext={text}
       type="range"
@@ -187,7 +192,7 @@ export default function Controls({
   edit: Edit;
   set: (e: Edit) => void;
   select: (i: number) => void;
-  openMask: (i: number, trigger: HTMLButtonElement) => void;
+  openMask: (i: number, trigger: HTMLButtonElement, motion?: boolean) => void;
 }) {
   const layers = edit.recipe.layers;
   return (
@@ -250,6 +255,38 @@ export default function Controls({
             </div>
             {active && (
               <div className="hx-settings">
+                {l.mask && hasSelection(l.mask) && (
+                  <div className="hx-mask-info">
+                    <button
+                      onClick={e => openMask(i, e.currentTarget)}
+                      aria-label={'Refine selection on ' + label}
+                    >
+                      {l.mask.color && (
+                        <span className="hx-layer-samples" aria-hidden="true">
+                          {l.mask.color.samples.slice(0, 4).map((color, j) => (
+                            <i
+                              key={j}
+                              style={{ backgroundColor: 'rgb(' + color.join(',') + ')' }}
+                            />
+                          ))}
+                        </span>
+                      )}
+                      {l.mask.color
+                        ? 'Color range'
+                        : l.mask.strokes.some(s => s.edge)
+                          ? 'Edge brush'
+                          : 'Brush mask'}
+                    </button>
+                    <button
+                      aria-haspopup="dialog"
+                      onClick={e => openMask(i, e.currentTarget, true)}
+                      aria-label={'Animate mask on ' + label}
+                    >
+                      <MoveRight />
+                      {l.mask.motion ? 'Edit motion' : 'Animate'}
+                    </button>
+                  </div>
+                )}
                 <div className="hx-row hx-level">
                   <span>Opacity</span>
                   <Range

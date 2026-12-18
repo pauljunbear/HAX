@@ -84,7 +84,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 278px;
+  grid-template-columns: minmax(0, 1fr) 316px;
   grid-template-rows: minmax(0, 1fr);
 }
 .hx-mask-stage {
@@ -256,7 +256,7 @@
   color: var(--dim);
   margin-right: 8px;
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (max-width: 860px) and (orientation: portrait) {
   .hx .hx-mask {
     width: 100vw;
     height: 100dvh;
@@ -328,7 +328,6 @@
   .hx-mask-actions {
     padding: 0;
     border: 0;
-    grid-area: 1/2;
   }
   .hx-mask-controls select {
     grid-column: 1/-1;
@@ -369,7 +368,8 @@
     padding: 0 6px;
   }
 }
-@media (max-height: 510px) and (orientation: landscape) {
+@media (max-height: 510px) and (orientation: landscape),
+  (min-width: 560px) and (max-width: 760px) and (orientation: landscape) {
   .hx-mask-workspace {
     grid-template-columns: minmax(0, 1fr) 222px;
     grid-template-rows: minmax(0, 1fr);
@@ -404,6 +404,344 @@
     margin-bottom: 8px;
   }
   .hx-mask-keys {
+    display: none;
+  }
+}
+.hx-mask-info,
+.hx-sample-list,
+.hx-pick-mode,
+.hx-edge-row,
+.hx-coverage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hx-mask-info {
+  justify-content: space-between;
+  padding: 3px 0 5px;
+}
+.hx-mask-info button {
+  background: var(--bg);
+  color: var(--ink);
+}
+.hx-mask-info svg {
+  color: var(--hot);
+}
+.hx-layer-samples {
+  display: flex;
+  padding-left: 6px;
+}
+.hx-layer-samples i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid #8887;
+  margin-left: -6px;
+}
+.hx-mask-photo.picking {
+  cursor: crosshair;
+}
+.hx-pick-point {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 6px solid;
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 2px #000c,
+    inset 0 0 0 1px white;
+  pointer-events: none;
+}
+.hx-mask-zoom {
+  position: relative;
+}
+.hx-coverage {
+  position: absolute;
+  left: 4px;
+  font:
+    11px var(--font-jetbrains),
+    monospace;
+}
+.hx-coverage i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid #fff5;
+}
+.hx-sample-list {
+  gap: 4px;
+  min-height: 34px;
+  margin-bottom: 12px;
+}
+.hx-sample-list button,
+.hx-suggestions button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 27px;
+  min-width: 0;
+  min-height: 0;
+  height: 29px;
+  padding: 0;
+  border: 1px solid #ffffff3d;
+  border-radius: 6px;
+}
+.hx-sample-list .hx-add-sample {
+  color: var(--dim);
+  border-style: dashed;
+}
+.hx-sample-list svg {
+  width: 14px;
+  height: 14px;
+}
+.hx-sample-list button:not(.hx-add-sample) svg {
+  opacity: 0;
+  color: #fff;
+  background: #121212bf;
+  border-radius: 50%;
+}
+.hx-sample-list button:not(.hx-add-sample):is(:hover, :focus-visible) svg {
+  opacity: 1;
+}
+.hx-pick-mode {
+  margin-bottom: 20px;
+}
+.hx-pick-mode button,
+.hx-edge-row button {
+  background: var(--plate);
+  font-size: 13px;
+}
+.hx-pick-mode button[aria-pressed='true'],
+.hx-edge-row button[aria-pressed='true'] {
+  background: #ff613916;
+}
+.hx-edge-row {
+  margin-bottom: 20px;
+}
+.hx-edge-row button {
+  flex: 0 0 auto;
+  text-align: left;
+}
+.hx-edge-row .hx-range {
+  flex: 1;
+  min-width: 30px;
+}
+.hx-edge-row output {
+  font-size: 12px;
+}
+.hx-mask-controls .hx-mask-animate {
+  margin-top: 10px;
+  width: 100%;
+  background: #28282b;
+  color: var(--ink);
+  font-weight: 600;
+}
+.hx-mask-controls .hx-mask-animate svg {
+  color: var(--hot);
+}
+.hx-mask-controls .hx-mask-tabs button {
+  padding: 0 6px;
+  font-size: 13px;
+  gap: 5px;
+}
+.hx-mask-controls .hx-mask-tabs button svg {
+  width: 15px;
+  height: 15px;
+}
+.hx-mask-controls .hx-mask-tabs {
+  gap: 2px;
+}
+@media (pointer: coarse) {
+  .hx-sample-list button:not(.hx-add-sample) svg {
+    opacity: 0.9;
+  }
+}
+@media (max-width: 860px) and (orientation: portrait), (max-width: 559px) and (min-height: 511px) {
+  .hx-mask-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 8px;
+    /* Hold the photo still when switching between painting and sampling. */
+    height: min(245px, 43dvh);
+    align-content: space-between;
+  }
+  .hx-mask-controls .hx-mask-tabs {
+    grid-column: 1/-1;
+  }
+  .hx-mask-controls .hx-edge-row,
+  .hx-mask-controls .hx-sample-list,
+  .hx-pick-mode {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  .hx-mask-controls .hx-sample-list {
+    min-height: 30px;
+    justify-content: center;
+  }
+  .hx-mask-controls .hx-pick-mode {
+    gap: 5px;
+  }
+  .hx-mask-controls .hx-mask-actions {
+    grid-area: auto;
+    gap: 3px;
+  }
+  .hx-mask-controls .hx-mask-animate {
+    margin: 0;
+    width: 100%;
+  }
+  .hx-mask-controls select {
+    grid-column: 1/-1;
+    order: 10;
+  }
+  .hx-mask-stage {
+    min-height: 0;
+  }
+  .hx-mask-controls .hx-edge-row button {
+    flex: none;
+  }
+  .hx-mask-zoom {
+    justify-content: flex-end;
+    gap: 1px;
+  }
+  .hx-mask-tools .hx-mask-tabs button {
+    padding: 0 7px;
+  }
+  .hx-mask-controls .hx-range {
+    height: 24px;
+  }
+}
+@media (max-width: 355px) {
+  .hx-mask-tools .hx-mask-tabs button {
+    font-size: 12px;
+    padding: 0 5px;
+  }
+  .hx-mask-controls label {
+    font-size: 12px;
+  }
+  .hx-mask-controls button {
+    font-size: 12px;
+  }
+  .hx-coverage {
+    font-size: 10px;
+  }
+}
+@media (max-height: 510px) and (orientation: landscape),
+  (min-width: 560px) and (max-width: 760px) and (orientation: landscape) {
+  .hx-mask-controls .hx-mask-tabs button svg {
+    display: none;
+  }
+  .hx-mask-stage {
+    padding: 0 5px;
+  }
+  .hx-mask-tools .hx-mask-tabs button {
+    padding: 0 5px;
+  }
+  .hx-mask-controls .hx-sample-list {
+    gap: 2px;
+    flex-wrap: wrap;
+    margin: 0;
+  }
+  .hx-mask-zoom {
+    justify-content: flex-end;
+    gap: 1px;
+  }
+  .hx-edge-row {
+    margin: 5px 0;
+  }
+  .hx-mask-actions {
+    padding-top: 5px;
+  }
+  .hx-pick-mode {
+    margin-bottom: 6px;
+  }
+}
+@media (max-height: 510px) and (max-width: 610px) and (orientation: landscape) {
+  .hx-mask-tools > div {
+    gap: 0;
+  }
+  .hx-mask-tools {
+    padding: 3px 0;
+  }
+  .hx-mask-tools .hx-mask-tabs button {
+    padding: 0 3px;
+    font-size: 12px;
+  }
+  .hx-mask footer button {
+    padding: 0 5px;
+  }
+}
+
+.hx-suggestions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 9px;
+}
+.hx-suggestions span,
+.hx-sample-list span {
+  font-size: 13px;
+  color: var(--dim);
+}
+.hx-suggestions span {
+  margin-right: auto;
+}
+.hx-suggestions button {
+  height: 28px;
+  flex: 0 0 28px;
+}
+.hx-suggestions button:hover {
+  outline: 1px solid var(--ink);
+  outline-offset: 1px;
+}
+.hx-mask-controls label:has(input:disabled) {
+  opacity: 0.55;
+}
+.hx-mask-controls :is(.hx-sample-list, .hx-suggestions) button:focus-visible {
+  outline-color: white;
+  outline-offset: 1px;
+}
+@media (max-width: 860px) and (orientation: portrait), (max-width: 559px) and (min-height: 511px) {
+  .hx-suggestions {
+    margin: 0;
+    grid-column: 1/-1;
+  }
+
+  .hx-sample-list {
+    min-height: 30px;
+    height: 30px;
+  }
+  .hx-mask-controls .hx-pick-mode button {
+    min-height: 28px;
+  }
+}
+@media (max-width: 760px) and (orientation: landscape),
+  (max-height: 510px) and (orientation: landscape) {
+  .hx-suggestions {
+    margin: 4px 0;
+    gap: 2px;
+  }
+  .hx-suggestions span {
+    font-size: 11px;
+  }
+  .hx-suggestions button,
+  .hx-sample-list button {
+    flex-basis: 22px;
+    height: 24px;
+  }
+}
+@media (min-width: 761px) and (max-width: 900px) and (orientation: landscape) {
+  .hx-mask-workspace {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .hx-mask-controls {
+    padding: 11px;
+  }
+  .hx-suggestions button,
+  .hx-sample-list button {
+    flex-basis: 24px;
+  }
+  .hx-mask-controls .hx-mask-tabs button svg {
     display: none;
   }
 }

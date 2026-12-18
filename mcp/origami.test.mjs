@@ -6,7 +6,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { strFromU8, unzipSync } from 'fflate';
-import { origamiKit, parseRecipe } from './engine.mjs';
+import { PRESS_PHASES, maskAt, origamiArchive, origamiKit, parseRecipe } from './engine.mjs';
 
 const checkout = process.env.ORIGAMI_SOURCE;
 if (!checkout)
@@ -40,13 +40,13 @@ function evaluate(script) {
     const inputs=[t,patch.inputs[1].defaultValue,play,progress];
     patch.inputs.forEach((input,i)=>ports[input.tag]=inputs[i]);
     __de_eval(patch);
-    return ports[patch.outputs[0].tag];
+    return Object.fromEntries(patch.outputs.map(output=>[output.name,ports[output.tag]]));
   };
   JSON.stringify({
     inputs:patch.inputs.map(i=>[i.name,i.defaultValue]),
     outputs:patch.outputs.map(i=>i.name),
     samples:Array.from({length:241},(_,i)=>get(i/60)),
-    manual:[-1,0.25,0.5,0.75,2].map(t=>get(0,false,t))
+    manual:[-1,...Array.from({length:21},(_,i)=>i/20),2].map(t=>get(0,false,t))
   });
  `;
   return JSON.parse(runInNewContext(core + '\n' + harness, {}, { timeout: 1500 }));
@@ -55,6 +55,24 @@ function evaluate(script) {
 test('the actual Origami verifier rejects a malformed patch', () => {
   assert.throws(() => evaluate('return {};'), /valid Patch object/);
 });
+
+const motion = { x: 0.25, y: -0.1, scale: 1.2, progress: 0.5 };
+const mask = {
+  strokes: [],
+  inverted: false,
+  color: { samples: [[212, 41, 35]], tolerance: 0.32, softness: 0.4 },
+  motion,
+};
+const selected = parseRecipe({ version: 1, layers: [{ effectId: 'invert', mask }] });
+const frames = PRESS_PHASES.map(phase => maskAt(selected, 0, { ...motion, progress: phase / 100 }));
+
+function checkTile(sample, frame) {
+  assert.deepEqual(sample, {
+    Position: { x: 0 - (frame % 5) * 720, y: 0 - Math.floor(frame / 5) * 480, z: 0 },
+    Phase: frame * 5,
+  });
+}
+
 for (const duration of [1, 2, 3, 4]) {
   test('Origami evaluates the exported ' + duration + ' s cycle', () => {
     const file = unzipSync(origamiKit(endpoint, endpoint, duration));
@@ -66,9 +84,27 @@ for (const duration of [1, 2, 3, 4]) {
       ['Progress', 0],
     ]);
     assert.deepEqual(outputs, ['Opacity']);
-    assert.deepEqual(manual, [0, 0.25, 0.5, 0.75, 1]);
-    samples.forEach((value, i) =>
-      assert.ok(Math.abs(value - Math.sin((Math.PI * i) / (duration * 60)) ** 2) < 1e-12)
+    manual.forEach(({ Opacity }, i) =>
+      assert.equal(Opacity, Math.max(0, Math.min(1, (i - 1) / 20)))
+    );
+    samples.forEach(({ Opacity }, i) =>
+      assert.ok(Math.abs(Opacity - Math.sin((Math.PI * i) / (duration * 60)) ** 2) < 1e-12)
+    );
+  });
+
+  test('Origami plays and scrubs the ' + duration + ' s mask animation', () => {
+    const file = unzipSync(origamiArchive(new Uint8Array(), frames, 720, 480, duration, 'mask'));
+    const { inputs, outputs, samples, manual } = evaluate(strFromU8(file['Press.js']));
+    assert.deepEqual(inputs, [
+      ['Time', 0],
+      ['Duration', duration],
+      ['Play', true],
+      ['Progress', 0],
+    ]);
+    assert.deepEqual(outputs, ['Position', 'Phase']);
+    manual.forEach((sample, i) => checkTile(sample, Math.max(0, Math.min(20, i - 1))));
+    samples.forEach((sample, i) =>
+      checkTile(sample, Math.round(20 * Math.sin((Math.PI * i) / (duration * 60)) ** 2))
     );
   });
 }

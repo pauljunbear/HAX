@@ -30,7 +30,7 @@ import {
   type Sheet,
 } from './sheet';
 import { useSheetPreviews } from './useSheetPreviews';
-import Stage from './Stage';
+import Stage, { usePreviewSize } from './Stage';
 
 import { SheetLooks, studies } from './Library';
 
@@ -52,6 +52,7 @@ function Detail({
   onError: (text: string) => void;
 }) {
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
+  const resolution = usePreviewSize(photo);
   const [held, setHeld] = useState(false);
   useEffect(() => {
     let live = true;
@@ -64,7 +65,16 @@ function Detail({
       live = false;
     };
   }, [file, onError]);
-  return <Stage image={photo} recipe={recipe} held={held} setHeld={setHeld} onError={onError} />;
+  return (
+    <Stage
+      resolution={resolution}
+      image={photo}
+      recipe={recipe}
+      held={held}
+      setHeld={setHeld}
+      onError={onError}
+    />
+  );
 }
 
 type Props = {

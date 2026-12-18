@@ -1,6 +1,9 @@
+import { addSample } from '@/lib/mask';
+import { prepareColorRange } from '@/lib/effects/maskSelection';
+import { colorSuggestions } from './toneSamples';
 import { coverageFor } from './brushPreview';
 import { rasterMask } from '@/lib/effects/maskRaster';
-import { blank, appendPoint, draft, position, revise, startStroke } from './brush';
+import { blank, appendPoint, draft, position, revise, startStroke, withoutSample } from './brush';
 
 test('pointer samples are bounded, keep the release point and paint only once', () => {
   const s = startStroke(blank, 'paint', 18, 0, 50, position(-1, 0.5));
@@ -54,4 +57,87 @@ test('erase before the first mark starts full without consuming undo', () => {
   expect(undo.current).toEqual(full.current);
   expect(revise(undo, { start: 'paint' }).current).toEqual(blank);
   expect(revise(undo, 'redo').current).toEqual(painted.current);
+});
+
+test('replacing the final color preserves motion through an empty draft and tool switches', () => {
+  const motion = { x: 0.2, y: -0.1, scale: 1.5, progress: 0.35 };
+  const original = addSample({ ...blank, motion }, [200, 0, 0], false);
+  const empty = revise(draft(original), withoutSample(original, 0));
+  expect(empty.current).toEqual({ ...blank, motion });
+  const erase = revise(empty, { start: 'erase' });
+  expect(erase.current).toEqual({ ...blank, inverted: true, motion });
+  const paint = revise(erase, { start: 'paint' });
+  expect(addSample(paint.current, [1, 2, 3], false).motion).toEqual(motion);
+  expect(revise(paint, 'undo').current).toEqual(original);
+});
+
+test('a single range adjustment undoes as one edit and keeps preceding swatches', () => {
+  const picked = addSample(blank, [11, 44, 72], false);
+  const tuned = (tolerance: number) => ({ ...picked, color: { ...picked.color!, tolerance } });
+  const begin = revise(draft(picked), tuned(0.4));
+  const end = revise(begin, { adjust: tuned(0.9) });
+  const undo = revise(end, 'undo');
+  expect(undo.current).toBe(picked);
+  expect(revise(undo, 'redo').current).toEqual(tuned(0.9));
+});
+
+test('suggested colors ignore transparent pixels and never repeat a flat color', () => {
+  const data = Uint8ClampedArray.of(
+    255,
+    255,
+    255,
+    0,
+    40,
+    50,
+    60,
+    180,
+    40,
+    50,
+    60,
+    255,
+    1,
+    2,
+    3,
+    255
+  );
+  expect(colorSuggestions({ data, width: 4, height: 1 })).toEqual([
+    [1, 2, 3],
+    [40, 50, 60],
+  ]);
+  expect(colorSuggestions({ data: data.slice(0, 4), width: 1, height: 1 })).toEqual([]);
+});
+
+test('the cached color pass plus protected strokes agrees with export after changing thresholds and undoing', () => {
+  const width = 13,
+    height = 9;
+  const before = Uint8ClampedArray.from(
+    { length: width * height * 4 },
+    (_, i) => (Math.floor(i / 4) % width < 6 ? [180, 40, 20, 255] : [10, 160, 200, 255])[i % 4]
+  );
+  const picked = addSample(blank, [185, 40, 22], false);
+  const range = prepareColorRange(picked.color!.samples, width, height, before);
+  const a = startStroke(picked, 'erase', 90, 0, 99, [0.39, 0.5], 70);
+  const b = startStroke(picked, 'paint', 95, 10, 90, [0.61, 0.5], 85);
+  for (const tolerance of [0.05, 0.5, 1]) {
+    const color = { ...picked.color!, tolerance };
+    const render = coverageFor(width, height, before, range(tolerance, color.softness));
+    for (const strokes of [[], [a], [a, b], [a], [], [b]]) {
+      expect(render(strokes)).toEqual(
+        rasterMask({ ...picked, color, strokes }, width, height, before)
+      );
+    }
+  }
+});
+
+test('a visible strip on the right is not skipped when the sample stride divides the width', () => {
+  const width = 1024,
+    height = 1024;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 769; i < width; i++)
+    for (let y = 0; y < height; y++) {
+      const offset = (y * width + i) * 4;
+      data[offset] = 255;
+      data[offset + 3] = 255;
+    }
+  expect(colorSuggestions({ data, width, height })).toEqual([[255, 0, 0]]);
 });

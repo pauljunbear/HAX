@@ -95,7 +95,11 @@ test('real stdio discovery covers the application catalog and eligible filenames
       .filter(tool => !tool.annotations.readOnlyHint)
       .map(tool => tool.name)
       .sort(),
-    ['export_origami', 'render_image', 'render_sheet', 'save_recipe']
+    ['export_mask_motion', 'export_origami', 'render_image', 'render_sheet', 'save_recipe']
+  );
+  assert.equal(
+    tools.find(tool => tool.name === 'sample_color_mask').annotations.readOnlyHint,
+    true
   );
   const { files, truncated } = await call('list_workspace');
   assert.equal(truncated, false);
@@ -355,6 +359,353 @@ test('the brush applies the effect only inside a painted area in inspection and 
   c.drawImage(decoded, 0, 0);
   assert.deepEqual([...c.getImageData(16, 12, 1, 1).data], [219, 199, 143, 255]);
   assert.deepEqual([...c.getImageData(0, 12, 1, 1).data], [36, 56, 112, 255]);
+});
+
+async function stripedPhoto(source) {
+  const photo = createCanvas(32, 24);
+  const c = photo.getContext('2d');
+  c.drawImage(image, 0, 0);
+  c.fillStyle = '#ffffff';
+  c.fillRect(8, 0, 8, 24);
+  c.clearRect(0, 0, 1, 1);
+  const bytes = photo.toBuffer();
+  await writeFile(join(root, source), bytes);
+  return bytes;
+}
+
+const travel = { x: -0.5, y: 0, scale: 1, progress: 0.5 };
+const eraseAcross = {
+  ...stroke,
+  mode: 'erase',
+  edge: 1,
+  points: [
+    [0.2, 0.5],
+    [0.8, 0.5],
+  ],
+  radius: 0.4,
+};
+const movingMask = {
+  inverted: false,
+  strokes: [eraseAcross],
+  color: { samples: [[36, 56, 112]], tolerance: 0, softness: 0 },
+  motion: travel,
+};
+
+test('samples the input to a layer, preserving motion, strokes, order and master mix', async () => {
+  const source = 'sample-strip.png';
+  const bytes = await stripedPhoto(source);
+  const before = await call('list_workspace');
+  const target = { ...movingMask, inverted: true, color: undefined };
+  const doc = {
+    version: 1,
+    layers: [
+      { effectId: 'invert' },
+      { effectId: 'invert', visible: false },
+      { effectId: 'grayscale', mask: target },
+      { effectId: 'invert' },
+    ],
+    mix: 0.25,
+  };
+  const args = { source, recipe: doc, index: 2, x: 1, y: 1 };
+  const pick = params => call('sample_color_mask', { ...args, ...params });
+  const first = await pick({});
+  assert.deepEqual([first.x, first.y, first.width, first.height], [31, 23, 32, 24]);
+  assert.deepEqual(first.sample, [219, 199, 143]);
+  assert.deepEqual(
+    first.recipe,
+    parseRecipe({
+      ...doc,
+      layers: doc.layers.map((layer, i) =>
+        i === 2
+          ? {
+              ...layer,
+              mask: {
+                ...target,
+                color: { samples: [first.sample], tolerance: 0.32, softness: 0.4 },
+              },
+            }
+          : layer
+      ),
+    })
+  );
+  const more = await pick({
+    recipe: first.recipe,
+    x: 0.33,
+    append: true,
+    tolerance: 0,
+    softness: 0.75,
+  });
+  assert.deepEqual(more.sample, [0, 0, 0]);
+  assert.deepEqual(more.recipe.layers[2].mask.color, {
+    samples: [first.sample, more.sample],
+    tolerance: 0,
+    softness: 0.75,
+  });
+  const repeat = await pick({ recipe: more.recipe, append: true });
+  assert.deepEqual(repeat.recipe, more.recipe);
+  const replace = await pick({ recipe: more.recipe });
+  assert.deepEqual(replace.recipe.layers[2].mask.color, {
+    samples: [first.sample],
+    tolerance: 0,
+    softness: 0.75,
+  });
+  const fresh = await pick({ recipe, index: 0 });
+  assert.deepEqual(fresh.recipe.layers[0].mask, {
+    inverted: false,
+    strokes: [],
+    color: { samples: [[36, 56, 112]], tolerance: 0.32, softness: 0.4 },
+  });
+  const blank = await pick({
+    recipe: { version: 1, layers: [{ effectId: 'invert', mask: { strokes: [], inverted: true } }] },
+    index: 0,
+  });
+  assert.deepEqual(blank.recipe.layers[0].mask, fresh.recipe.layers[0].mask);
+  await fails('sample_color_mask', { ...args, recipe, index: 0, x: 0, y: 0 }, /visible pixel/);
+  await fails(
+    'sample_color_mask',
+    { ...args, index: 0, recipe: { version: 1, layers: [{ effectId: 'invert', locked: true }] } },
+    /unlock/i
+  );
+  const full = {
+    ...movingMask,
+    color: { ...movingMask.color, samples: Array.from({ length: 8 }, (_, i) => [i, i, i]) },
+  };
+  await fails(
+    'sample_color_mask',
+    {
+      ...args,
+      index: 0,
+      append: true,
+      recipe: { version: 1, layers: [{ effectId: 'invert', mask: full }] },
+    },
+    /8 color/
+  );
+  await fails('sample_color_mask', { ...args, y: -0.1 }, /invalid|small/i);
+  await fails('sample_color_mask', { ...args, index: 6 }, /layer at this index/);
+  await fails(
+    'sample_color_mask',
+    { ...args, output: 'should-not-write.png' },
+    /invalid|unrecognized/i
+  );
+  assert.deepEqual(await call('list_workspace'), before);
+  assert.deepEqual(await readFile(join(root, source)), bytes);
+});
+
+test('an edge-guided erasure stops at the stripe and a saved color selection moves to the requested point', async () => {
+  const source = 'guided-strip.png';
+  await stripedPhoto(source);
+  const { recipe: selected } = await call('sample_color_mask', {
+    source,
+    recipe,
+    index: 0,
+    x: 0.2,
+    y: 0.5,
+    tolerance: 0,
+    softness: 0,
+  });
+  const { recipe: moving } = await call('edit_recipe', {
+    recipe: selected,
+    operations: [
+      {
+        op: 'update',
+        index: 0,
+        mask: { ...selected.layers[0].mask, strokes: [eraseAcross], motion: travel },
+      },
+    ],
+  });
+  const output = 'guided.json';
+  await call('save_recipe', { recipe: moving, output });
+  const validated = await call('validate_recipe', { recipe: output });
+  assert.deepEqual(validated.recipe.layers[0].mask, movingMask);
+  const render = await call('render_image', { source, recipe: output, output: 'guided.png' });
+  const photo = await loadImage(await readFile(join(root, render.output)));
+  const c = createCanvas(32, 24).getContext('2d');
+  c.drawImage(photo, 0, 0);
+  // At y=12 the guided eraser removed only the left band. Motion moves
+  // the right band [16,32) left by eight pixels at the half-way stop.
+  for (const [x, hex] of [
+    [4, '#243870'],
+    [12, '#000000'],
+    [20, '#DBC78F'],
+    [27, '#243870'],
+  ]) {
+    const { result } = await call('inspect_pixel', { source, recipe: output, x: x / 32, y: 0.5 });
+    assert.equal(result, hex);
+    assert.equal(
+      '#' +
+        Buffer.from(c.getImageData(x, 12, 1, 1).data.slice(0, 3))
+          .toString('hex')
+          .toUpperCase(),
+      hex
+    );
+  }
+  for (const invalid of [
+    { ...movingMask, motion: { ...travel, x: 1.1 } },
+    { ...movingMask, motion: { ...travel, scale: 0 } },
+    { ...movingMask, strokes: [{ ...eraseAcross, edge: 1.5 }] },
+    { ...movingMask, color: { ...movingMask.color, samples: [[1, 2, 3.1]] } },
+    { ...movingMask, color: { ...movingMask.color, bogus: true } },
+  ])
+    await fails(
+      'edit_recipe',
+      { recipe, operations: [{ op: 'update', index: 0, mask: invalid }] },
+      /invalid|big|small|unrecognized/i
+    );
+});
+
+test('Origami mask animation exports all 21 positions with matching editable settings and pixels', async () => {
+  const source = 'travel-strip.png';
+  const bytes = await stripedPhoto(source);
+  const doc = { version: 1, layers: [{ effectId: 'invert', mask: movingMask }] };
+  const args = { source, recipe: doc, output: 'motion.zip', index: 0, seconds: 4 };
+  const result = await call('export_mask_motion', args);
+  assert.deepEqual([result.width, result.height, result.frames, result.seconds], [32, 24, 21, 4]);
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const archive = await readFile(join(root, args.output));
+  const files = unzipSync(archive);
+  const atlas = await loadImage(Buffer.from(files['Press.png']));
+  assert.deepEqual([atlas.width, atlas.height], [160, 120]);
+  const ctx = createCanvas(160, 120).getContext('2d');
+  ctx.drawImage(atlas, 0, 0);
+  assert.match(strFromU8(files['Press.js']), /Duration", types.NUMBER, 4/);
+  assert.match(strFromU8(files['README.txt']), /Mask motion/);
+  assert.equal(Object.keys(files).filter(name => name.endsWith('.json')).length, 21);
+  for (let i = 0; i <= 20; i++) {
+    const phase = String(i * 5).padStart(3, '0');
+    const frame = JSON.parse(strFromU8(files['Recipes/' + phase + '.json']));
+    assert.deepEqual(frame.layers[0].mask, {
+      ...movingMask,
+      motion: { ...travel, progress: i / 20 },
+    });
+    const row = ctx.getImageData((i % 5) * 32, Math.floor(i / 5) * 24 + 12, 32, 1).data;
+    for (let x = 0; x < 32; x++) {
+      const moved = x + (16 * i) / 20;
+      if (Math.min(Math.abs(moved - 16), Math.abs(moved - 32)) < 1) continue;
+      const value = x >= 8 && x < 16 ? 255 : 36;
+      assert.equal(
+        row[x * 4],
+        moved >= 16 && moved < 32 ? 255 - value : value,
+        'phase ' + phase + ', x ' + x
+      );
+    }
+  }
+  await fails('export_mask_motion', args, /taken/);
+  await fails('export_mask_motion', { ...args, recipe }, /motion/);
+  await fails('export_mask_motion', { ...args, output: 'wrong.png' }, /zip/);
+  await fails('export_mask_motion', { ...args, recipe: { ...doc, mix: 0 } }, /mix/i);
+  const exportWith = mask => ({
+    ...args,
+    recipe: { version: 1, layers: [{ effectId: 'invert', mask }] },
+  });
+  await fails(
+    'export_mask_motion',
+    exportWith({ ...movingMask, motion: { x: 0, y: 0, scale: 1, progress: 1 } }),
+    /position|scale/i
+  );
+  await fails(
+    'export_mask_motion',
+    exportWith({ inverted: false, strokes: [], motion: travel }),
+    /select|paint/i
+  );
+  await fails('export_mask_motion', { ...args, maxEdge: 721 }, /invalid|big/i);
+  assert.deepEqual(await readFile(join(root, source)), bytes);
+  assert.deepEqual(await readFile(join(root, args.output)), archive);
+});
+
+test('a motion edit changes only the path and respects locks', async () => {
+  const doc = { version: 1, layers: [{ effectId: 'invert', mask: movingMask }] };
+  const change = { op: 'motion', index: 0, motion: { x: 1, y: -1, scale: 3, progress: 1 } };
+  const { recipe: changed } = await call('edit_recipe', { recipe: doc, operations: [change] });
+  assert.deepEqual(changed.layers[0].mask, { ...movingMask, motion: change.motion });
+  const { recipe: stopped } = await call('edit_recipe', {
+    recipe: changed,
+    operations: [{ ...change, motion: null }],
+  });
+  assert.deepEqual(stopped.layers[0].mask, {
+    inverted: false,
+    strokes: movingMask.strokes,
+    color: movingMask.color,
+  });
+  await fails(
+    'edit_recipe',
+    { recipe: doc, operations: [{ op: 'lock', index: 0, locked: true }, change] },
+    /unlock/i
+  );
+  await fails('edit_recipe', { recipe, operations: [change] }, /mask/i);
+});
+
+test('resized sampling, still export and the middle layer of a mask animation share a raster', async () => {
+  const source = 'scaled-strip.png';
+  await stripedPhoto(source);
+  const maxEdge = 13;
+  const select = await call('sample_color_mask', {
+    source,
+    recipe,
+    index: 0,
+    x: 2.5 / 13,
+    y: 0.5,
+    tolerance: 0,
+    softness: 0,
+    maxEdge,
+  });
+  const selected = await call('render_image', {
+    source,
+    recipe: select.recipe,
+    output: 'scaled-color.png',
+    maxEdge,
+  });
+  const selectedPng = await loadImage(await readFile(join(root, selected.output)));
+  const ctx = createCanvas(13, 10).getContext('2d');
+  ctx.drawImage(selectedPng, 0, 0);
+  assert.deepEqual(
+    [...ctx.getImageData(select.x, select.y, 1, 1).data],
+    [...select.sample.map(v => 255 - v), 255]
+  );
+
+  const mask = {
+    ...movingMask,
+    inverted: true,
+    motion: { x: 0.25, y: -0.125, scale: 0.85, progress: 0 },
+    color: { ...movingMask.color, samples: [[219, 199, 143]], tolerance: 0.2 },
+  };
+  const doc = {
+    version: 1,
+    mix: 0.67,
+    layers: [
+      { effectId: 'invert' },
+      { effectId: 'invert', mask, opacity: 0.64, blend: 'screen', tone: 'highlights' },
+      { effectId: 'brightness', settings: { value: -15 } },
+    ],
+  };
+  const result = await call('export_mask_motion', {
+    source,
+    recipe: doc,
+    index: 1,
+    maxEdge,
+    output: 'scaled-motion.zip',
+  });
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const files = unzipSync(await readFile(join(root, result.output)));
+  const atlas = await loadImage(Buffer.from(files['Press.png']));
+  const sheet = createCanvas(atlas.width, atlas.height).getContext('2d');
+  sheet.drawImage(atlas, 0, 0);
+  for (const i of [0, 10, 20]) {
+    const phase = String(i * 5).padStart(3, '0');
+    const recipe = JSON.parse(strFromU8(files['Recipes/' + phase + '.json']));
+    assert.equal(recipe.layers[1].mask.motion.progress, i / 20);
+    const still = await call('render_image', {
+      source,
+      recipe,
+      output: 'scaled-' + phase + '.png',
+      maxEdge,
+    });
+    ctx.clearRect(0, 0, 13, 10);
+    ctx.drawImage(await loadImage(await readFile(join(root, still.output))), 0, 0);
+    assert.deepEqual(
+      sheet.getImageData((i % 5) * 13, Math.floor(i / 5) * 10, 13, 10).data,
+      ctx.getImageData(0, 0, 13, 10).data
+    );
+  }
 });
 
 test('invalid IDs, unknown fields, invalid values and oversized recipes are rejected', async () => {

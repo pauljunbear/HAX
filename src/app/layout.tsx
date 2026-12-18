@@ -6,6 +6,7 @@ import '../styles/darkroom.css';
 import '../styles/shoot.css';
 import '../styles/press.css';
 import '../styles/mask.css';
+import '../styles/mask-motion.css';
 import type { Metadata } from 'next';
 import { Fraunces, Hanken_Grotesk, JetBrains_Mono } from 'next/font/google';
 

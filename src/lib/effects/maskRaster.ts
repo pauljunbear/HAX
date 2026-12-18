@@ -1,5 +1,14 @@
 import type { BrushMask, BrushStroke } from '../mask';
 import { smoothstep } from './glow';
+import { edgeStroke } from './edgeStroke';
+import { colorCoverage, moveCoverage } from './maskSelection';
+export { colorCoverage, moveCoverage, sampleColor } from './maskSelection';
+
+function inputPixels(before: Uint8ClampedArray | undefined, width: number, height: number) {
+  if (!before || before.length !== 4 * width * height)
+    throw new Error('Color and edge masks need the pixels before this layer.');
+  return before;
+}
 
 interface Segment {
   x: number;
@@ -78,7 +87,8 @@ export function applyStroke(
   coverage: Uint8ClampedArray,
   stroke: BrushStroke,
   width: number,
-  height: number
+  height: number,
+  before?: Uint8ClampedArray
 ): void {
   const { radius, points, opacity, softness, mode } = stroke;
   if (!points.length || opacity <= 0) return;
@@ -121,6 +131,27 @@ export function applyStroke(
     bottom = Math.max(bottom, y);
   }
   if (!path.length) path.push({ x, y, dx: 0, dy: 0, inverseLengthSquared: 0 });
+
+  const minX = Math.max(0, Math.ceil(left - edge));
+  const minY = Math.max(0, Math.ceil(top - edge));
+  const maxX = Math.min(width - 1, Math.floor(right + edge));
+  const maxY = Math.min(height - 1, Math.floor(bottom + edge));
+  const span = maxX - minX + 1;
+  const guided = stroke.edge
+    ? edgeStroke(
+        inputPixels(before, width, height),
+        coverage,
+        width,
+        height,
+        minX,
+        minY,
+        span,
+        maxY - minY + 1,
+        points[0],
+        stroke.edge
+      )
+    : undefined;
+  const output = guided?.values ?? coverage;
 
   // Distance to the path changes by at most the distance moved. A tile's center
   // and half-diagonal bound every pixel in it, including on long diagonals.
@@ -171,37 +202,42 @@ export function applyStroke(
 
     for (let row = y0; row <= y1; row++) {
       let index = row * width + x0;
+      let out = guided ? (row - minY) * span + x0 - minX : index;
       if (solid && opacity === 1) {
-        coverage.fill(target, index, index + x1 - x0 + 1);
+        output.fill(target, out, out + x1 - x0 + 1);
+        guided?.available.fill(1, out, out + x1 - x0 + 1);
         continue;
       }
-      for (let col = x0; col <= x1; col++, index++) {
+      for (let col = x0; col <= x1; col++, index++, out++) {
         const previous = coverage[index];
-        if (previous === target) continue;
+        if (!guided && previous === target) continue;
         let d2 = solid ? 0 : edge2;
         for (let i = 0; d2 > core2 && i < segments.length; i++) {
           d2 = Math.min(d2, distanceSquared(segments[i], col, row));
         }
         if (d2 >= edge2) continue;
         const weight = d2 <= core2 ? 1 : 1 - smoothstep(core, edge, Math.sqrt(d2));
-        coverage[index] = previous + (target - previous) * (weight * opacity);
+        output[out] = previous + (target - previous) * (weight * opacity);
+        if (guided) guided.available[out] = 1;
       }
     }
   }
 
-  tile(
-    Math.max(0, Math.ceil(left - edge)),
-    Math.max(0, Math.ceil(top - edge)),
-    Math.min(width - 1, Math.floor(right + edge)),
-    Math.min(height - 1, Math.floor(bottom + edge)),
-    path,
-    0
-  );
+  tile(minX, minY, maxX, maxY, path, 0);
+  guided?.commit();
 }
 
-export function rasterMask(mask: BrushMask, width: number, height: number): Uint8ClampedArray {
-  const coverage = new Uint8ClampedArray(width * height);
-  for (const stroke of mask.strokes) applyStroke(coverage, stroke, width, height);
+export function rasterMask(
+  mask: BrushMask,
+  width: number,
+  height: number,
+  before?: Uint8ClampedArray
+): Uint8ClampedArray {
+  let coverage = mask.color
+    ? colorCoverage(mask.color, width, height, inputPixels(before, width, height))
+    : new Uint8ClampedArray(width * height);
+  for (const stroke of mask.strokes) applyStroke(coverage, stroke, width, height, before);
+  if (mask.motion?.progress) coverage = moveCoverage(coverage, width, height, mask.motion);
   if (mask.inverted) invertCoverage(coverage);
   return coverage;
 }

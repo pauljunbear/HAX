@@ -4,6 +4,8 @@
 
 An editor wants to give a building a print texture while keeping a face natural. They need to see where the effect lands, extend the same shape to a color adjustment and change either effect later. The source stays intact. A saved look, a full-size still, a contact sheet and a texture animation must all carry that selection.
 
+For color selection, edge protection and animated masks, see [Move the effect](selection-motion.md).
+
 ## Using a mask
 
 1. Start with a visible layer and open its brush. **Paint** reveals the effect on a clean mask. Start with **Erase** to show the whole effect and brush it away. Changing tools before the first mark does not spend an undo step.
@@ -21,7 +23,7 @@ A Studio v1 layer may include an optional `mask`. The ordered strokes store frac
 
 Each stroke paints or erases once per covered pixel, including self-intersections. Softness controls the falloff and strength controls the maximum change. Inversion complements the finished 8-bit coverage. The mask mixes each fully composited result with its input, including alpha. Overall Mix is applied once at the end. Later effects can sample nearby pixels and change results outside the mask. A mask limits its own layer.
 
-The last visible layer reuses its before and after pixels while painting. The dialog retains one previous mask buffer for appended marks. Branches and replacement masks invalidate that buffer. Earlier layers trigger a new render of the dependent stack on release. The editor uses a preview up to 1,440 pixels along the long edge. Check **Full res** for fine edges and patterns where available.
+The last visible layer reuses its before and after pixels while painting. The dialog retains one previous mask buffer for appended marks. Branches and replacement masks invalidate that buffer. Earlier layers trigger a new render of the dependent stack on release. The normal preview uses up to 1,440 pixels along the long edge. Enable **Full res** before opening the brush to work at source resolution on eligible photos.
 
 A recipe can carry 256 strokes and 6,144 points in total, including hidden layers and independent copies. Oversized strokes and copies are rejected as a whole. JSON exports containing masks use compact formatting. The existing 256 KiB import ceiling remains. Save the settings and source separately. Exact geometry in a recipe may reveal the outline of a subject.
 

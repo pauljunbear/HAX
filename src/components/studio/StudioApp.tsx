@@ -34,8 +34,10 @@ import MyLooks from './MyLooks';
 import ContactSheet from './ContactSheet';
 import { emptySheet, MAX_PHOTOS } from './sheet';
 import Controls, { Range } from './Controls';
-import Stage from './Stage';
+import Stage, { usePreviewSize } from './Stage';
 import InspectDialog from './InspectDialog';
+import { hasSelection } from '@/lib/mask';
+import MaskMotionDialog from './MaskMotionDialog';
 import BrushDialog from './BrushDialog';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
@@ -65,6 +67,8 @@ export default function StudioApp() {
   const { recipe } = edit;
   const { layers } = recipe;
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const resolution = usePreviewSize(image);
+  const { setFullSize } = resolution;
   const [activeFile, setActiveFile] = useState<File | null>(null);
   const [filename, setFilename] = useState('Studio sample');
   const library = useSavedLooks();
@@ -77,14 +81,18 @@ export default function StudioApp() {
   const [lab, openLab] = useState(false);
   const [brush, setBrush] = useState<{
     index: number;
-    trigger: HTMLButtonElement;
+    trigger?: HTMLButtonElement;
+    motion?: boolean;
     photo: HTMLImageElement;
     stack: Edit['recipe'];
   }>();
   const closeBrush = () => {
     setBrush(undefined);
-    requestAnimationFrame(() => brush?.trigger.focus());
+    requestAnimationFrame(() =>
+      (brush?.trigger?.isConnected ? brush.trigger : labButton.current)?.focus()
+    );
   };
+  const MaskEditor = brush?.motion ? MaskMotionDialog : BrushDialog;
   const labButton = useRef<HTMLButtonElement>(null);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -119,6 +127,7 @@ export default function StudioApp() {
         if (currentURL.current) URL.revokeObjectURL(currentURL.current);
         currentURL.current = temporary ? url : undefined;
         setBrush(undefined);
+        setFullSize(false);
         setImage(img);
         setActiveFile(file ?? null);
         setFilename(label);
@@ -126,6 +135,18 @@ export default function StudioApp() {
         setNotice('');
         if (document) {
           dispatch({ type: 'reset', value: document });
+          if (
+            url === '/examples/source.jpg' &&
+            getParams().get('sheet') !== 'study' &&
+            document.recipe.mix
+          ) {
+            const tab = getParams().get('lab');
+            const index = document.recipe.layers.findLastIndex(
+              l => l.visible && l.opacity > 0 && hasSelection(l.mask)
+            );
+            if (index >= 0 && (tab === 'motion' || tab === 'mask'))
+              setBrush({ photo: img, stack: document.recipe, index, motion: tab === 'motion' });
+          }
         }
         return true;
       } catch (e) {
@@ -135,7 +156,7 @@ export default function StudioApp() {
         if (temporary && currentURL.current !== url) URL.revokeObjectURL(url);
       }
     },
-    [existing]
+    [setFullSize, existing]
   );
 
   useEffect(() => {
@@ -545,6 +566,7 @@ export default function StudioApp() {
       <div className="hx-desk" tabIndex={-1} id="editor">
         <div className="hx-work">
           <Stage
+            resolution={resolution}
             key={image?.src}
             image={image}
             recipe={recipe}
@@ -656,13 +678,13 @@ export default function StudioApp() {
               edit={edit}
               set={set}
               select={index => dispatch({ type: 'select', index })}
-              openMask={(index, trigger) => {
+              openMask={(index, trigger, motion) => {
                 if (!image) return setNotice('Open a photo first.');
                 if (!layers[index].visible) return setNotice('Show this layer before painting.');
                 if (!layers[index].opacity || !recipe.mix)
                   return setNotice('Raise Opacity and Mix above zero to see this layer.');
                 setHeld(false);
-                setBrush({ index, trigger, photo: image, stack: recipe });
+                setBrush({ index, trigger, photo: image, stack: recipe, motion });
               }}
             />
             {!layers.length && (
@@ -753,7 +775,8 @@ export default function StudioApp() {
         />
       )}
       {brush && brush.stack === recipe && brush.photo === image && (
-        <BrushDialog
+        <MaskEditor
+          previewEdge={resolution.edge}
           image={image}
           recipe={recipe}
           index={brush.index}

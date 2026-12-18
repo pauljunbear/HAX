@@ -3,6 +3,9 @@ import {
   Brush,
   Eraser,
   FlipHorizontal2,
+  Pipette,
+  ScanLine,
+  MoveRight,
   Hand,
   Maximize,
   Minus,
@@ -13,7 +16,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  addSample,
+  hasSelection,
   type BrushMask,
+  type RGB,
   type BrushStroke,
   MAX_MASK_POINTS,
   MAX_MASK_STROKES,
@@ -22,6 +28,8 @@ import {
 import type { Recipe } from '@/lib/recipe';
 import { labelFor, Range } from './Controls';
 import {
+  clearMarks,
+  withoutSample,
   appendPoint,
   blank,
   draft,
@@ -31,21 +39,25 @@ import {
   type Point,
   type Tool,
 } from './brush';
+import ColorTools, { hexColor } from './ColorTools';
+import MaskMotionDialog from './MaskMotionDialog';
 import { useBrushPreview, type View } from './brushPreview';
 
 type Props = {
   image: HTMLImageElement;
+  previewEdge: number;
   recipe: Recipe;
   index: number;
   close: () => void;
   apply: (mask?: BrushMask) => void;
 };
 type Gesture =
+  | { id: number; picker: true }
   | { id: number; stroke: BrushStroke }
   | { id: number; x: number; y: number; left: number; top: number };
 type Pen = React.PointerEvent<HTMLDivElement>;
 
-export default function BrushDialog({ image, recipe, index, close, apply }: Props) {
+export default function BrushDialog({ image, previewEdge, recipe, index, close, apply }: Props) {
   const layer = recipe.layers[index];
   const dialog = useRef<HTMLDialogElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -57,7 +69,12 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
   const [cursor, move] = useState<Point>();
   const [selected, choose] = useState<Tool>('paint');
   const mask = state.current;
-  const tool = mask.strokes.length ? selected : mask.inverted ? 'erase' : 'paint';
+  const [picking, setPicking] = useState(!!layer.mask?.color);
+  const [replace, setReplace] = useState(false);
+  const [edge, setEdge] = useState(0);
+  const [motion, setMotion] = useState<Recipe>();
+  const animateButton = useRef<HTMLButtonElement>(null);
+  const tool = hasSelection(mask) ? selected : mask.inverted ? 'erase' : 'paint';
   const [pan, setPan] = useState(false);
   const [view, see] = useState<View>('Result');
   const [zoom, setZoom] = useState(1);
@@ -66,19 +83,28 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
   const [strength, setStrength] = useState(100);
   const [warning, warn] = useState('');
   const ratio = image.naturalWidth / image.naturalHeight;
-  const { photo, map, showMap, busy, error, hasMark } = useBrushPreview(
+  const { photo, suggestions, map, showMap, busy, error, amount, pick, ready } = useBrushPreview(
     image,
     recipe,
     index,
     mask,
     live,
-    view
+    view,
+    previewEdge
   );
   const used = useMemo(
     () => maskUsage(recipe.layers.map((layer, i) => (i === index ? { mask } : layer))),
     [recipe, index, mask]
   );
-  const empty = !mask.inverted && !mask.strokes.length;
+  const empty = !mask.inverted && !hasSelection(mask);
+  const hasMark = hasSelection(mask) && amount > 0;
+  const tint = picking && cursor && !pan ? pick(...cursor) : undefined;
+  const placement =
+    amount > 0 && amount < 0.005
+      ? '<1%'
+      : amount > 0.995 && amount < 1
+        ? '>99%'
+        : Math.round(amount * 100) + '%';
   const name = labelFor(layer.effectId);
 
   function stop() {
@@ -118,13 +144,38 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
 
   function select(next: Tool) {
     setPan(false);
+    setPicking(false);
+    if (view === 'Input') see('Result');
     choose(next);
-    if (!mask.strokes.length) change({ start: next });
+    if (!hasSelection(mask)) change({ start: next });
   }
   function edit(action: BrushMask | 'undo' | 'redo') {
     stop();
     warn('');
     change(action);
+  }
+  function selectColor() {
+    setPan(false);
+    setPicking(true);
+    setReplace(false);
+    see('Input');
+    warn('');
+    if (!hasSelection(mask)) change({ start: 'paint' });
+  }
+  function sample(p: Point) {
+    addColor(pick(...p));
+  }
+  function addColor(rgb?: RGB) {
+    if (!rgb) return warn('Choose a visible pixel in the photo.');
+    try {
+      const next = addSample(mask, rgb, replace);
+      if (next === mask) return warn('This color is already selected.');
+      edit(next);
+      setReplace(false);
+      if (view === 'Input') see('Result');
+    } catch (e) {
+      warn(e instanceof Error ? e.message : 'Could not select this color.');
+    }
   }
   function copyFrom(i: number) {
     const source = recipe.layers[i].mask;
@@ -137,6 +188,8 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
       return;
     }
     edit(source);
+    setPicking(!!source.color);
+    see('Result');
   }
   function fits(stroke: BrushStroke) {
     if (used.strokes >= MAX_MASK_STROKES || used.points + stroke.points.length > MAX_MASK_POINTS) {
@@ -156,7 +209,7 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
     return position((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
   }
   function begin(e: Pen) {
-    if (!e.isPrimary || gesture.current || e.button !== 0) return;
+    if (!e.isPrimary || gesture.current || e.button !== 0 || !ready) return;
     e.preventDefault();
     const el = viewport.current!;
     e.currentTarget.focus({ preventScroll: true });
@@ -172,7 +225,13 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
       return;
     }
     const p = point(e);
-    const stroke = startStroke(mask, tool, size, soft, strength, p);
+    if (picking) {
+      move(p);
+      gesture.current = { id: e.pointerId, picker: true };
+      return;
+    }
+    if (view === 'Input') see('Result');
+    const stroke = startStroke(mask, tool, size, soft, strength, p, edge);
     if (!fits(stroke)) return;
     warn('');
     move(p);
@@ -182,7 +241,7 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
   function track(e: Pen) {
     const g = gesture.current;
     if (!e.isPrimary || (g && g.id !== e.pointerId)) return;
-    if (g && !('stroke' in g)) {
+    if (g && 'left' in g) {
       const el = viewport.current!;
       el.scrollLeft = g.left + g.x - e.clientX;
       el.scrollTop = g.top + g.y - e.clientY;
@@ -190,7 +249,7 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
     }
     const p = point(e);
     move(p);
-    if (!g) return;
+    if (!g || !('stroke' in g)) return;
     appendPoint(g.stroke, p, ratio, false);
     if (!fits(g.stroke) || frame.current) return;
     frame.current = requestAnimationFrame(() => {
@@ -201,7 +260,17 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
   function finish(e: Pen) {
     const g = gesture.current;
     if (g?.id !== e.pointerId) return;
-    if ('stroke' in g) {
+    if ('picker' in g) {
+      stop();
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom
+      )
+        sample(point(e));
+    } else if ('stroke' in g) {
       appendPoint(g.stroke, point(e), ratio, true);
       commit(g.stroke);
     } else stop();
@@ -224,18 +293,25 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
       return;
     }
     if (e.altKey || gesture.current || e.target instanceof HTMLSelectElement) return;
-    if (key === 'b' || key === 'e') select(key === 'b' ? 'paint' : 'erase');
+    if (key === 'i') selectColor();
+    else if (key === 'b' || key === 'e') select(key === 'b' ? 'paint' : 'erase');
     else if (key === '[' || key === ']')
       setSize(v => Math.max(1, Math.min(100, v + (key === '[' ? -1 : 1))));
     else return;
     e.preventDefault();
   }
   function stamp(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (pan || gesture.current || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!ready || pan || gesture.current || e.metaKey || e.ctrlKey || e.altKey) return;
     const [x, y] = cursor ?? [0.5, 0.5];
     const step = e.shiftKey ? 0.05 : 0.005;
     if (e.key === 'Enter' || e.key === ' ') {
-      if (!e.repeat) commit(startStroke(mask, tool, size, soft, strength, [x, y]));
+      if (!e.repeat) {
+        if (picking) sample([x, y]);
+        else {
+          if (view === 'Input') see('Result');
+          commit(startStroke(mask, tool, size, soft, strength, [x, y], edge));
+        }
+      }
     } else if (e.key.startsWith('Arrow')) {
       const p = position(
         x + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0),
@@ -252,245 +328,369 @@ export default function BrushDialog({ image, recipe, index, close, apply }: Prop
     } else return;
     e.preventDefault();
   }
-  const hint =
-    !hasMark && mask.strokes.length
-      ? 'The mask is empty. Paint an area or undo the last change.'
-      : empty
-        ? 'Paint to reveal this layer. Erase starts with the full photo.'
-        : view === 'Mask'
-          ? 'White shows the effect. Black hides it.'
-          : view === 'Overlay'
-            ? 'Orange shows where the effect is applied.'
-            : pan
-              ? 'Drag the photo to reposition.'
-              : tool === 'paint'
-                ? 'Paint to reveal more of this layer.'
-                : 'Erase to hide this layer.';
+  const hint = pan
+    ? 'Drag the photo to reposition.'
+    : picking
+      ? replace
+        ? 'Pick a color to replace all samples.'
+        : 'Pick a color in the photo or choose a swatch.'
+      : !hasMark && hasSelection(mask)
+        ? 'The mask is empty. Paint an area or undo the last change.'
+        : empty
+          ? 'Paint to reveal this layer. Erase starts with the full photo.'
+          : view === 'Mask'
+            ? 'White shows the effect. Black hides it.'
+            : view === 'Overlay'
+              ? 'Orange shows where the effect is applied.'
+              : edge > 0
+                ? 'Start inside an edge. Lift to select another area.'
+                : tool === 'paint'
+                  ? 'Paint to reveal more of this layer.'
+                  : 'Erase to hide this layer.';
   return (
-    <dialog
-      ref={dialog}
-      className="hx-mask"
-      aria-labelledby="mask-title"
-      onCancel={close}
-      onKeyDown={shortcut}
-    >
-      <span id="brush-navigation" hidden>
-        Use arrows to move the brush, Shift for larger steps, and Enter to stamp. B paints and E
-        erases.
-      </span>
-      <header>
-        <Brush />
-        <h2 id="mask-title">Layer mask</h2>
-        <span>{name}</span>
-        <button aria-label="Close mask editor" onClick={close}>
-          <X />
-        </button>
-      </header>
-      <div className="hx-mask-workspace">
-        <div className="hx-mask-stage">
-          <div className="hx-mask-tools">
-            <div className="hx-mask-tabs" aria-label="Preview" role="group">
-              {(['Result', 'Overlay', 'Mask'] as const).map(mode => (
-                <button key={mode} aria-pressed={mode === view} onClick={() => see(mode)}>
-                  {mode}
+    <>
+      <dialog
+        ref={dialog}
+        className="hx-mask"
+        aria-labelledby="mask-title"
+        onCancel={close}
+        onKeyDown={shortcut}
+      >
+        <span id="brush-navigation" hidden>
+          Use arrows to move the brush, Shift for larger steps, and Enter to stamp. B paints and E
+          erases. Press I to sample a color.
+        </span>
+        <header>
+          <Brush />
+          <h2 id="mask-title">Layer mask</h2>
+          <span>
+            {previewEdge > 1440 ? 'Full res / ' : ''}
+            {mask.motion ? 'Start / ' : ''}
+            {name}
+          </span>
+          <button aria-label="Close mask editor" onClick={close}>
+            <X />
+          </button>
+        </header>
+        <div className="hx-mask-workspace">
+          <div className="hx-mask-stage">
+            <div className="hx-mask-tools">
+              <div className="hx-mask-tabs" aria-label="Preview" role="group">
+                {(['Result', 'Input', 'Overlay', 'Mask'] as const).map(mode => (
+                  <button key={mode} aria-pressed={mode === view} onClick={() => see(mode)}>
+                    {mode}
+                  </button>
+                ))}
+              </div>
+              <div>
+                <button
+                  aria-label="Undo stroke"
+                  title="Undo (⌘Z)"
+                  disabled={!state.past.length}
+                  onClick={() => edit('undo')}
+                >
+                  <Undo />
                 </button>
-              ))}
-            </div>
-            <div>
-              <button
-                aria-label="Undo stroke"
-                title="Undo (⌘Z)"
-                disabled={!state.past.length}
-                onClick={() => edit('undo')}
-              >
-                <Undo />
-              </button>
-              <button
-                aria-label="Redo stroke"
-                title="Redo (⇧⌘Z)"
-                disabled={!state.future.length}
-                onClick={() => edit('redo')}
-              >
-                <Redo />
-              </button>
-            </div>
-          </div>
-          <div ref={viewport} className="hx-mask-viewport">
-            <div
-              className="hx-mask-paper"
-              style={{
-                width: 'max(100%, ' + photoWidth + ')',
-                height: 'max(100%, ' + photoHeight + ')',
-              }}
-            >
-              <div
-                role="application"
-                aria-label="Paint on photo"
-                aria-describedby="brush-navigation"
-                tabIndex={0}
-                className={'hx-mask-photo' + (pan ? ' pan' : '')}
-                style={{
-                  width: photoWidth,
-                  aspectRatio: ratio,
-                }}
-                onPointerDown={begin}
-                onPointerMove={track}
-                onPointerUp={finish}
-                onPointerLeave={() => {
-                  if (!gesture.current) move(undefined);
-                }}
-                onPointerCancel={cancel}
-                onLostPointerCapture={cancel}
-                onKeyDown={stamp}
-                onFocus={() => move(p => p ?? [0.5, 0.5])}
-                onBlur={() => move(undefined)}
-              >
-                <canvas ref={photo} aria-label="Masked result" aria-busy={busy} />
-                <canvas ref={map} hidden={!showMap} aria-label="Mask coverage" />
-                {cursor && !pan && (
-                  <div
-                    className="hx-mask-ring"
-                    style={{
-                      left: cursor[0] * 100 + '%',
-                      top: cursor[1] * 100 + '%',
-                      width: size / Math.max(1, ratio) + '%',
-                    }}
-                  >
-                    <i style={{ width: 100 - soft + '%' }} />
-                  </div>
-                )}
+                <button
+                  aria-label="Redo stroke"
+                  title="Redo (⇧⌘Z)"
+                  disabled={!state.future.length}
+                  onClick={() => edit('redo')}
+                >
+                  <Redo />
+                </button>
               </div>
             </div>
+            <div ref={viewport} className="hx-mask-viewport">
+              <div
+                className="hx-mask-paper"
+                style={{
+                  width: 'max(100%, ' + photoWidth + ')',
+                  height: 'max(100%, ' + photoHeight + ')',
+                }}
+              >
+                <div
+                  role="application"
+                  aria-label="Paint on photo"
+                  aria-describedby="brush-navigation"
+                  tabIndex={0}
+                  className={'hx-mask-photo' + (pan ? ' pan' : picking ? ' picking' : '')}
+                  style={{
+                    width: photoWidth,
+                    aspectRatio: ratio,
+                  }}
+                  onPointerDown={begin}
+                  onPointerMove={track}
+                  onPointerUp={finish}
+                  onPointerLeave={() => {
+                    if (!gesture.current) move(undefined);
+                  }}
+                  onPointerCancel={cancel}
+                  onLostPointerCapture={cancel}
+                  onKeyDown={stamp}
+                  onFocus={() => move(p => p ?? [0.5, 0.5])}
+                  onBlur={() => move(undefined)}
+                >
+                  <canvas
+                    ref={photo}
+                    hidden={view === 'Input'}
+                    aria-label="Masked result"
+                    aria-busy={busy}
+                  />
+                  <canvas
+                    ref={map}
+                    hidden={!showMap}
+                    aria-label={view === 'Input' ? 'Input to layer' : 'Mask coverage'}
+                  />
+                  {cursor && !pan && picking && (
+                    <div
+                      className="hx-pick-point"
+                      style={{
+                        left: cursor[0] * 100 + '%',
+                        top: cursor[1] * 100 + '%',
+                        borderColor: tint ? hexColor(tint) : 'white',
+                      }}
+                    />
+                  )}
+                  {cursor && !pan && !picking && (
+                    <div
+                      className="hx-mask-ring"
+                      style={{
+                        left: cursor[0] * 100 + '%',
+                        top: cursor[1] * 100 + '%',
+                        width: size / Math.max(1, ratio) + '%',
+                      }}
+                    >
+                      <i style={{ width: 100 - soft + '%' }} />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="hx-mask-zoom">
+              <span className="hx-coverage" title="Average coverage of the mask">
+                {tint ? (
+                  <>
+                    <i style={{ backgroundColor: hexColor(tint) }} />
+                    {hexColor(tint)}
+                  </>
+                ) : ready ? (
+                  placement + ' selected'
+                ) : (
+                  'Reading…'
+                )}
+              </span>
+              <button
+                aria-label="Pan photo"
+                title="Pan photo"
+                aria-pressed={pan}
+                disabled={zoom === 1}
+                onClick={() => setPan(v => !v)}
+              >
+                <Hand />
+              </button>
+              <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => magnify(zoom / 2)}>
+                <Minus />
+              </button>
+              <output>{zoom}×</output>
+              <button aria-label="Zoom in" disabled={zoom >= 8} onClick={() => magnify(zoom * 2)}>
+                <Plus />
+              </button>
+              <button aria-label="Fit photo" title="Fit photo" onClick={() => magnify(1)}>
+                <Maximize />
+              </button>
+            </div>
           </div>
-          <div className="hx-mask-zoom">
-            <button
-              aria-label="Pan photo"
-              title="Pan photo"
-              aria-pressed={pan}
-              disabled={zoom === 1}
-              onClick={() => setPan(v => !v)}
-            >
-              <Hand />
-            </button>
-            <button aria-label="Zoom out" disabled={zoom <= 1} onClick={() => magnify(zoom / 2)}>
-              <Minus />
-            </button>
-            <output>{zoom}×</output>
-            <button aria-label="Zoom in" disabled={zoom >= 8} onClick={() => magnify(zoom * 2)}>
-              <Plus />
-            </button>
-            <button aria-label="Fit photo" title="Fit photo" onClick={() => magnify(1)}>
-              <Maximize />
-            </button>
-          </div>
-        </div>
-        <div className="hx-mask-controls">
-          <div className="hx-mask-tabs" role="group" aria-label="Brush tool">
-            <button
-              title="Paint (B)"
-              aria-pressed={!pan && tool === 'paint'}
-              onClick={() => select('paint')}
-            >
-              <Brush />
-              Paint
-            </button>
-            <button
-              title="Erase (E)"
-              aria-pressed={!pan && tool === 'erase'}
-              onClick={() => select('erase')}
-            >
-              <Eraser />
-              Erase
-            </button>
-          </div>
-          {(
-            [
-              ['Size', size, setSize, 1],
-              ['Softness', soft, setSoft, 0],
-              ['Strength', strength, setStrength, 1],
-            ] as const
-          ).map(([label, value, set, min]) => (
-            <label key={label}>
-              {label}
-              <output>{value}%</output>
-              <Range
-                label={'Brush ' + label.toLowerCase()}
-                min={min}
-                max={100}
-                step={1}
-                value={value}
-                text={value + '%'}
-                change={set}
+          <div className="hx-mask-controls">
+            <div className="hx-mask-tabs" role="group" aria-label="Brush tool">
+              <button title="Sample color (I)" aria-pressed={!pan && picking} onClick={selectColor}>
+                <Pipette />
+                Color
+              </button>
+              <button
+                title="Paint (B)"
+                aria-pressed={!pan && !picking && tool === 'paint'}
+                onClick={() => select('paint')}
+              >
+                <Brush />
+                Paint
+              </button>
+              <button
+                title="Erase (E)"
+                aria-pressed={!pan && !picking && tool === 'erase'}
+                onClick={() => select('erase')}
+              >
+                <Eraser />
+                Erase
+              </button>
+            </div>
+            {picking ? (
+              <ColorTools
+                range={mask.color}
+                replace={replace}
+                suggestions={suggestions}
+                sample={addColor}
+                setReplace={value => {
+                  setReplace(value);
+                  setPan(false);
+                  see('Input');
+                }}
+                remove={i => {
+                  edit(withoutSample(mask, i));
+                  setReplace(false);
+                }}
+                tune={(color, continuation) => {
+                  const next = { ...mask, color };
+                  if (continuation) change({ adjust: next });
+                  else edit(next);
+                }}
               />
-            </label>
-          ))}
-          <div className="hx-mask-actions">
+            ) : (
+              <>
+                {(
+                  [
+                    ['Size', size, setSize, 1],
+                    ['Softness', soft, setSoft, 0],
+                    ['Strength', strength, setStrength, 1],
+                  ] as const
+                ).map(([label, value, set, min]) => (
+                  <label key={label}>
+                    {label}
+                    <output>{value}%</output>
+                    <Range
+                      label={'Brush ' + label.toLowerCase()}
+                      min={min}
+                      max={100}
+                      step={1}
+                      value={value}
+                      text={value + '%'}
+                      change={set}
+                    />
+                  </label>
+                ))}
+                <div className="hx-edge-row">
+                  <button
+                    title="Keep new strokes inside connected edges"
+                    aria-pressed={!!edge}
+                    onClick={() => setEdge(edge ? 0 : 65)}
+                  >
+                    <ScanLine />
+                    Protect edges
+                  </button>
+                  {edge > 0 && (
+                    <>
+                      <Range
+                        label="Edge protection"
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={edge}
+                        change={setEdge}
+                        text={edge + '%'}
+                      />
+                      <output>{edge}%</output>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+            <div className="hx-mask-actions">
+              <button
+                onClick={() =>
+                  hasSelection(mask)
+                    ? edit({ ...mask, inverted: !mask.inverted })
+                    : select(mask.inverted ? 'paint' : 'erase')
+                }
+                aria-pressed={mask.inverted}
+              >
+                <FlipHorizontal2 />
+                Invert
+              </button>
+              <button
+                disabled={empty}
+                onClick={() => {
+                  edit(clearMarks(mask));
+                  choose('paint');
+                  if (picking) see('Input');
+                  setPan(false);
+                }}
+              >
+                <RotateCcw />
+                Clear
+              </button>
+            </div>
+            {recipe.layers.some((l, i) => i !== index && hasSelection(l.mask)) && (
+              <select
+                aria-label="Copy mask from layer"
+                value=""
+                onChange={e => copyFrom(Number(e.currentTarget.value))}
+              >
+                <option value="" disabled>
+                  Copy mask from…
+                </option>
+                {recipe.layers.map((l, i) =>
+                  i !== index && hasSelection(l.mask) ? (
+                    <option key={i} value={i}>
+                      {String(i + 1).padStart(2, '0')} / {labelFor(l.effectId)}
+                      {l.mask?.motion ? ' + motion' : ''}
+                    </option>
+                  ) : null
+                )}
+              </select>
+            )}
             <button
-              onClick={() =>
-                mask.strokes.length
-                  ? edit({ ...mask, inverted: !mask.inverted })
-                  : select(mask.inverted ? 'paint' : 'erase')
-              }
-              aria-pressed={mask.inverted}
-            >
-              <FlipHorizontal2 />
-              Invert
-            </button>
-            <button
-              disabled={empty}
+              className="hx-mask-animate"
+              ref={animateButton}
+              disabled={!hasMark || !!live || busy || !!error}
               onClick={() => {
-                edit(blank);
-                choose('paint');
-                setPan(false);
+                const layers = recipe.layers.slice();
+                layers[index] = { ...layer, mask };
+                setMotion({ ...recipe, layers });
               }}
             >
-              <RotateCcw />
-              Clear
+              <MoveRight />
+              {mask.motion ? 'Edit motion' : 'Animate mask'}
+            </button>
+            <p className="hx-mask-keys">
+              {picking
+                ? 'Input shows the photo before this effect. Result shows the whole stack.'
+                : 'I picks a color. B paints and E erases. Use [ and ] to resize the brush.'}
+            </p>
+          </div>
+        </div>
+        <footer>
+          <p role="status" className={error || warning ? 'hx-mask-warn' : ''}>
+            {error || warning || (busy ? 'Updating preview…' : hint)}
+          </p>
+          <div>
+            {layer.mask && (
+              <button className="hx-unmask" onClick={() => apply()}>
+                Remove mask
+              </button>
+            )}
+            <button onClick={close}>Cancel</button>
+            <button
+              className="hx-mask-save"
+              disabled={!!error || busy || !!live || !hasMark || !state.past.length}
+              onClick={() => apply(mask)}
+            >
+              Apply mask
             </button>
           </div>
-          {recipe.layers.some((l, i) => i !== index && l.mask?.strokes.length) && (
-            <select
-              aria-label="Copy mask from layer"
-              value=""
-              onChange={e => copyFrom(Number(e.currentTarget.value))}
-            >
-              <option value="" disabled>
-                Copy mask from…
-              </option>
-              {recipe.layers.map((l, i) =>
-                i !== index && l.mask?.strokes.length ? (
-                  <option key={i} value={i}>
-                    {String(i + 1).padStart(2, '0')} / {labelFor(l.effectId)}
-                  </option>
-                ) : null
-              )}
-            </select>
-          )}
-          <p className="hx-mask-keys">
-            Use [ and ] to resize the brush. Press B to paint or E to erase.
-          </p>
-        </div>
-      </div>
-      <footer>
-        <p role="status" className={error || warning ? 'hx-mask-warn' : ''}>
-          {error || warning || (busy ? 'Updating preview…' : hint)}
-        </p>
-        <div>
-          {layer.mask && (
-            <button className="hx-unmask" onClick={() => apply()}>
-              Remove mask
-            </button>
-          )}
-          <button onClick={close}>Cancel</button>
-          <button
-            className="hx-mask-save"
-            disabled={!!error || busy || !!live || !hasMark || !state.past.length}
-            onClick={() => apply(mask)}
-          >
-            Apply mask
-          </button>
-        </div>
-      </footer>
-    </dialog>
+        </footer>
+      </dialog>
+      {motion && (
+        <MaskMotionDialog
+          image={image}
+          recipe={motion}
+          index={index}
+          apply={apply}
+          close={() => {
+            setMotion(undefined);
+            requestAnimationFrame(() => animateButton.current?.focus());
+          }}
+        />
+      )}
+    </>
   );
 }

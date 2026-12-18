@@ -1,4 +1,4 @@
-import { roundMaskCoordinate, type BrushMask, type BrushStroke } from '@/lib/mask';
+import { roundMaskCoordinate, type BrushMask, type BrushStroke, hasSelection } from '@/lib/mask';
 
 export type Point = BrushStroke['points'][number];
 export type Tool = BrushStroke['mode'];
@@ -28,15 +28,30 @@ export function startStroke(
   size: number,
   soft: number,
   strength: number,
-  point: Point
+  point: Point,
+  edge = 0
 ): BrushStroke {
   return {
     mode: mask.inverted ? (tool === 'paint' ? 'erase' : 'paint') : tool,
     radius: size / 200,
     softness: soft / 100,
     opacity: strength / 100,
+    ...(edge > 0 ? { edge: edge / 100 } : {}),
     points: [point],
   };
+}
+
+// Empty drafts can be repainted. Only Remove motion should drop the saved path.
+export function clearMarks(mask: BrushMask): BrushMask {
+  return mask.motion ? { ...blank, motion: mask.motion } : blank;
+}
+
+export function withoutSample(mask: BrushMask, index: number): BrushMask {
+  if (!mask.color) return mask;
+  const samples = mask.color.samples.filter((_, i) => i !== index);
+  if (!samples.length)
+    return mask.strokes.length ? { ...mask, color: undefined } : clearMarks(mask);
+  return { ...mask, color: { ...mask.color, samples } };
 }
 
 type Draft = { past: BrushMask[]; current: BrushMask; future: BrushMask[] };
@@ -46,7 +61,7 @@ export function draft(current: BrushMask): Draft {
 
 export function revise(
   { past, current, future }: Draft,
-  action: BrushMask | 'undo' | 'redo' | { start: Tool }
+  action: BrushMask | 'undo' | 'redo' | { start: Tool } | { adjust: BrushMask }
 ): Draft {
   if (action === 'undo')
     return past.length
@@ -56,11 +71,14 @@ export function revise(
     return future.length
       ? { past: [...past, current], current: future[0], future: future.slice(1) }
       : { past, current, future };
+  if ('adjust' in action) return { past, current: action.adjust, future: [] };
   // Tool selection previews the correct starting coverage. Only the mark adds history.
   if ('start' in action)
     return {
       past,
-      current: current.strokes.length ? current : { ...blank, inverted: action.start === 'erase' },
+      current: hasSelection(current)
+        ? current
+        : { ...clearMarks(current), inverted: action.start === 'erase' },
       future,
     };
   return { past: [...past.slice(-79), current], current: action, future: [] };

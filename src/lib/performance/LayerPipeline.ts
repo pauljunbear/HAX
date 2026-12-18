@@ -73,7 +73,11 @@ function composite(
   { blend = 'normal', tone = 'all', mask }: Compositing = {}
 ): void {
   if (opacity <= 0) return;
-  if (mask && !mask.strokes.some(stroke => stroke.mode === 'paint' && stroke.opacity > 0)) {
+  if (
+    mask &&
+    !mask.color &&
+    !mask.strokes.some(stroke => stroke.mode === 'paint' && stroke.opacity > 0)
+  ) {
     if (!mask.inverted) return;
     mask = undefined;
   }
@@ -94,7 +98,7 @@ function composite(
         img.data[i] = img.data[i] * opacity + before[i] * inv;
       }
     }
-    if (mask) mixMask(before, img.data, rasterMask(mask, img.width, img.height));
+    if (mask) mixMask(before, img.data, rasterMask(mask, img.width, img.height, before));
   } finally {
     pool.release(before);
   }

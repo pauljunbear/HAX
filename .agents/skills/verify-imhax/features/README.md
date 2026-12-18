@@ -5,6 +5,7 @@
 | Studio, Classic and optional studies | `/`, `/studio`, `/classic`, `/examples/` in review mode | [Edit and compare](studio.md)                  |
 | My looks and contact sheet           | Studio and optional local photo set                     | [Save, compare and export](shoot.md)           |
 | Brush masks                          | Studio → layer brush                                    | [Paint, copy and verify a selection](masks.md) |
+| Color selection and mask motion      | Studio → layer brush → Color or Animate mask            | [Check selection and motion](selections.md)    |
 | Texture lab                          | Layers → Texture lab                                    | [Compare prints and animate](texture.md)       |
 | Assistant and Origami                | Local standard input and output, Studio Loop            | [Render, trace and carry an edit](tools.md)    |
 

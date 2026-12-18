@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createCanvas, Image, type Canvas } from 'canvas';
 import { useAppStore } from '@/lib/store';
 import StudioApp from './StudioApp';
@@ -341,3 +341,126 @@ test('texture tuning stays local until Apply, then updates exactly one editable 
   click('Redo');
   expect(screen.getByRole('heading', { name: 'Ripple' })).toBeInTheDocument();
 });
+
+const brushPanel = () => within(screen.getByRole('dialog', { name: 'Layer mask' }));
+const brushControl = (name: string) => fireEvent.click(brushPanel().getByRole('button', { name }));
+const brushKey = (key: string) =>
+  fireEvent.keyDown(brushPanel().getByLabelText('Paint on photo'), { key });
+async function maskedPixel(x: number, y: number, expected: number[]) {
+  await waitFor(() => {
+    const canvas = screen.getByLabelText('Masked result') as HTMLCanvasElement;
+    expect(canvas).toHaveAttribute('aria-busy', 'false');
+    expect(Array.from(surface(canvas).getContext('2d').getImageData(x, y, 1, 1).data)).toEqual(
+      expected
+    );
+  });
+}
+
+test('a sampled layer stays editable through an erase, a cancelled animation and one applied move', async () => {
+  load(file(negative));
+  await pixels(inverted);
+  click('Paint mask on Invert');
+  await maskedPixel(12, 12, original);
+  brushKey('i');
+  expect(screen.getByLabelText('Masked result')).not.toBeVisible();
+  brushControl('Sample #243870');
+  await maskedPixel(12, 12, inverted);
+  brushControl('Mask');
+  expect(screen.getByLabelText('Mask coverage')).toBeVisible();
+  brushControl('Result');
+  expect(screen.getByLabelText('Mask coverage')).not.toBeVisible();
+  const slider = screen.getByLabelText('Color tolerance');
+  fireEvent.pointerDown(slider);
+  change('Color tolerance', '71');
+  change('Color tolerance', '78');
+  fireEvent.pointerUp(slider);
+  brushControl('Undo stroke');
+  expect(slider).toHaveValue('32');
+  brushControl('Redo stroke');
+  expect(slider).toHaveValue('78');
+  brushControl('Remove sample #243870');
+  await maskedPixel(12, 12, original);
+  brushKey('Enter');
+  await maskedPixel(12, 12, inverted);
+  brushKey('e');
+  brushControl('Protect edges');
+  change('Edge protection', '72');
+  change('Brush size', '50');
+  change('Brush softness', '0');
+  brushKey('Enter');
+  await maskedPixel(24, 16, original);
+  await maskedPixel(12, 12, inverted);
+  brushControl('Animate mask');
+  await screen.findByLabelText('Mask progress');
+  click('Grow');
+  click('Close mask motion');
+  await maskedPixel(24, 16, original);
+  brushControl('Apply mask');
+  await pixels(inverted);
+  click('Animate mask on Invert');
+  await screen.findByLabelText('Mask progress');
+  click('Left');
+  change('End horizontal', '-25');
+  change('Mask duration', '1');
+  await waitFor(() => expect(button('Download motion')).toBeEnabled(), { timeout: 3000 });
+  click('Go to start');
+  change('Mask progress', '50');
+  click('Overlay');
+  click('Play mask');
+  click('Pause mask');
+  click('Go to end');
+  change('Motion format', 'zip');
+  click('Download motion');
+  await waitFor(() => expect(downloads).toContain('imhax-mask.zip'));
+  click('Apply motion');
+  await pixels(original);
+  click('Undo');
+  await pixels(inverted);
+  click('Redo');
+  await pixels(original);
+  click('Animate mask on Invert');
+  await screen.findByLabelText('Mask progress');
+  expect(screen.getByLabelText('End horizontal')).toHaveValue('-25');
+  click('Remove motion');
+  await pixels(inverted);
+}, 15000);
+
+test('a middle selection samples its input and recomputes later effects, including after undo', async () => {
+  load(file({ version: 1, layers: [{ effectId: 'invert' }, { effectId: 'grayscale' }] }));
+  await screen.findByLabelText('Paint mask on Invert');
+  click('Paint mask on Invert');
+  await waitFor(() =>
+    expect(screen.getByLabelText('Masked result')).toHaveAttribute('aria-busy', 'false')
+  );
+  const tone = () => {
+    const canvas = screen.getByLabelText('Masked result') as HTMLCanvasElement;
+    const [r, g, b] = surface(canvas).getContext('2d').getImageData(24, 16, 1, 1).data;
+    expect(r).toBe(g);
+    expect(g).toBe(b);
+    return r;
+  };
+  const dark = tone();
+  expect(dark).toBeLessThan(128);
+  brushControl('Color');
+  brushControl('Sample #243870');
+  await waitFor(() => expect(tone()).toBeGreaterThan(128));
+  brushControl('Invert');
+  await waitFor(() => expect(tone()).toEqual(dark));
+  brushControl('Undo stroke');
+  await waitFor(() => expect(tone()).toBeGreaterThan(128));
+  brushControl('Apply mask');
+  click('Paint mask on Grayscale');
+  change('Copy mask from layer', '0');
+  await maskedPixel(24, 16, inverted);
+  brushControl('Color');
+  brushControl('Replace');
+  brushKey('Enter');
+  expect(button('Remove sample #DBC78F')).toBeInTheDocument();
+  brushControl('Cancel');
+  click('Edit mask on Invert');
+  await waitFor(() =>
+    expect(screen.getByLabelText('Masked result')).toHaveAttribute('aria-busy', 'false')
+  );
+  brushControl('Remove mask');
+  await screen.findByLabelText('Paint mask on Invert');
+}, 10000);

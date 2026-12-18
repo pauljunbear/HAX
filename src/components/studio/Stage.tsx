@@ -5,13 +5,26 @@ import type { Recipe } from '@/lib/recipe';
 
 type Result = { data: Uint8ClampedArray; recomputed: number; path: string };
 type Request = { key: string; layers: Recipe['layers'] };
+export function usePreviewSize(image: HTMLImageElement | null) {
+  const [fullSize, setFullSize] = useState(false);
+  const canProof =
+    image &&
+    Math.max(image.naturalWidth, image.naturalHeight) > 1440 &&
+    image.naturalWidth * image.naturalHeight <= 8_000_000 &&
+    Math.max(image.naturalWidth, image.naturalHeight) <= 8192;
+  const edge = canProof && fullSize ? 8192 : 1440;
+  return { fullSize, setFullSize, canProof, edge };
+}
+
 export default function Stage({
+  resolution,
   image,
   recipe,
   held,
   setHeld,
   onError,
 }: {
+  resolution: ReturnType<typeof usePreviewSize>;
   image: HTMLImageElement | null;
   recipe: Recipe;
   held: boolean;
@@ -22,13 +35,7 @@ export default function Stage({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState('Loading photo');
   const [summary, setSummary] = useState('');
-  const [fullSize, setFullSize] = useState(false);
-  const canProof =
-    image &&
-    Math.max(image.naturalWidth, image.naturalHeight) > 1440 &&
-    image.naturalWidth * image.naturalHeight <= 8_000_000 &&
-    Math.max(image.naturalWidth, image.naturalHeight) <= 8192;
-  const edge = canProof && fullSize ? 8192 : 1440;
+  const { fullSize, setFullSize, canProof, edge } = resolution;
   // A newly selected stack is pending even before the next animation frame.
   const [settled, setSettled] = useState('');
   const key = useMemo(
@@ -211,7 +218,9 @@ export default function Stage({
             className="hx-detail"
             aria-label="Full resolution preview"
             aria-pressed={fullSize}
-            title={fullSize ? 'Return to quick preview' : 'Check texture at export resolution'}
+            title={
+              fullSize ? 'Return to quick preview' : 'Check effects and masks at export resolution'
+            }
             onClick={() => {
               setSettled('');
               setFrame(null);

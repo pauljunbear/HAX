@@ -3,6 +3,7 @@
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
 - [Paint an effect onto part of a photo](docs/brush-masks.md)
+- [Select a color, protect edges and animate a mask](docs/selection-motion.md)
 - [Explore textures and animate a print](docs/texture-lab.md)
 - [Save a look and edit a shoot](docs/shoot.md)
 - [Audit and measurements](docs/studio-audit.md)
@@ -23,6 +24,10 @@ Open a photograph, try combinations on the actual image, and keep the parts you 
 ## Paint a layer
 
 Choose the brush beside a layer. Paint to reveal the effect or begin with Erase to brush it away. Use Overlay to check the edges. Apply the mask, open a second layer’s brush and choose **Copy mask from…** to reuse the painted shape. Saved looks and printed frames retain their masks.
+
+## Move a selection
+
+Open **Color** in the brush and sample the photo before the effect. Adjust Tolerance, then paint with **Protect edges**. Use **Animate mask** and drag the photo to place the end of the move. Apply saves the current frame and the path. Download exports an interactive player, a GIF or 21 editable frames for Origami.
 
 ## Keep the colors and move the ink
 

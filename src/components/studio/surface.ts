@@ -93,6 +93,18 @@ export class Session {
   }
 }
 
+// The picker, boundary detector and motion track must all see the same input.
+// Only a last visible effect can be mixed locally without rerunning later layers.
+export async function prepareLayer(session: Session, recipe: Recipe, index: number) {
+  const prefix = recipe.layers.slice(0, index);
+  const before = (await session.render(prefix)).data;
+  const top = !recipe.layers.slice(index + 1).some(l => l.visible && l.opacity > 0);
+  const after = top
+    ? (await session.render([...prefix, { ...recipe.layers[index], mask: undefined }])).data
+    : undefined;
+  return { source: session.source, before, after };
+}
+
 export function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

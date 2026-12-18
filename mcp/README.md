@@ -31,21 +31,23 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 
 ## Tool guide
 
-| Tool               | What it does                                                                                                                                                                                                         |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_workspace`   | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
-| `list_catalog`     | Lists effect IDs, hidden legacy filters, curated looks and moods.                                                                                                                                                    |
-| `describe_effect`  | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
-| `get_look`         | Returns a named look as an editable recipe.                                                                                                                                                                          |
-| `compose_recipe`   | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
-| `suggest_textures` | Ranks six print textures based on light and detail in the current edit. Takes `source` and an optional `recipe`. Returns a reason and six editable `entries` ready for `render_sheet`. Reads only.                   |
-| `validate_recipe`  | Checks a recipe or loads a JSON file and fills omitted settings with defaults.                                                                                                                                       |
-| `edit_recipe`      | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
-| `save_recipe`      | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
-| `render_image`     | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
-| `inspect_pixel`    | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
-| `export_origami`   | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
-| `render_sheet`     | Writes a labeled grid with the original and up to 12 looks or custom recipes.                                                                                                                                        |
+| Tool                 | What it does                                                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_workspace`     | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
+| `list_catalog`       | Lists effect IDs, hidden legacy filters, curated looks and moods.                                                                                                                                                    |
+| `describe_effect`    | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
+| `get_look`           | Returns a named look as an editable recipe.                                                                                                                                                                          |
+| `compose_recipe`     | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
+| `suggest_textures`   | Ranks six print textures based on light and detail in the current edit. Takes `source` and an optional `recipe`. Returns a reason and six editable `entries` ready for `render_sheet`. Reads only.                   |
+| `validate_recipe`    | Checks a recipe or loads a JSON file and fills omitted settings with defaults.                                                                                                                                       |
+| `edit_recipe`        | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
+| `save_recipe`        | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
+| `render_image`       | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
+| `sample_color_mask`  | Selects a color entering one layer. Returns the RGB sample and an updated recipe. Reads only.                                                                                                                        |
+| `inspect_pixel`      | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
+| `export_origami`     | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
+| `export_mask_motion` | Creates an Origami ZIP with 21 frames of one moving selection, a JavaScript patch, wiring instructions and editable recipes.                                                                                         |
+| `render_sheet`       | Writes a labeled grid with the original and up to 12 looks or custom recipes.                                                                                                                                        |
 
 Use `recipe` with an inline object or an existing JSON filename when reading. The shortest usable inline recipe specifies a version and layers. This example inverts a photo at 25% overall mix.
 
@@ -110,7 +112,7 @@ Ask for the [catalog](../docs/filter-catalog.md) to see legal names. To compare 
 
 ## Paint a local effect
 
-Ask the assistant to apply a layer just to the subject or to protect a face from a texture. A brush mask starts empty. Each `paint` stroke reveals the effect and each `erase` stroke removes coverage. Set `inverted` to true to flip the completed mask. The layer’s opacity, tone and blend settings still apply.
+Ask the assistant to apply a layer just to the subject or to protect a face from a texture. A mask starts with matching colors or an empty selection. Each `paint` stroke reveals the effect and each `erase` stroke removes coverage. Motion moves the finished selection. Set `inverted` to true to flip the result after motion. The layer’s opacity, tone and blend settings still apply.
 
 This `edit_recipe` call draws a soft spot in the center of the photo on the first layer. Use `inspect_pixel` to check the result inside and outside the spot before saving.
 
@@ -134,12 +136,68 @@ This `edit_recipe` call draws a soft spot in the center of the photo on the firs
 
 - Each point is an `[x, y]` pair from 0 to 1, measured from the left and top. A single point makes a dot. Additional points draw a connected path. The recipe keeps five decimal places.
 - The radius ranges from 0.001 to 0.5 of the shorter photo edge. Softness goes from 0 for a hard edge to 1 for a fully feathered edge. Opacity goes from 0 to 1.
+- An optional `edge` value controls how closely a stroke follows boundaries. Start on the side you want to paint or erase. Use 0 for a free brush or 1 for the strongest guidance.
 - An update replaces the entire mask. Omit `mask` to keep it. Use `"mask": null` in an update to restore a full-frame layer. Unlock the layer before changing it.
 - Each recipe can hold up to 256 strokes and 6,144 points combined across all layers. Masked recipes save as compact JSON.
 
+## Select a color
+
+Use `sample_color_mask` to pick the sky or a shade of paint. The example inverts matching colors on the first layer. Coordinates run from 0 to 1 from the left and top.
+
+```json
+{
+  "source": "bay.jpg",
+  "recipe": { "version": 1, "layers": [{ "effectId": "invert" }] },
+  "index": 0,
+  "x": 0.36,
+  "y": 0.42,
+  "tolerance": 0.32,
+  "softness": 0.4,
+  "maxEdge": 720
+}
+```
+
+The sampler applies earlier visible layers before reading the pixel. It skips the selected layer, later layers and overall Mix. A fully transparent pixel cannot be sampled. The result includes `sample` as three RGB integers from 0 to 255, pixel coordinates, dimensions and an editable `recipe`. Pass that recipe to `render_image` or use `save_recipe` to keep it as `bay-selected.json`. Match `maxEdge` across sampling and rendering for exact color picks. Sampling defaults to 1440.
+
+By default a pick replaces the color samples and keeps strokes, motion and any existing selection’s inversion. Set `append` to true to add another color, up to eight distinct samples. Both controls range from 0 to 1. Raise `tolerance` to include more colors and `softness` to smooth the transition. Omitted controls keep their previous values or use the defaults shown above.
+
+## Move a selection in Origami
+
+Use `edit_recipe` to set a path on a layer with a selection. This example moves it right by a quarter of the image width, up by a tenth of its height and enlarges it by 20%. The still preview shows the halfway point.
+
+```json
+{
+  "recipe": "bay-selected.json",
+  "operations": [
+    {
+      "op": "motion",
+      "index": 0,
+      "motion": { "x": 0.25, "y": -0.1, "scale": 1.2, "progress": 0.5 }
+    }
+  ]
+}
+```
+
+Both offsets range from −1 to 1. Scale ranges from 0.25 to 3 around the image center. Progress runs from 0 to 1. Use `"motion": null` in this operation to clear the path while keeping the selection.
+
+Save the returned recipe as `bay-moving.json`, then call `export_mask_motion`. Choose a visible layer with a change in position or scale. Raise the layer opacity and Mix above zero.
+
+```json
+{
+  "source": "bay.jpg",
+  "recipe": "bay-moving.json",
+  "index": 0,
+  "output": "bay-motion.zip",
+  "seconds": 2,
+  "maxEdge": 720
+}
+```
+
+Each frame has a longest side of up to 720 pixels. Choose 1–4 whole seconds. The ZIP always covers the full path in 5% steps regardless of the still preview. Follow `README.txt` to wire `Press.js` and `Press.png` in Origami. To edit a frame in Studio, reopen the same photo and load its matching recipe from `Recipes/000.json` through `Recipes/100.json`.
+
 ## Local file boundary
 
-- Choose an existing, dedicated folder. The assistant sees candidate filenames, file sizes, settings and render metadata. The server returns no image bytes and makes no network requests.
+- Choose an existing, dedicated folder. The assistant sees candidate filenames, file sizes, settings, sampled colors and render metadata. The server returns no image bytes and makes no network requests.
 - Use simple filenames directly in the folder. Links, hidden names, paths and URLs are rejected. A save always requires a new filename. The server has no delete or overwrite tool.
 - Source images are JPEG or PNG up to 32 MiB, 48 megapixels and 16,384 pixels per side. Recipe files accept up to 256 KiB and 64 layers.
 - A single render keeps the photo’s size up to 8 megapixels and 8,192 pixels per panel. Use `maxEdge` to reduce the longest side before applying effects. A sheet defaults to 480 pixels per photo and allows 8 megapixels total. Smaller previews can change the apparent size of grain and patterns.

@@ -1,24 +1,31 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { invertCoverage, applyStroke, mixMask } from '@/lib/effects/maskRaster';
-import type { BrushMask, BrushStroke } from '@/lib/mask';
+import { invertCoverage, applyStroke, mixMask, sampleColor } from '@/lib/effects/maskRaster';
+import type { BrushMask, BrushStroke, RGB } from '@/lib/mask';
+import { maskPixel, prepareColorRange } from '@/lib/effects/maskSelection';
 import type { Recipe } from '@/lib/recipe';
-import { Session, raster, draw, blend } from './surface';
+import { colorSuggestions } from './toneSamples';
+import { prepareLayer, Session, raster, draw, blend } from './surface';
 
-export type View = 'Result' | 'Overlay' | 'Mask';
-type Pair = { source: ImageData; before: Uint8ClampedArray; after: Uint8ClampedArray };
+export type View = 'Result' | 'Overlay' | 'Mask' | 'Input';
+type Pair = Awaited<ReturnType<typeof prepareLayer>>;
 
 // Retain one un-inverted buffer. A new stroke shares the immutable prefix
 // with the last mark. Undo, replacement and branches rebuild if needed.
-export function coverageFor(width: number, height: number) {
+export function coverageFor(
+  width: number,
+  height: number,
+  before?: Uint8ClampedArray,
+  initial: Uint8ClampedArray = new Uint8ClampedArray(width * height)
+) {
   let previous: BrushStroke[] = [];
-  let data = new Uint8ClampedArray(width * height);
+  let data = initial;
   return (strokes: BrushStroke[]) => {
     const extendsPrevious =
       strokes.length >= previous.length && previous.every((stroke, i) => stroke === strokes[i]);
     if (extendsPrevious && strokes.length === previous.length) return data;
-    const next = extendsPrevious ? data.slice() : new Uint8ClampedArray(width * height);
+    const next = extendsPrevious ? data.slice() : initial.slice();
     for (let i = extendsPrevious ? previous.length : 0; i < strokes.length; i++)
-      applyStroke(next, strokes[i], width, height);
+      applyStroke(next, strokes[i], width, height, before);
     previous = strokes;
     data = next;
     return next;
@@ -50,15 +57,17 @@ export function useBrushPreview(
   index: number,
   mask: BrushMask,
   live: BrushStroke | undefined,
-  view: View
+  view: View,
+  previewEdge: number
 ) {
   const photo = useRef<HTMLCanvasElement>(null);
   const map = useRef<HTMLCanvasElement>(null);
+  const maskAtStart = useMemo(() => (mask.motion ? { ...mask, motion: undefined } : mask), [mask]);
   const [pair, setPair] = useState<Pair>();
   const [error, fail] = useState('');
   const [settled, setSettled] = useState<BrushMask>();
   const enqueue = useRef<((draft: BrushMask) => void) | null>(null);
-  const last = !recipe.layers.slice(index + 1).some(layer => layer.visible && layer.opacity > 0);
+  const last = !!pair?.after;
 
   useEffect(() => {
     let closed = false;
@@ -69,16 +78,13 @@ export function useBrushPreview(
       if (!closed) fail('Preview failed. Close the brush and try a smaller photo.');
     };
     async function setup() {
-      const source = raster(image, 1440);
+      const source = raster(image, previewEdge);
       const worker = (session = new Session(source));
       const layer = recipe.layers[index];
-      if (last) {
-        // Only the mix changes during painting. Render the costly effect once.
-        const prefix = recipe.layers.slice(0, index);
-        const before = await worker.render(prefix);
-        if (closed) return;
-        const after = await worker.render([...prefix, { ...layer, mask: undefined }]);
-        if (!closed) setPair({ source, before: before.data, after: after.data });
+      const pixels = await prepareLayer(worker, recipe, index);
+      if (closed) return;
+      if (pixels.after) {
+        setPair(pixels);
         return;
       }
       // Later layers can depend on every input pixel. Recompute the actual stack
@@ -107,6 +113,7 @@ export function useBrushPreview(
         pending = draft;
         if (!running) void run();
       };
+      setPair(pixels);
     }
     void setup().catch(failed);
     return () => {
@@ -114,36 +121,77 @@ export function useBrushPreview(
       enqueue.current = null;
       session?.close();
     };
-  }, [image, recipe, index, last]);
+  }, [image, recipe, index, previewEdge]);
   useEffect(() => {
-    enqueue.current?.(mask);
-  }, [mask]);
+    if (pair) enqueue.current?.(maskAtStart);
+  }, [pair, maskAtStart]);
 
-  const scale = Math.min(1, 1440 / Math.max(image.naturalWidth, image.naturalHeight));
+  const scale = Math.min(1, previewEdge / Math.max(image.naturalWidth, image.naturalHeight));
   const width = Math.max(1, Math.round(image.naturalWidth * scale));
   const height = Math.max(1, Math.round(image.naturalHeight * scale));
-  const readCoverage = useMemo(() => coverageFor(width, height), [width, height]);
-  const base = readCoverage(mask.strokes);
-  const hasMark = useMemo(
-    () => mask.strokes.length > 0 && base.some(v => (mask.inverted ? v !== 255 : v > 0)),
-    [mask, base]
+  const suggestions = useMemo(
+    () => (pair ? colorSuggestions({ width, height, data: pair.before }) : []),
+    [width, height, pair]
+  );
+  const samples = mask.color?.samples;
+  const colorMap = useMemo(
+    () => (samples && pair ? prepareColorRange(samples, width, height, pair.before) : undefined),
+    [samples, width, height, pair]
+  );
+  const readCoverage = useMemo(
+    () =>
+      coverageFor(
+        width,
+        height,
+        pair?.before,
+        colorMap && mask.color ? colorMap(mask.color.tolerance, mask.color.softness) : undefined
+      ),
+    [width, height, pair, colorMap, mask.color]
+  );
+  const base = useMemo(
+    () => (pair ? readCoverage(mask.strokes) : new Uint8ClampedArray(width * height)),
+    [readCoverage, mask.strokes, width, height, pair]
   );
   const coverage = useMemo(() => {
     if (!live && !mask.inverted) return base;
     const next = base.slice();
-    if (live) applyStroke(next, live, width, height);
+    if (live && pair) applyStroke(next, live, width, height, pair.before);
     if (mask.inverted) invertCoverage(next);
     return next;
-  }, [base, live, mask.inverted, width, height]);
+  }, [base, live, mask.inverted, width, height, pair]);
+  const amount = useMemo(() => {
+    let sum = 0;
+    for (let i = 0; i < coverage.length; i++) sum += coverage[i];
+    return sum / (coverage.length * 255);
+  }, [coverage]);
   const showMap = view !== 'Result' || (!!live && !last);
   useLayoutEffect(() => {
-    if (showMap && map.current) paintMap(map.current, coverage, width, height, view !== 'Mask');
-  }, [coverage, width, height, view, showMap]);
+    if (!showMap || !map.current || !pair) return;
+    if (view === 'Input') draw(map.current, blend(pair.source, pair.before, 1));
+    else paintMap(map.current, coverage, width, height, view !== 'Mask');
+  }, [coverage, width, height, view, showMap, pair]);
   useLayoutEffect(() => {
-    if (!pair || !photo.current) return;
+    if (!pair?.after || !photo.current) return;
     const pixels = pair.after.slice();
     mixMask(pair.before, pixels, coverage);
     draw(photo.current, blend(pair.source, pixels, recipe.mix));
   }, [pair, coverage, recipe.mix]);
-  return { photo, map, showMap, error, hasMark, busy: !error && (last ? !pair : mask !== settled) };
+  function pick(x: number, y: number): RGB | undefined {
+    if (!pair) return;
+    const px = maskPixel(x, width);
+    const py = maskPixel(y, height);
+    if (!pair.before[(py * width + px) * 4 + 3]) return;
+    return sampleColor(pair.before, width, height, x, y);
+  }
+  return {
+    photo,
+    suggestions,
+    map,
+    showMap,
+    error,
+    amount,
+    pick,
+    ready: !!pair,
+    busy: !error && (!pair || (!last && maskAtStart !== settled)),
+  };
 }

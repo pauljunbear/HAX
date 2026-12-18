@@ -4,6 +4,9 @@ import {
   TONES,
   MAX_LAYERS,
   MAX_MASK_POINTS,
+  MAX_COLOR_SAMPLES,
+  MIN_MASK_SCALE,
+  MAX_MASK_SCALE,
   MAX_MASK_STROKES,
   MIN_BRUSH_RADIUS,
   MAX_BRUSH_RADIUS,
@@ -31,19 +34,44 @@ const stroke = z.strictObject({
     .describe('Fraction of the shorter image edge.'),
   softness: amount,
   opacity: amount,
+  edge: amount
+    .optional()
+    .describe('Edge guidance from 0 (off) to 1 (strong). The first point seeds the selection.'),
   points: z
     .array(z.array(amount).length(2))
     .min(1)
     .max(MAX_MASK_POINTS)
     .describe('Pairs [x, y] from the left and top.'),
 });
+const color = z.strictObject({
+  samples: z
+    .array(z.array(z.int().min(0).max(255)).length(3))
+    .min(1)
+    .max(MAX_COLOR_SAMPLES)
+    .describe('One or more [red, green, blue] samples taken before this layer.'),
+  tolerance: amount,
+  softness: amount,
+});
+const displacement = z.number().min(-1).max(1);
+const motion = z.strictObject({
+  x: displacement.describe('Horizontal end displacement as a fraction of image width.'),
+  y: displacement.describe('Vertical end displacement as a fraction of image height.'),
+  scale: z
+    .number()
+    .min(MIN_MASK_SCALE)
+    .max(MAX_MASK_SCALE)
+    .describe('End scale about the image center.'),
+  progress: amount.describe('Current fraction of travel. Use 0 for the start and 1 for the end.'),
+});
 const mask = z
   .strictObject({
     inverted: z.boolean(),
     strokes: z.array(stroke).max(MAX_MASK_STROKES),
+    color: color.optional(),
+    motion: motion.optional(),
   })
   .describe(
-    `Start empty, paint or erase in order, then invert if requested. Up to ${MAX_MASK_STROKES} strokes and ${MAX_MASK_POINTS} points across all layers.`
+    `Start with matching colors or empty coverage, apply strokes, move and scale, then invert if requested. Up to ${MAX_MASK_STROKES} strokes and ${MAX_MASK_POINTS} points across all layers.`
   );
 const fields = {
   settings: settings.optional(),
@@ -66,7 +94,7 @@ export const inline = z.strictObject({
 export const recipeInput = z
   .union([inline, filename])
   .describe('A Studio recipe or a .json filename.');
-const index = z
+export const index = z
   .int()
   .min(0)
   .max(MAX_LAYERS - 1);
@@ -81,6 +109,7 @@ export const edits = z
         mask: mask.nullable().optional(),
       }),
       z.strictObject({ op: z.literal('lock'), index, locked: z.boolean() }),
+      z.strictObject({ op: z.literal('motion'), index, motion: motion.nullable() }),
       z.strictObject({ op: z.literal('move'), index, to: index }),
       z.strictObject({ op: z.literal('remove'), index }),
     ])
@@ -120,6 +149,12 @@ export async function editRecipe({ recipe, operations = [], mix }) {
     if (current.locked) throw new Error('Unlock this layer before changing it.');
     if (edit.op === 'remove') {
       layers.splice(edit.index, 1);
+    } else if (edit.op === 'motion') {
+      if (!current.mask) throw new Error('Choose a layer with a mask before adding motion.');
+      layers[edit.index] = parseLayer({
+        ...current,
+        mask: { ...current.mask, motion: edit.motion ?? undefined },
+      });
     } else if (edit.op === 'move') {
       if (!layers[edit.to]) throw new Error('No layer at the target index.');
       layers.splice(edit.index, 1);

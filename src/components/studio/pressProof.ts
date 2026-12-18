@@ -1,18 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  PRESS_PHASES,
-  PRESS_PREVIEW_EDGE,
-  suggestPress,
-  pressRecipe,
-  type PressStyle,
-} from '@/lib/press';
+import { useEffect, useMemo, useState } from 'react';
+import { PRESS_PREVIEW_EDGE, suggestPress, pressRecipe, type PressStyle } from '@/lib/press';
 import { type Recipe, MAX_LAYERS } from '@/lib/recipe';
 import { Session, raster, blend } from './surface';
-
-const last = PRESS_PHASES.length - 1;
-export const phaseAt = (progress: number) =>
-  PRESS_PHASES[Math.round(last * Math.max(0, Math.min(1, progress)))];
-export const phaseStep = PRESS_PHASES[1];
+import { useMotionFrames } from './useMotionFrames';
+export { phaseAt, phaseStep } from './useMotionFrames';
 
 // Only reopen a layer whose entire behavior is represented in the lab.
 export function pressBase(recipe: Recipe) {
@@ -87,85 +78,14 @@ export async function proofFrame(proof: Proof, recipe: Recipe) {
   return blend(proof.session.source, data, recipe.mix);
 }
 
-type Sequence = { frames: ImageData[]; recipes: Recipe[] };
-
-// A new adjustment invalidates the whole strip. Prioritize the touched frame,
-// then fill the rest once the sliders settle. Playback only reads completed frames.
 export function useSequence(proof: Proof, style: PressStyle, keepColor: boolean, phase: number) {
-  const target = useRef(phase);
-  const active = useRef<Promise<void>>(Promise.resolve());
-  const recipes = useMemo(
-    () => PRESS_PHASES.map(value => pressRecipe(proof.base, style, keepColor, value, proof.mask)),
+  const plan = useMemo(
+    () => ({
+      recipeAt: (value: number) => pressRecipe(proof.base, style, keepColor, value, proof.mask),
+      renderFrame: (recipe: Recipe) => proofFrame(proof, recipe),
+      errorMessage: 'Could not render this texture. Try another style.',
+    }),
     [proof, style, keepColor]
   );
-  const [sequence, finish] = useState<Sequence>();
-  const [single, show] = useState<{ recipes: Recipe[]; phase: number; frame: ImageData }>();
-  const [error, fail] = useState('');
-  useLayoutEffect(() => {
-    target.current = phase;
-  }, [phase]);
-  useEffect(() => {
-    let stopped = false;
-    const frames: ImageData[] = [];
-    let shown = -1;
-    const display = (value: number, frame: ImageData) => {
-      shown = value;
-      show({ recipes, phase: value, frame });
-    };
-    const load = async (value: number) => {
-      const i = value / phaseStep;
-      // An imported layer can have a phase between the 21 playback samples.
-      const recipe = recipes[i] ?? pressRecipe(proof.base, style, keepColor, value, proof.mask);
-      const frame = await proofFrame(proof, recipe);
-      if (stopped) return;
-      if (Number.isInteger(i)) frames[i] = frame;
-      if (target.current === value) display(value, frame);
-    };
-    let wake: (() => void) | undefined;
-    const render = async () => {
-      finish(undefined);
-      fail('');
-      await load(target.current);
-      if (stopped) return;
-      await new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, 120);
-        wake = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-      });
-      for (const next of PRESS_PHASES) {
-        if (stopped) return;
-        const priority = target.current;
-        if (priority !== shown) {
-          const cached = frames[priority / phaseStep];
-          if (cached) display(priority, cached);
-          else await load(priority);
-        }
-        if (stopped) return;
-        if (!frames[next / phaseStep]) await load(next);
-        if (stopped) return;
-        // Yield between synchronous CPU fallback frames as well as worker jobs.
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
-      if (!stopped) finish({ frames, recipes });
-    };
-    // A drag can outpace the worker. Skip superseded settings before sending another frame.
-    active.current = active.current
-      .then(() => {
-        if (!stopped) return render();
-      })
-      .catch(() => {
-        if (!stopped) fail('Could not render this texture. Try another style.');
-      });
-    return () => {
-      stopped = true;
-      wake?.();
-    };
-  }, [recipes, proof, style, keepColor]);
-  const current = sequence?.recipes === recipes ? sequence : undefined;
-  const frame =
-    current?.frames[phase / phaseStep] ??
-    (single?.recipes === recipes && single.phase === phase ? single.frame : undefined);
-  return { frame, sequence: current, error };
+  return useMotionFrames(plan, phase);
 }

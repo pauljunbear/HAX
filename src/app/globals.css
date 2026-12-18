@@ -154,7 +154,7 @@ html {
 }
 
 /* Remove any konva canvas borders */
-canvas {
+canvas:not([hidden]) {
   border: none !important;
   margin: 0 !important;
   padding: 0 !important;

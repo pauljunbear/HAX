@@ -126,6 +126,8 @@ Compare current slot-based Pairings with a short list informed by clipped highli
 
 ### 28. Extend motion where it changes the outcome
 
+**Implemented locally for layer masks.** [Select colors, protect edges and move a mask](selection-motion.md) on a single photograph. A saved path changes which pixels receive the layer. The selected frame and its settings stay editable. The [verification recipe](../.agents/skills/verify-imhax/features/selections.md) covers layer inputs, motion and the local assistant. The next comparison is the same selection on a second photograph with different lighting.
+
 **Implemented locally for Press Screen.** Dragging changes the spatial phase of the selected texture. Each exported stop has its own recipe. Browser playback and the Origami JavaScript definitions are covered in [the verification recipe](../.agents/skills/verify-imhax/features/texture.md). Native placement still needs an Origami Studio check.
 
 First try one editable parameter over time. Use a bounded continuous field such as opacity. Keep randomness fixed and evaluate frames from the original at an absolute time, including scrubbing backwards. Treat discrete palette and algorithm changes as cuts. Compare a live parameter animation against the existing two-frame dissolve. Continue only if it creates visibly different intermediate detail worth the added render time. Keep the existing inexpensive dissolve available.

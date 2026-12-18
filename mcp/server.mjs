@@ -9,6 +9,10 @@ import {
   TONES,
   MOODS,
   MAX_LAYERS,
+  addSample,
+  hasSelection,
+  DEFAULT_TOLERANCE,
+  DEFAULT_SOFTNESS,
   PRESS_PREVIEW_EDGE,
   EFFECT_META,
   LOOKS,
@@ -37,6 +41,7 @@ import {
   filename,
   id,
   inline,
+  index,
   readRecipe,
   recipeInput,
 } from './recipes.mjs';
@@ -150,7 +155,7 @@ tool(
 
 tool(
   'edit_recipe',
-  'Apply one batch to a copy. Indices start at 0 and follow each edit. Explicitly unlock before changing a locked layer. Update with mask to replace a brush mask or mask: null to remove it.',
+  'Apply one batch to a copy. Indices start at 0 and follow each edit. Explicitly unlock before changing a locked layer. Update with mask to replace a selection or mask: null to remove it. Use the motion operation to set or remove only its animation.',
   { recipe: recipeInput, operations: edits.optional(), mix: amount.optional() },
   editRecipe
 );
@@ -172,8 +177,8 @@ process.stdin.once('end', () => disconnected.abort());
 let rendering = false;
 async function render({ source, output, ...job }, { signal }) {
   checkFile(source, IMAGE_EXTENSIONS);
-  const extension = job.transition ? '.zip' : '.png';
-  const readOnly = job.point || job.press;
+  const extension = job.transition || job.maskMotion ? '.zip' : '.png';
+  const readOnly = job.point || job.press || job.pick;
   if (!readOnly) checkFile(output, [extension]);
   if (rendering) throw new Error('A render is in progress. Retry after it finishes.');
   signal.throwIfAborted();
@@ -204,6 +209,92 @@ async function render({ source, output, ...job }, { signal }) {
   }
 }
 
+const imageEdge = z.int().min(1).max(8192).optional();
+const duration = z.int().min(1).max(4).optional();
+
+tool(
+  'sample_color_mask',
+  'Sample the photo after earlier visible layers, before the selected layer and overall mix. Pick a zero-based layer index and normalized x, y from the left and top. Returns an RGB sample and an editable recipe for render_image. Preserves strokes, motion and inversion. Writes no files.',
+  {
+    source: filename,
+    recipe: recipeInput,
+    index,
+    x: amount,
+    y: amount,
+    tolerance: amount
+      .optional()
+      .describe(
+        'Width of the selected color range. Defaults to the previous tolerance or ' +
+          DEFAULT_TOLERANCE +
+          '.'
+      ),
+    softness: amount
+      .optional()
+      .describe('Color falloff. Defaults to the previous softness or ' + DEFAULT_SOFTNESS + '.'),
+    append: z.boolean().optional().describe('Add to the color samples instead of replacing them.'),
+    maxEdge: imageEdge.describe('Longest side for sampling. Defaults to 1440 pixels.'),
+  },
+  async (
+    { source, recipe, index, x, y, tolerance, softness, append = false, maxEdge = 1440 },
+    extra
+  ) => {
+    const doc = await readRecipe(recipe);
+    const layer = doc.layers[index];
+    if (!layer) throw new Error('No layer at this index.');
+    if (layer.locked) throw new Error('Unlock this layer before changing it.');
+    const pick = await render(
+      {
+        source,
+        maxEdge,
+        recipe: { ...doc, layers: doc.layers.slice(0, index), mix: 1 },
+        pick: { x, y },
+      },
+      extra
+    );
+    const mask = addSample(layer.mask ?? { inverted: false, strokes: [] }, pick.sample, !append, {
+      tolerance,
+      softness,
+    });
+    const result = await editRecipe({
+      recipe: doc,
+      operations: [{ op: 'update', index, mask }],
+    });
+    return { ...pick, ...result };
+  }
+);
+
+tool(
+  'export_mask_motion',
+  'Export an animated layer mask to a new Origami ZIP. Use a zero-based layer index. Set mask.motion on this layer first. Includes a PNG atlas, JavaScript patch, wiring guide and one editable recipe for each of 21 frames.',
+  {
+    source: filename,
+    output: filename,
+    recipe: recipeInput,
+    index,
+    seconds: duration,
+    maxEdge: z
+      .int()
+      .min(1)
+      .max(PRESS_PREVIEW_EDGE)
+      .optional()
+      .describe('Maximum long edge per frame. Defaults to ' + PRESS_PREVIEW_EDGE + ' pixels.'),
+  },
+  async ({ source, output, recipe, index, seconds = 2, maxEdge = PRESS_PREVIEW_EDGE }, extra) => {
+    const doc = await readRecipe(recipe);
+    const layer = doc.layers[index];
+    if (!layer?.mask?.motion) throw new Error('Choose a layer with mask motion.');
+    if (!hasSelection(layer.mask)) throw new Error('Select a color or paint a mask first.');
+    const { x, y, scale } = layer.mask.motion;
+    if (!x && !y && scale === 1) throw new Error('Change the mask end position or scale first.');
+    if (!layer.visible || !layer.opacity || !doc.mix)
+      throw new Error(
+        'Show this layer and raise Opacity and Mix above zero before exporting motion.'
+      );
+    return render({ source, output, recipe: doc, maskMotion: { index, seconds }, maxEdge }, extra);
+  },
+  true
+);
+
 tool(
   'render_image',
   'Apply a recipe to a local PNG or JPEG, saving a new PNG. Set compare for original on the left. No image bytes are returned.',
@@ -211,12 +302,9 @@ tool(
     source: filename,
     recipe: recipeInput,
     output: filename,
-    maxEdge: z
-      .int()
-      .min(1)
-      .max(8192)
-      .optional()
-      .describe('Longest side per panel in pixels. Never enlarges. Maximum 8 MP per panel.'),
+    maxEdge: imageEdge.describe(
+      'Longest side per panel in pixels. Never enlarges. Maximum 8 MP per panel.'
+    ),
     compare: z.boolean().optional(),
   },
   async ({ recipe, ...args }, extra) =>
@@ -303,7 +391,7 @@ tool(
     output: filename,
     start: recipeInput.optional(),
     end: recipeInput,
-    seconds: z.int().min(1).max(4).optional(),
+    seconds: duration,
     maxEdge: z.int().min(120).max(2400).optional(),
   },
   async ({ start, end, seconds = 2, maxEdge = 640, ...args }, extra) =>

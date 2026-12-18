@@ -27,6 +27,13 @@ export const { parseLayer, parseRecipe, stringifyRecipe, mixPixels, MAX_LAYERS }
   import.meta.url
 );
 export const {
+  addSample,
+  hasSelection,
+  MAX_COLOR_SAMPLES,
+  DEFAULT_TOLERANCE,
+  DEFAULT_SOFTNESS,
+  MAX_MASK_SCALE,
+  MIN_MASK_SCALE,
   MAX_MASK_POINTS,
   MAX_MASK_STROKES,
   MIN_BRUSH_RADIUS,
@@ -34,13 +41,23 @@ export const {
   checkMaskUsage,
   maskUsage,
 } = load('../src/lib/mask.ts', import.meta.url);
+export const { maskPixel, sampleColor } = load(
+  '../src/lib/effects/maskSelection.ts',
+  import.meta.url
+);
+export const { mixMask } = load('../src/lib/effects/maskRaster.ts', import.meta.url);
+export const { maskAt, prepareMotionMask } = load('../src/lib/maskMotion.ts', import.meta.url);
+export const { origamiArchive, PRESS_GRID } = load(
+  '../src/lib/export/pressKit.ts',
+  import.meta.url
+);
 export const { origamiKit } = load('../src/lib/export/origami.ts', import.meta.url);
 export const { traceEdge, traceLayers, pixelHex } = load(
   '../src/lib/effects/trace.ts',
   import.meta.url
 );
 export const { BLENDS, TONES } = load('../src/lib/effects/blend.ts', import.meta.url);
-export const { suggestPress, pressRecipe, PRESS_PREVIEW_EDGE } = load(
+export const { suggestPress, pressRecipe, PRESS_PREVIEW_EDGE, PRESS_PHASES } = load(
   '../src/lib/press.ts',
   import.meta.url
 );

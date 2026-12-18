@@ -3,6 +3,28 @@ export const MAX_MASK_POINTS = 6144;
 export const MAX_MASK_STROKES = 256;
 export const MIN_BRUSH_RADIUS = 0.001;
 export const MAX_BRUSH_RADIUS = 0.5;
+export const MAX_COLOR_SAMPLES = 8;
+export const DEFAULT_TOLERANCE = 0.32;
+export const DEFAULT_SOFTNESS = 0.4;
+export const MIN_MASK_SCALE = 0.25;
+export const MAX_MASK_SCALE = 3;
+
+export type RGB = [number, number, number];
+
+export interface ColorRange {
+  samples: RGB[];
+  tolerance: number;
+  softness: number;
+}
+
+export interface MaskMotion {
+  /** End displacement in fractions of the image width and height. */
+  x: number;
+  y: number;
+  scale: number;
+  /** Fraction of the path from the original mask to its end transform. */
+  progress: number;
+}
 
 export interface BrushStroke {
   mode: 'paint' | 'erase';
@@ -10,6 +32,7 @@ export interface BrushStroke {
   radius: number;
   softness: number;
   opacity: number;
+  edge?: number;
   /** Normalized x and y from the left and top. */
   points: [number, number][];
 }
@@ -17,6 +40,36 @@ export interface BrushStroke {
 export interface BrushMask {
   inverted: boolean;
   strokes: BrushStroke[];
+  color?: ColorRange;
+  motion?: MaskMotion;
+}
+
+export function hasSelection(mask?: BrushMask) {
+  return !!(mask?.color || mask?.strokes.length);
+}
+
+export function addSample(
+  mask: BrushMask,
+  sample: RGB,
+  replace: boolean,
+  options: Partial<Pick<ColorRange, 'tolerance' | 'softness'>> = {}
+): BrushMask {
+  const samples = !replace && mask.color ? mask.color.samples : [];
+  const duplicate = samples.some(c => c.every((v, i) => v === sample[i]));
+  if (duplicate && options.tolerance === undefined && options.softness === undefined) return mask;
+  if (!duplicate && samples.length >= MAX_COLOR_SAMPLES)
+    throw new Error(
+      `A mask can hold at most ${MAX_COLOR_SAMPLES} color samples. Remove a sample or choose Replace.`
+    );
+  return {
+    ...mask,
+    inverted: hasSelection(mask) && mask.inverted,
+    color: {
+      samples: duplicate ? samples : [...samples, sample],
+      tolerance: options.tolerance ?? mask.color?.tolerance ?? DEFAULT_TOLERANCE,
+      softness: options.softness ?? mask.color?.softness ?? DEFAULT_SOFTNESS,
+    },
+  };
 }
 
 export function roundMaskCoordinate(value: number) {
