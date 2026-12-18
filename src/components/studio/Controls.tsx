@@ -13,6 +13,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
+import { menuNames } from '@/lib/keyframes';
 import { inactiveReason } from '@/lib/effects/activeControls';
 import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { variantNames } from '@/lib/presets';
@@ -107,8 +108,7 @@ function Setting({
       </div>
     );
   }
-  const options = s.label.match(/\d+=[^,)]+/g)?.map(part => part.split('=')[1]);
-  const names = presets ?? (options?.length === s.max + 1 && s.min === 0 ? options : undefined);
+  const names = menuNames(s, presets);
   const color = /hex/i.test(s.label);
   const format = (v: number) =>
     names?.[v] ?? (color ? '#' + v.toString(16).padStart(6, '0') : String(Number(v.toFixed(4))));
@@ -188,10 +188,12 @@ export default function Controls({
   set,
   select,
   openMask,
+  warn,
 }: {
   edit: Edit;
   set: (e: Edit) => void;
   select: (i: number) => void;
+  warn: (text: string) => void;
   openMask: (i: number, trigger: HTMLButtonElement, motion?: boolean) => void;
 }) {
   const layers = edit.recipe.layers;
@@ -200,7 +202,13 @@ export default function Controls({
       {layers.map((l, i) => {
         const label = labelFor(l.effectId);
         const active = i === edit.active;
-        const update = (v: Partial<typeof l>) => set(replaceLayer(edit, i, v));
+        const update = (v: Partial<typeof l>) => {
+          try {
+            set(replaceLayer(edit, i, v));
+          } catch (error) {
+            warn(error instanceof Error ? error.message : 'Could not edit this keyframe.');
+          }
+        };
         const remove = () => {
           const next = layers.filter((_, j) => j !== i);
           set({

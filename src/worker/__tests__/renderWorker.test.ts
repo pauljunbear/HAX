@@ -251,3 +251,21 @@ test('a detached upload cannot relabel the previous photo as the next source', a
   await client.setSource('next', replacement);
   expect((await client.render([])).data).toEqual(replacement.data);
 });
+
+test('only opted-in exports accelerate eligible layers and return the identical final mix', async () => {
+  const expected = frame();
+  await renderFullFrame(expected, recipe);
+  for (const accelerate of [true, false]) {
+    const input = frame();
+    const result = await client.exportFrame(input, recipe, accelerate);
+    expect(input.data.byteLength).toBe(0);
+    expect(result.data).toEqual(expected.data);
+    expect(window.postMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'exported',
+        engine: accelerate ? 'LUT' : undefined,
+      }),
+      expect.any(Array)
+    );
+  }
+});

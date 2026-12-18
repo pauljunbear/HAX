@@ -1138,6 +1138,8 @@ No filter controls. Use layer opacity and blending.
 
 ### Orton Effect (`orton`)
 
+**blendMode** 0 = Screen, 1 = Overlay, 2 = Soft Light.
+
 | Control    | ID           | Min | Max | Step | Default |
 | ---------- | ------------ | --: | --: | ---: | ------: |
 | Blur       | `blur`       |   1 |  20 |    1 |       5 |

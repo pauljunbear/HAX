@@ -1,3 +1,4 @@
+import { recordChanges, checkAnimationBudget } from '@/lib/keyframes';
 import { parseLayer, type Recipe, type RecipeLayer } from '@/lib/recipe';
 import { compose } from '@/lib/randomizer/compose';
 import { EFFECT_META, MOODS, RANDOMIZER_EFFECT_IDS } from '@/lib/randomizer/effectMeta';
@@ -89,7 +90,8 @@ export function replaceLayer(edit: Edit, index: number, change: Partial<RecipeLa
     next.settings = { ...next.settings };
     if (before.effectId === next.effectId) originalSettings.set(next.settings, layerKey(before));
   }
-  layers[index] = next;
+  layers[index] = recordChanges(before, next);
+  if (before.animation) checkAnimationBudget(layers);
   return { ...edit, recipe: { ...edit.recipe, layers } };
 }
 

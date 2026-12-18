@@ -12,8 +12,7 @@ import {
   MAX_LAYERS,
   addSample,
   hasSelection,
-  moving,
-  timelineTracks,
+  hasTimelineMotion,
   timelineAt,
   DEFAULT_TOLERANCE,
   DEFAULT_SOFTNESS,
@@ -159,7 +158,7 @@ tool(
 
 tool(
   'edit_recipe',
-  'Apply one batch to a copy. Indices start at 0 and follow each edit. Explicitly unlock before changing a locked layer. Update with mask to replace a selection or mask: null to remove it. Use the motion operation to set or remove only its animation.',
+  'Edit a copy. Indices start at 0 and follow each edit. Unlock before changing a locked layer. Update mask to replace a selection or use motion for just its path. Update animation to replace effect tracks. Changing a keyed setting records its value at the current position. Set mask or animation to null to remove it.',
   { recipe: recipeInput, operations: edits.optional(), mix: amount.optional() },
   editRecipe
 );
@@ -261,14 +260,14 @@ tool(
 
 tool(
   'timeline_frame',
-  'Scrub all visible animated masks together. Returns a recipe for that position without writing files.',
+  'Scrub visible effect settings, layer opacity and moving masks together from 0 to 1. Returns an editable recipe for that position without writing files.',
   { recipe: recipeInput, at: amount },
   async ({ recipe, at }) => ({ recipe: timelineAt(await readRecipe(recipe), at) })
 );
 
 tool(
   'export_timeline',
-  'Render all visible animated masks with their independent timing into a single 21-frame Origami ZIP with editable recipes.',
+  'Render visible effect keyframes and moving masks into one 21-frame Origami ZIP with editable recipes. A mask is optional.',
   {
     source: filename,
     recipe: recipeInput,
@@ -278,8 +277,10 @@ tool(
   },
   async ({ recipe, source, output, seconds = 2, maxEdge = PRESS_PREVIEW_EDGE }, extra) => {
     const doc = await readRecipe(recipe);
-    if (!doc.mix || !timelineTracks(doc).some(track => moving(track.motion)))
-      throw new Error('Set a moving path on a visible mask and raise Mix above zero.');
+    if (!hasTimelineMotion(doc))
+      throw new Error(
+        'Set a moving path or distinct key values on a visible layer and raise Mix above zero.'
+      );
     return render({ recipe: doc, source, output, maxEdge, timeline: { seconds } }, extra);
   },
   true

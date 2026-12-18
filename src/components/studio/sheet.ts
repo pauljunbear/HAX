@@ -1,3 +1,4 @@
+import type { Subject } from '@/lib/subject';
 import type { Recipe, RecipeLayer } from '@/lib/recipe';
 import { type BrushMask, checkMaskUsage, maskUsage } from '@/lib/mask';
 import { layerKey } from './document';
@@ -7,11 +8,19 @@ import { withPhoto } from './sheetExport';
 export const MAX_PHOTOS = 30;
 export type Adjustment = { excluded?: boolean; mix?: number };
 // Missing entries inherit the shared mask. Null removes it for this frame only.
-export type FrameMasks = Map<ReturnType<typeof layerKey>, BrushMask | null>;
+export type LayerKey = ReturnType<typeof layerKey>;
+export type FittedMask = { fitted: Subject; small: boolean };
+export type FrameMasks = Map<LayerKey, BrushMask | null | FittedMask>;
+export type FitChanges = Map<File, { added: FrameMasks; before?: FrameMasks }>;
+type FitMiss = { label: string; reason: 'No match' | 'Mask limit' | 'Unreadable photo' };
 export type Sheet = {
   files: File[];
   settings: Map<File, Adjustment>;
   masks: Map<File, FrameMasks>;
+  lastFit?: {
+    changes: FitChanges;
+    missed: Map<File, Map<LayerKey, FitMiss>>;
+  };
 };
 export const emptySheet = (): Sheet => ({ files: [], settings: new Map(), masks: new Map() });
 
@@ -31,10 +40,19 @@ export function setFrameMask(
   return { ...sheet, masks };
 }
 
+// A fitted photo inherits timing, strokes, inversion and feather from the shared layer.
+// Changing the subject label invalidates that fit without losing it on Undo.
+export function frameOverride(layer: RecipeLayer, overrides?: FrameMasks) {
+  const value = overrides?.get(layerKey(layer));
+  if (!value || !('fitted' in value)) return value;
+  if (layer.mask?.subject?.label !== value.fitted.label) return undefined;
+  return { ...layer.mask, subject: { ...value.fitted, feather: layer.mask.subject.feather } };
+}
+
 export function frameLayers(layers: RecipeLayer[], overrides?: FrameMasks) {
   if (!overrides) return layers;
   return layers.map(layer => {
-    const mask = overrides.get(layerKey(layer));
+    const mask = frameOverride(layer, overrides);
     return mask === undefined ? layer : { ...layer, mask: mask ?? undefined };
   });
 }
@@ -69,7 +87,13 @@ export function removePhoto(sheet: Sheet, file: File) {
   settings.delete(file);
   const masks = new Map(sheet.masks);
   masks.delete(file);
-  return { files: sheet.files.filter(item => item !== file), settings, masks };
+  const next = { files: sheet.files.filter(item => item !== file), settings, masks };
+  if (!sheet.lastFit) return next;
+  const changes = new Map(sheet.lastFit.changes);
+  const missed = new Map(sheet.lastFit.missed);
+  changes.delete(file);
+  missed.delete(file);
+  return { ...next, lastFit: { changes, missed } };
 }
 
 export function selectedFrames(sheet: Sheet, recipe: Recipe) {

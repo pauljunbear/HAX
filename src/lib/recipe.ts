@@ -1,3 +1,13 @@
+import {
+  checkAnimationBudget,
+  parameters,
+  projectAnimation,
+  MAX_KEYFRAMES,
+  MAX_KEY_TRACKS,
+  EASINGS,
+  type Animation,
+  type KeyTrack,
+} from './keyframes';
 import { parseSubject } from './subject';
 import { BLENDS, TONES, type Compositing, type BlendMode, type Tone } from './effects/blend';
 import { effectsConfig } from './effects';
@@ -19,6 +29,7 @@ import {
 
 export const MAX_LAYERS = 64;
 export interface RecipeLayer extends Compositing {
+  animation?: Animation;
   effectId: string;
   settings: Record<string, number>;
   opacity: number;
@@ -153,9 +164,45 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
   };
 }
 
+function parseAnimation(input: unknown, effectId: string): Animation {
+  const raw = record(input, 'animation', ['at', 'tracks']);
+  const at = bounded(raw.at, 'Animation position');
+  if (!Array.isArray(raw.tracks) || !raw.tracks.length || raw.tracks.length > MAX_KEY_TRACKS)
+    throw new Error('Expected between 1 and ' + MAX_KEY_TRACKS + ' animation tracks.');
+  const controls = parameters(effectId);
+  const seen = new Set<string>();
+  const tracks = Array.from(raw.tracks, (item): KeyTrack => {
+    const { setting, keys, easing } = record(item, 'track', ['setting', 'keys', 'easing']);
+    const control = controls.find(c => c.id === setting);
+    if (!control || typeof setting !== 'string' || seen.has(setting))
+      throw new Error('Unknown or duplicate animation setting.');
+    seen.add(setting);
+    const curve = EASINGS.find(name => name === easing);
+    if (easing !== undefined && !curve) throw new Error('Unknown keyframe easing.');
+    if (!Array.isArray(keys) || !keys.length || keys.length > MAX_KEYFRAMES)
+      throw new Error('Expected 1 to ' + MAX_KEYFRAMES + ' keyframes.');
+    let previous = -1;
+    const points = Array.from(keys, point => {
+      const data = record(point, 'keyframe', ['at', 'value']);
+      const time = bounded(data.at, 'Keyframe position');
+      if (time <= previous) throw new Error('Keyframes must be in increasing time order.');
+      previous = time;
+      const value = bounded(data.value, 'Keyframe value', control.min, control.max);
+      if (control.step >= 1 && !Number.isInteger(value))
+        throw new Error('Keyframe value must be an integer.');
+      if (setting === 'matrixSize' && ![2, 4, 8].includes(value))
+        throw new Error('Expected a Bayer matrix size of 2, 4 or 8.');
+      return { at: time, value };
+    });
+    return { setting, keys: points, ...(curve ? { easing: curve } : {}) };
+  });
+  return { at, tracks };
+}
+
 function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
   const {
     effectId,
+    animation,
     settings = {},
     opacity = 1,
     blend,
@@ -165,6 +212,7 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
     locked,
   } = record(input, 'layer', [
     'effectId',
+    'animation',
     'settings',
     'opacity',
     'visible',
@@ -208,7 +256,7 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
             : 8
         : value;
   }
-  return {
+  const layer: RecipeLayer = {
     effectId,
     settings: normalized,
     ...(blend === undefined || blend === 'normal' ? {} : { blend: blend as BlendMode }),
@@ -218,6 +266,9 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
     visible: flag(visible, 'Visible', true),
     locked: flag(locked, 'Locked', false),
   };
+  return animation === undefined
+    ? layer
+    : projectAnimation(layer, parseAnimation(animation, effectId));
 }
 
 export function parseLayer(input: unknown): RecipeLayer {
@@ -231,16 +282,22 @@ export function parseRecipe(input: unknown): Recipe {
   if (!Array.isArray(layers) || layers.length > MAX_LAYERS)
     throw new Error(`Expected at most ${MAX_LAYERS} layers`);
   const used = { points: 0, strokes: 0 };
+  const parsed = Array.from(layers, layer => readLayer(layer, used));
+  checkAnimationBudget(parsed);
   return {
     version,
-    layers: Array.from(layers, layer => readLayer(layer, used)),
+    layers: parsed,
     mix: bounded(mix, 'Mix'),
   };
 }
 
 /** Indenting every coordinate pair would push dense masks over the import limit. */
 export function stringifyRecipe(recipe: Recipe): string {
-  return JSON.stringify(recipe, null, recipe.layers.some(layer => layer.mask) ? undefined : 2);
+  return JSON.stringify(
+    recipe,
+    null,
+    recipe.layers.some(layer => layer.mask || layer.animation) ? undefined : 2
+  );
 }
 
 /** Blend once after the full stack, never into a cached intermediate frame. */

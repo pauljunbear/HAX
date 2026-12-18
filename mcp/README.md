@@ -44,8 +44,8 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 | `save_recipe`        | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
 | `render_image`       | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
 | `select_subject`     | Finds a subject on a local image and returns a recipe with a reusable selection. Requires a locally cached model.                                                                                                    |
-| `timeline_frame`     | Sets a common position on visible moving masks and returns the recipe.                                                                                                                                               |
-| `export_timeline`    | Creates an Origami ZIP with 21 frames of independently timed masks and their recipes.                                                                                                                                |
+| `timeline_frame`     | Scrubs effect values, layer opacity and moving masks together. Returns the recipe.                                                                                                                                   |
+| `export_timeline`    | Creates an Origami ZIP with 21 frames and their recipes. Supports effect keyframes, moving masks or both.                                                                                                            |
 | `sample_color_mask`  | Selects a color entering one layer. Returns the RGB sample and an updated recipe. Reads only.                                                                                                                        |
 | `inspect_pixel`      | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
 | `export_origami`     | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
@@ -112,6 +112,44 @@ A layer can carry a blend mode and a tone selection. Omit them to keep the norma
 ```
 
 Ask for the [catalog](../docs/filter-catalog.md) to see legal names. To compare an exported pixel with an inspection, match the image, dimensions, recipe and decode path. Long stacks can use a smaller inspection plane to stay within the memory bound.
+
+## Animate an effect
+
+Use `describe_effect` for setting IDs and ranges. Give a layer an `animation` in an inline recipe, an `append` or an `update`. A key sets a control's value at a particular time. Zero marks the start and one marks the end. The layer's `animation.at` selects the still to show.
+
+This `edit_recipe` request brightens a photo, then eases back to its original brightness. It starts halfway through the sequence. No mask is needed.
+
+```json
+{
+  "recipe": { "version": 1, "layers": [{ "effectId": "brightness" }] },
+  "operations": [
+    {
+      "op": "update",
+      "index": 0,
+      "animation": {
+        "at": 0.5,
+        "tracks": [
+          {
+            "setting": "value",
+            "easing": "smooth",
+            "keys": [
+              { "at": 0, "value": 0 },
+              { "at": 0.5, "value": 30 },
+              { "at": 1, "value": 0 }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- Use one track per setting. Use `$opacity` for the entire layer, from 0 to 1. An effect's own `opacity` setting is separate.
+- Supply 1–21 keys in increasing time order. Each layer allows up to 16 tracks. The whole recipe has a 40 KiB animation budget.
+- `linear` moves at a constant rate. `smooth` slows at each key. `hold` keeps the previous value until the next key. Discrete controls such as Bayer matrix size always hold.
+- Pass the returned recipe to `timeline_frame` with `at` between 0 and 1. Changing a keyed control through `edit_recipe` now records its new value at that position. Setting `animation` explicitly replaces the layer's tracks. Setting it to `null` freezes the current values and removes all effect tracks on that layer. Mask motion stays independent.
+- Use `render_image` to print a still or `export_timeline` to export the whole sequence. The kit samples every 5%, so align a brief accent with a sample to keep it visible. Use an updated Studio or assistant to open recipes containing `animation`.
 
 ## Fit a subject and scrub multiple tracks
 

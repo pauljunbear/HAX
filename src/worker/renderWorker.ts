@@ -13,7 +13,7 @@
  */
 
 import { buildSpecs } from '../lib/effects/renderStack';
-import { StudioPreview } from '../lib/webgl/studioPreview';
+import { StudioRenderer } from '../lib/webgl/studioRenderer';
 import type { SerializableLayer, ClosureResult } from '../lib/effects/renderStack';
 import { PrefixRenderCache } from '../lib/performance/LayerPipeline';
 
@@ -28,7 +28,13 @@ type RenderMsg = { type: 'render'; id: number; layers: SerializableLayer[]; acce
 import { traceLayers } from '../lib/effects/trace';
 import { renderFullFrame } from '../lib/export/fullFrame';
 import type { Recipe } from '../lib/recipe';
-type ExportMsg = { type: 'export'; id: number; frame: ImageData; recipe: Recipe };
+type ExportMsg = {
+  type: 'export';
+  id: number;
+  frame: ImageData;
+  recipe: Recipe;
+  accelerate?: boolean;
+};
 type TraceMsg = { type: 'trace'; id: number; frame: ImageData; recipe: Recipe };
 type InMsg = TraceMsg | SetSourceMsg | RenderMsg | ExportMsg;
 
@@ -39,7 +45,7 @@ let source: {
   width: number;
   height: number;
   cache: PrefixRenderCache;
-  preview: StudioPreview;
+  preview: StudioRenderer;
 } | null = null;
 const closureCache = new Map<string, ClosureResult>();
 
@@ -56,8 +62,9 @@ ctx.onmessage = async (e: MessageEvent<InMsg>) => {
         ctx.postMessage({ type: 'traced', id, frames }, buffers);
         return;
       }
-      await renderFullFrame(frame, recipe);
-      ctx.postMessage({ type: 'exported', id, frame }, [frame.data.buffer]);
+      const renderer = msg.accelerate ? new StudioRenderer('export') : undefined;
+      const engine = await renderFullFrame(frame, recipe, renderer);
+      ctx.postMessage({ type: 'exported', id, frame, engine }, [frame.data.buffer]);
     } catch (error) {
       ctx.postMessage({
         type: 'error',
@@ -71,7 +78,7 @@ ctx.onmessage = async (e: MessageEvent<InMsg>) => {
     // A pending render must never fill the next image’s cache after an await.
     source = {
       cache: new PrefixRenderCache(),
-      preview: new StudioPreview(),
+      preview: new StudioRenderer('preview'),
       data: new Uint8ClampedArray(msg.buffer),
       width: msg.width,
       height: msg.height,

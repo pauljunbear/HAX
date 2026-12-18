@@ -10,9 +10,10 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
-import { parseSubject, MAX_FEATHER, type Subject } from '@/lib/subject';
+import { MAX_FEATHER, type Subject } from '@/lib/subject';
 import { Range } from './Controls';
-import { raster } from './surface';
+import { canFindSubjects, findSubject, subjectPreview } from './subjectFinder';
+export { canFindSubjects } from './subjectFinder';
 
 const presets = [
   ['People', 'person', PersonStanding],
@@ -22,11 +23,6 @@ const presets = [
   ['Trees', 'tree', TreePine],
   ['Cars', 'car', CarFront],
 ] as const;
-
-export function canFindSubjects() {
-  const { hostname, protocol } = window.location;
-  return protocol === 'http:' && (hostname === '127.0.0.1' || hostname === 'localhost');
-}
 
 export function useSubjectPicker(image: HTMLImageElement) {
   const job = useRef<AbortController | null>(null);
@@ -48,26 +44,9 @@ export function useSubjectPicker(image: HTMLImageElement) {
     show(label);
     fail('');
     try {
-      const { width, height, data } = raster(image, 1008);
-      const response = await fetch(new URL('/api/local-subject', window.location.origin), {
-        mode: 'same-origin',
-        method: 'POST',
-        cache: 'no-store',
-        signal: controller.signal,
-        redirect: 'error',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          'X-imHAX-subject': encodeURIComponent(JSON.stringify({ label, width, height })),
-        },
-        body: new Uint8Array(data),
-      });
-      if (!response.headers.get('content-type')?.includes('application/json'))
-        throw new Error('Open the local Studio review server to find subjects.');
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not select this subject.');
-      if (result.empty)
-        throw new Error('No match. Try a different description or paint the selection.');
-      if (!controller.signal.aborted) apply(parseSubject(result));
+      const result = await findSubject(subjectPreview(image), label, controller.signal);
+      if (!result) throw new Error('No match. Try a different description or paint the selection.');
+      if (!controller.signal.aborted) apply(result);
     } catch (e) {
       if (!controller.signal.aborted)
         fail(e instanceof Error ? e.message : 'Unable to select this subject.');

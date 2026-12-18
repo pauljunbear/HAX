@@ -1,7 +1,7 @@
 'use client';
 
 import type { SerializableLayer } from './renderStack';
-import type { PreviewEngine } from '../webgl/studioPreview';
+import type { RenderEngine } from '../webgl/studioRenderer';
 
 /** A blocked or unavailable worker falls back to the same main-thread stack. */
 export function workerEnabled(): boolean {
@@ -18,20 +18,20 @@ export interface RenderResult {
   width: number;
   height: number;
   recomputed: number;
-  engine?: PreviewEngine;
+  engine?: RenderEngine;
 }
 
 import type { PipelineImage } from '../performance/LayerPipeline';
 import type { Recipe } from '../recipe';
 type Request =
   | { type: 'trace'; frame: ImageData; recipe: Recipe }
-  | { type: 'export'; frame: ImageData; recipe: Recipe }
+  | { type: 'export'; frame: ImageData; recipe: Recipe; accelerate: boolean }
   | { type: 'setSource'; width: number; height: number; buffer: ArrayBuffer }
   | { type: 'render'; layers: SerializableLayer[]; accelerate: boolean };
 
 type Reply =
   | { type: 'traced'; id: number; frames: PipelineImage[] }
-  | { type: 'exported'; id: number; frame: ImageData }
+  | { type: 'exported'; id: number; frame: ImageData; engine?: RenderEngine }
   | { type: 'sourceSet'; id: number }
   | {
       type: 'rendered';
@@ -40,7 +40,7 @@ type Reply =
       height: number;
       buffer: ArrayBuffer;
       recomputed: number;
-      engine?: PreviewEngine;
+      engine?: RenderEngine;
     }
   | { type: 'error'; id: number; error: string };
 
@@ -102,8 +102,8 @@ export class RenderWorkerClient {
   }
 
   /** Ownership of the raster passes to the worker and back. Never pass the live preview. */
-  async exportFrame(frame: ImageData, recipe: Recipe) {
-    const reply = await this.request({ type: 'export', frame, recipe });
+  async exportFrame(frame: ImageData, recipe: Recipe, accelerate = false) {
+    const reply = await this.request({ type: 'export', frame, recipe, accelerate });
     if (reply.type !== 'exported') throw new Error('Missing exported frame');
     return reply.frame;
   }

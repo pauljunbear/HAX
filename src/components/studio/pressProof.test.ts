@@ -3,15 +3,31 @@ import { blockedPress, phaseAt, pressBase } from './pressProof';
 
 const ink = { effectId: 'pressScreen', settings: { phase: 21 } };
 
-test.each([{ locked: true }, { visible: false }, { blend: 'screen' }, { tone: 'highlights' }])(
-  'keeps the entire previous recipe when the top screen has %j',
-  adjustment => {
-    const current = parseRecipe({ version: 1, layers: [{ ...ink, ...adjustment }] });
-    const { base, previous } = pressBase(current);
-    expect(base).toEqual(current);
-    expect(previous).toBeUndefined();
-  }
-);
+test.each([
+  {
+    animation: {
+      at: 0,
+      tracks: [
+        {
+          setting: '$opacity',
+          keys: [
+            { at: 0, value: 0.5 },
+            { at: 1, value: 1 },
+          ],
+        },
+      ],
+    },
+  },
+  { locked: true },
+  { visible: false },
+  { blend: 'screen' },
+  { tone: 'highlights' },
+])('keeps the entire previous recipe when the top screen has %j', adjustment => {
+  const current = parseRecipe({ version: 1, layers: [{ ...ink, ...adjustment }] });
+  const { base, previous } = pressBase(current);
+  expect(base).toEqual(current);
+  expect(previous).toBeUndefined();
+});
 
 test('a full stack can revise the last print, but cannot discard a locked adjustment', () => {
   const current = parseRecipe({ version: 1, layers: Array(MAX_LAYERS).fill(ink), mix: 0.7 });

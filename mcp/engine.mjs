@@ -67,7 +67,8 @@ export const { MAX_SUBJECT_EDGE, MAX_SUBJECT_DATA, MAX_FEATHER } = load(
   '../src/lib/subject.ts',
   import.meta.url
 );
-export const { timelineAt, timelineTracks, moving } = load(
-  '../src/lib/timeline.ts',
+export const { timelineAt, hasTimelineMotion } = load('../src/lib/timeline.ts', import.meta.url);
+export const { MAX_KEYFRAMES, MAX_KEY_TRACKS, EASINGS, recordChanges, checkAnimationBudget } = load(
+  '../src/lib/keyframes.ts',
   import.meta.url
 );

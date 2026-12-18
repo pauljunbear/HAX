@@ -3,6 +3,11 @@ import {
   BLENDS,
   TONES,
   MAX_LAYERS,
+  MAX_KEYFRAMES,
+  MAX_KEY_TRACKS,
+  EASINGS,
+  recordChanges,
+  checkAnimationBudget,
   MAX_MASK_POINTS,
   MAX_SUBJECT_EDGE,
   MAX_SUBJECT_DATA,
@@ -69,6 +74,19 @@ const motion = z.strictObject({
     .describe('End scale about the image center.'),
   progress: amount.describe('Current fraction of travel. Use 0 for the start and 1 for the end.'),
 });
+const track = z.strictObject({
+  setting: id.describe('Effect setting ID from describe_effect, or $opacity for layer opacity.'),
+  keys: z
+    .array(z.strictObject({ at: amount, value: z.number() }))
+    .min(1)
+    .max(MAX_KEYFRAMES)
+    .describe('Keys in increasing time order. Use 0 for the start, 1 for the end.'),
+  easing: z.enum(EASINGS).optional(),
+});
+const animation = z.strictObject({
+  at: amount.describe('Position to show in the still.'),
+  tracks: z.array(track).min(1).max(MAX_KEY_TRACKS),
+});
 const mask = z
   .strictObject({
     inverted: z.boolean(),
@@ -99,6 +117,7 @@ const layer = z.strictObject({
   effectId: id,
   ...fields,
   mask: mask.optional(),
+  animation: animation.optional(),
   locked: z.boolean().optional(),
 });
 export const inline = z.strictObject({
@@ -122,6 +141,7 @@ export const edits = z
         index,
         ...fields,
         mask: mask.nullable().optional(),
+        animation: animation.nullable().optional(),
       }),
       z.strictObject({ op: z.literal('lock'), index, locked: z.boolean() }),
       z.strictObject({ op: z.literal('motion'), index, motion: motion.nullable() }),
@@ -181,13 +201,14 @@ export async function editRecipe({ recipe, operations = [], mix }) {
         edit.visible === undefined &&
         edit.blend === undefined &&
         edit.tone === undefined &&
-        edit.mask === undefined
+        edit.mask === undefined &&
+        edit.animation === undefined
       ) {
         throw new Error(
-          'Supply settings, opacity, blend, tone, mask or visibility for this update.'
+          'Supply settings, opacity, blend, tone, mask, animation or visibility for this update.'
         );
       }
-      layers[edit.index] = parseLayer({
+      const merged = {
         ...current,
         settings: { ...current.settings, ...edit.settings },
         blend: edit.blend ?? current.blend,
@@ -195,9 +216,15 @@ export async function editRecipe({ recipe, operations = [], mix }) {
         mask: edit.mask === null ? undefined : (edit.mask ?? current.mask),
         opacity: edit.opacity ?? current.opacity,
         visible: edit.visible ?? current.visible,
-      });
+      };
+      layers[edit.index] = parseLayer(
+        edit.animation === undefined
+          ? recordChanges(current, merged)
+          : { ...merged, animation: edit.animation ?? undefined }
+      );
       if (edit.mask) checkMaskUsage(maskUsage(layers));
     }
   }
+  checkAnimationBudget(layers);
   return { recipe: next };
 }

@@ -3,7 +3,7 @@ import type { BrushMask } from '../../mask';
 import { BLENDS } from '../../effects/blend';
 import { buildSpecs, type SerializableLayer } from '../../effects/renderStack';
 import { PrefixRenderCache } from '../../performance/LayerPipeline';
-import { StudioPreview } from '../studioPreview';
+import { StudioRenderer } from '../studioRenderer';
 
 function photo() {
   const image = new ImageData(257, 3);
@@ -37,7 +37,7 @@ const mask: BrushMask = {
 
 async function compare(
   layers: SerializableLayer[],
-  preview = new StudioPreview(),
+  preview = new StudioRenderer('preview'),
   cache = new PrefixRenderCache()
 ) {
   const specs = await buildSpecs(layers);
@@ -68,7 +68,7 @@ test('tonal selections, spatial effects and channel-coupled filters never run th
 });
 
 test('a color mask resolves again after edits upstream, brush edits, inversion, or a move, and a cache hit skips work', async () => {
-  const preview = new StudioPreview();
+  const preview = new StudioRenderer('preview');
   const cache = new PrefixRenderCache();
   const picked: BrushMask = {
     inverted: false,
@@ -108,7 +108,7 @@ test.each(['wrong pixels', 'no context', 'driver exception'])(
       if (reason === 'driver exception') throw new Error('Device failed');
       return reason === 'no context' ? null : new ImageData(256, 256);
     });
-    const preview = new StudioPreview({ render });
+    const preview = new StudioRenderer('preview', { render });
     const specs = await buildSpecs([{ ...effects[5], mask }]);
     const draw = () => {
       const image = new ImageData(900, 600);
@@ -125,7 +125,7 @@ test.each(['wrong pixels', 'no context', 'driver exception'])(
 
 test('hard masks skip GPU setup and cached edits preserve exactly the CPU output', async () => {
   const render = jest.fn(() => null);
-  const preview = new StudioPreview({ render });
+  const preview = new StudioRenderer('preview', { render });
   const hard: BrushMask = {
     inverted: false,
     strokes: [{ mode: 'paint', points: [[0.5, 0.5]], opacity: 1, softness: 0, radius: 0.5 }],

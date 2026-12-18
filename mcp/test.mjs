@@ -23,6 +23,7 @@ import {
   LOOKS,
   MOODS,
   MAX_LAYERS,
+  MAX_KEYFRAMES,
   MAX_MASK_POINTS,
   MAX_MASK_STROKES,
   PrefixRenderCache,
@@ -965,8 +966,176 @@ test('layer blend and tonal range survive the whole path from a named look to a 
   assert.equal(normalized.layers[0].blend, undefined);
 });
 
-test('a staggered two-mask timeline exports exactly the same frames as scrubbing', async () => {
+const light = {
+  setting: 'value',
+  keys: [
+    { at: 0, value: -40 },
+    { at: 1, value: 40 },
+  ],
+};
+
+test('effect keys survive editing a still, moving a layer, saving and reopening', async () => {
+  const animation = { at: 0.375, tracks: [light] };
+  const { recipe: doc } = await call('edit_recipe', {
+    recipe,
+    operations: [
+      { op: 'append', layer: { effectId: 'brightness', animation } },
+      { op: 'move', index: 1, to: 0 },
+    ],
+  });
+  assert.equal(doc.layers[0].settings.value, -10);
+  const update = { op: 'update', index: 0, settings: { value: 25 } };
+  const { recipe: changed } = await call('edit_recipe', { recipe: doc, operations: [update] });
+  assert.deepEqual(changed.layers[0].animation.tracks[0].keys, [
+    light.keys[0],
+    { at: 0.375, value: 25 },
+    light.keys[1],
+  ]);
+  const output = 'keyed.json';
+  await call('save_recipe', { recipe: changed, output });
+  const scrub = at => call('timeline_frame', { recipe: output, at });
+  assert.equal((await scrub(1)).recipe.layers[0].settings.value, 40);
+  assert.equal((await scrub(0)).recipe.layers[0].settings.value, -40);
+  assert.deepEqual((await scrub(0.375)).recipe, changed);
+  const patch = animation =>
+    call('edit_recipe', {
+      recipe: output,
+      operations: [{ op: 'update', index: 0, animation }],
+    });
+  const { recipe: still } = await patch(null);
+  assert.equal(still.layers[0].settings.value, 25);
+  assert.equal(still.layers[0].animation, undefined);
+  const { recipe: stepped } = await patch({ at: 0.75, tracks: [{ ...light, easing: 'hold' }] });
+  assert.equal(stepped.layers[0].settings.value, -40);
+  await fails(
+    'edit_recipe',
+    {
+      recipe: output,
+      operations: [
+        { op: 'lock', index: 0, locked: true },
+        { op: 'update', index: 0, animation: null },
+      ],
+    },
+    /unlock/i
+  );
+  await fails(
+    'edit_recipe',
+    { recipe: output, operations: [{ ...update, settings: { value: 101 } }] },
+    /value|range|between/i
+  );
+  assert.deepEqual((await call('validate_recipe', { recipe: output })).recipe, changed);
+});
+
+test('keyed edits reject invalid controls, ambiguous timing and oversized batches', async () => {
+  const base = { version: 1, layers: [] };
+  const append = tracks => ({
+    op: 'append',
+    layer: { effectId: 'brightness', animation: { at: 0, tracks } },
+  });
+  for (const tracks of [
+    [{ ...light, setting: 'bogus' }],
+    [light, light],
+    [{ ...light, keys: [...light.keys].reverse() }],
+    [{ ...light, keys: [light.keys[0], light.keys[0]] }],
+  ]) {
+    await fails(
+      'edit_recipe',
+      { recipe: base, operations: [append(tracks)] },
+      /setting|time order/i
+    );
+  }
+  const dense = append([
+    light,
+    {
+      setting: '$opacity',
+      keys: Array.from({ length: MAX_KEYFRAMES }, (_, i) => ({
+        at: i / (MAX_KEYFRAMES - 1),
+        value: 0.123456789012345,
+      })),
+    },
+  ]);
+  await fails(
+    'edit_recipe',
+    { recipe: base, operations: Array(MAX_LAYERS).fill(dense) },
+    /timeline is full/i
+  );
+  await fails(
+    'export_timeline',
+    {
+      source: sample.source,
+      output: 'static.zip',
+      recipe: { ...base, layers: [append([{ ...light, keys: light.keys.slice(0, 1) }]).layer] },
+    },
+    /key values/i
+  );
+  await assert.rejects(access(join(root, 'static.zip')), { code: 'ENOENT' });
+});
+
+async function verifiedTimeline(args) {
   const { unzipSync, strFromU8 } = await import('fflate');
+  const result = await call('export_timeline', args);
+  assert.equal(result.frames, 21);
+  const files = unzipSync(await readFile(join(root, args.output)));
+  assert.match(strFromU8(files['README.txt']), /Timeline motion/);
+  const atlas = await loadImage(Buffer.from(files['Press.png']));
+  const ctx = createCanvas(atlas.width, atlas.height).getContext('2d');
+  ctx.drawImage(atlas, 0, 0);
+  const frames = [];
+  for (let i = 0; i <= 20; i++) {
+    const at = i / 20;
+    const recipe = JSON.parse(
+      strFromU8(files['Recipes/' + String(i * 5).padStart(3, '0') + '.json'])
+    );
+    const { recipe: step } = await call('timeline_frame', { recipe: args.recipe, at });
+    assert.deepEqual(recipe, step);
+    const frame = image.getContext('2d').getImageData(0, 0, 32, 24);
+    await renderStackInto(frame, step.layers, new PrefixRenderCache());
+    const pixels = ctx.getImageData((i % 5) * 32, Math.floor(i / 5) * 24, 32, 24).data;
+    assert.deepEqual(pixels, frame.data);
+    frames.push({ at, recipe, pixels });
+  }
+  return frames;
+}
+
+test('numeric keys render identical still and timeline pixels with and without a moving mask', async () => {
+  const fade = {
+    setting: '$opacity',
+    easing: 'smooth',
+    keys: [
+      { at: 0, value: 0 },
+      { at: 1, value: 1 },
+    ],
+  };
+  for (const masked of [false, true]) {
+    const name = masked ? 'masked-light' : 'light';
+    const recipe = {
+      version: 1,
+      layers: [
+        {
+          effectId: 'brightness',
+          animation: { at: 0, tracks: [light, fade] },
+          ...(masked ? { mask: { ...mask, motion: travel } } : {}),
+        },
+      ],
+    };
+    const frames = await verifiedTimeline({ source: sample.source, recipe, output: name + '.zip' });
+    for (const [i, { recipe: step, at }] of frames.entries()) {
+      assert.equal(step.layers[0].settings.value, i * 4 - 40);
+      if (masked) assert.equal(step.layers[0].mask.motion.progress, at);
+    }
+    assert.notDeepEqual(frames[0].pixels, frames[15].pixels);
+    const still = await call('render_image', {
+      source: sample.source,
+      recipe: frames[15].recipe,
+      output: name + '.png',
+    });
+    const photo = createCanvas(32, 24).getContext('2d');
+    photo.drawImage(await loadImage(await readFile(join(root, still.output))), 0, 0);
+    assert.deepEqual(frames[15].pixels, photo.getImageData(0, 0, 32, 24).data);
+  }
+});
+
+test('a staggered two-mask timeline exports exactly the same frames as scrubbing', async () => {
   const track = (start, end, x) => ({ ...movingMask, motion: { ...travel, start, end, x } });
   const recipe = {
     version: 1,
@@ -976,28 +1145,9 @@ test('a staggered two-mask timeline exports exactly the same frames as scrubbing
     ],
   };
   const args = { source: 'in.png', recipe, output: 'sequence.zip', seconds: 3 };
-  const result = await call('export_timeline', args);
-  assert.equal(result.frames, 21);
-  const files = unzipSync(await readFile(join(root, args.output)));
-  assert.match(strFromU8(files['README.txt']), /Timeline motion/);
-  const atlas = await loadImage(Buffer.from(files['Press.png']));
-  const ctx = createCanvas(atlas.width, atlas.height).getContext('2d');
-  ctx.drawImage(atlas, 0, 0);
-  for (let i = 0; i <= 20; i++) {
-    const at = i / 20;
-    const snapshot = JSON.parse(
-      strFromU8(files['Recipes/' + String(i * 5).padStart(3, '0') + '.json'])
-    );
-    const { recipe: step } = await call('timeline_frame', { recipe, at });
-    assert.deepEqual(snapshot, step);
+  for (const { recipe: step, at } of await verifiedTimeline(args)) {
     assert.equal(step.layers[0].mask.motion.progress, Math.min(1, at / 0.6));
     assert.equal(step.layers[1].mask.motion.progress, Math.max(0, (at - 0.35) / 0.65));
-    const frame = image.getContext('2d').getImageData(0, 0, 32, 24);
-    await renderStackInto(frame, step.layers, new PrefixRenderCache());
-    assert.deepEqual(
-      ctx.getImageData((i % 5) * 32, Math.floor(i / 5) * 24, 32, 24).data,
-      frame.data
-    );
   }
   await fails('export_timeline', args, /taken/);
   await fails('export_timeline', { ...args, recipe: { ...recipe, mix: 0 } }, /moving path/);

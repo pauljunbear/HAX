@@ -134,6 +134,8 @@ First try one editable parameter over time. Use a bounded continuous field such 
 
 **Implemented locally for multi-layer motion.** [Film Studio](film-studio.md) adds a common playhead, independent timing, per-photo corrections and local subject selection. The [verification recipe](../.agents/skills/verify-imhax/features/film-studio.md) covers hardware fallback and the full handoff. The public release decision in step 24 is still open.
 
+**Implemented locally for parameter animation.** [Motion Studio](motion-studio.md) changes values on the original image at a shared time. It also fits subjects across a shoot and accelerates eligible full-size exports. The [verification recipe](../.agents/skills/verify-imhax/features/motion-studio.md) covers timing, per-photo recovery, assistant parity and export accuracy.
+
 ### 29. Turn successful primitives into reusable tools
 
 Offer read-only color traces to Draw for ink attribution. Let Reel Studio hold selected shots through a reroll. Let Hand Sign Cam record the first frame where an effect drifts. For each project use its own native state and one representative failing example. Keep these as proposals until the receiving project is in scope. The current change touches imHAX only.

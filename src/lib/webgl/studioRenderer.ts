@@ -130,42 +130,68 @@ function manyPartialPixels(coverage: Uint8ClampedArray) {
   return partial * 2 >= count;
 }
 
-export type PreviewEngine = 'LUT' | 'WebGL2';
+export type RenderEngine = 'LUT' | 'WebGL2';
 
-// Owned by one uploaded image, alongside its prefix cache. Only the last
-// mask plane survives. Any change to its input stack invalidates it.
-export class StudioPreview {
+// A preview reuses the last selection for one uploaded image. An export is
+// single use. Never keep a full-size mask after its layer has been applied.
+export class StudioRenderer {
   private selection?: { key: string; plane: Uint8ClampedArray; useGpu: boolean };
   private gpu: 'cold' | 'warming' | 'ready' | 'disabled' = 'cold';
-  constructor(private readonly renderer: Pick<WebGL2Renderer, 'render'> = getWebGL2Renderer()) {}
+  constructor(
+    private readonly mode: 'preview' | 'export',
+    private readonly renderer: Pick<WebGL2Renderer, 'render'> = getWebGL2Renderer()
+  ) {}
 
   private resolve(frame: PipelineImage, mask: BrushMask, prefix: LayerSpec[]) {
-    const key = JSON.stringify([frame.width, frame.height, prefix.map(layer => layer.sig), mask]);
-    if (this.selection?.key === key) return this.selection;
+    const key =
+      this.mode === 'preview'
+        ? JSON.stringify([frame.width, frame.height, prefix.map(layer => layer.sig), mask])
+        : undefined;
+    if (key && this.selection?.key === key) return this.selection;
     const plane = rasterMask(mask, frame.width, frame.height, frame.data);
-    return (this.selection = { key, plane, useGpu: manyPartialPixels(plane) });
+    const selection = { plane, useGpu: manyPartialPixels(plane) };
+    if (key) this.selection = { key, ...selection };
+    return selection;
   }
 
   private draw(frame: PipelineImage, lut: Uint8ClampedArray, coverage: Uint8ClampedArray) {
     if (this.gpu === 'cold') {
       this.gpu = 'warming';
-      // Let the user see their first edit before opening a GL context.
-      setTimeout(() => {
+      const probe = () => {
         this.gpu = passesProbe(this.renderer) ? 'ready' : 'disabled';
-      }, 0);
+      };
+      // A one-shot worker has no second draw. Only previews can defer the probe.
+      if (this.mode === 'export') probe();
+      else setTimeout(probe, 0);
     }
     if (this.gpu !== 'ready') return false;
-    const output = renderMask(this.renderer, frame, lut, coverage);
-    if (!output) {
-      this.gpu = 'disabled';
-      return false;
+
+    // Coverage is already in image coordinates. This pointwise shader can
+    // pack consecutive pixels into any rectangle, even across scanlines.
+    // Cap each upload at 8 MiB RGBA, including on extra-wide panoramas.
+    const width = 2048;
+    let start = 0;
+    while (start + width <= coverage.length) {
+      const height = Math.min(1024, Math.floor((coverage.length - start) / width));
+      const end = start + width * height;
+      const tile = { data: frame.data.subarray(4 * start, 4 * end), width, height };
+      const output = renderMask(this.renderer, tile, lut, coverage.subarray(start, end));
+      if (!output) {
+        this.gpu = 'disabled';
+        break;
+      }
+      tile.data.set(output);
+      start = end;
     }
-    frame.data.set(output);
+    // Finish only the untouched suffix after context loss or a partial row.
+    if (!start) return false;
+    if (start < coverage.length)
+      applyTable(frame.data.subarray(4 * start), lut, coverage.subarray(start));
     return true;
   }
 
   render(image: PipelineImage, specs: LayerSpec[], cache: PrefixRenderCache) {
-    let engine: PreviewEngine | undefined;
+    let engine: RenderEngine | undefined;
     const passes: LayerSpec[] = [];
     let fused = 0;
     for (let index = 0; index < specs.length; ) {

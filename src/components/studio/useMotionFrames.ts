@@ -88,6 +88,23 @@ export function useMotionFrames(
     };
   }, [recipes, plan]);
   const current = sequence?.recipes === recipes ? sequence : undefined;
+  // Jumping to an imported key between playback samples needs its own still.
+  useEffect(() => {
+    if (!current || !(phase % phaseStep)) return;
+    let stopped = false;
+    active.current = active.current
+      .then(async () => {
+        if (stopped) return;
+        const next = await plan.renderFrame(plan.recipeAt(phase));
+        if (!stopped) show({ recipes, phase, frame: next });
+      })
+      .catch(() => {
+        if (!stopped) fail(plan.errorMessage);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [current, plan, phase, recipes]);
   const frame =
     current?.frames[phase / phaseStep] ??
     (single?.recipes === recipes && single.phase === phase ? single.frame : undefined);

@@ -2,6 +2,7 @@
 
 Open a photograph, try combinations on the actual image, and keep the parts you like. Studio runs in the browser. The optional local assistant can repeat the same edits from a recipe.
 
+- [Animate effects, fit subjects across a shoot and export at full size](docs/motion-studio.md)
 - [Fit a look to each photo, select subjects and time several masks](docs/film-studio.md)
 - [Paint an effect onto part of a photo](docs/brush-masks.md)
 - [Select a color, protect edges and animate a mask](docs/selection-motion.md)

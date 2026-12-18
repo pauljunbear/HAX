@@ -9,7 +9,12 @@ export { phaseAt, phaseStep } from './useMotionFrames';
 export function pressBase(recipe: Recipe) {
   const top = recipe.layers.at(-1);
   const previous =
-    top?.effectId === 'pressScreen' && !top.locked && top.visible && !top.blend && !top.tone
+    top?.effectId === 'pressScreen' &&
+    !top.locked &&
+    top.visible &&
+    !top.animation &&
+    !top.blend &&
+    !top.tone
       ? top
       : undefined;
   return {

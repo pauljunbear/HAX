@@ -30,6 +30,6 @@ The mask stores a compressed grayscale image up to 768 pixels on its longest sid
 
 ## Preview accuracy
 
-Brightness, Contrast, Exposure, Invert, Posterize and Tone Curve can combine consecutive independent channel edits into a small table of output values. A large soft selection can use WebGL2 after a pixel check. The first preview, smaller edits and unsupported hardware can use the CPU. The renderer falls back if the graphics context is lost. Edits involving other channels or tonal ranges keep their original processing. Export and the [local assistant](../mcp/README.md) retain the CPU reference path.
+Brightness, Contrast, Exposure, Invert, Posterize and Tone Curve can combine consecutive independent channel edits into a small table of output values. A large soft selection can use WebGL2 after a pixel check. The first preview, smaller edits and unsupported hardware can use the CPU. The renderer falls back if the graphics context is lost. Edits involving other channels or tonal ranges keep their original processing. Eligible [full-size Studio exports](motion-studio.md#full-size-export) can also use acceleration. The [local assistant](../mcp/README.md) uses the CPU reference path.
 
 See [repeatable checks](../.agents/skills/verify-imhax/features/film-studio.md) for selection, timing, export and performance evidence.

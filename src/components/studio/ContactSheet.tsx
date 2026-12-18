@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ScanSearch,
   Brush,
   Check,
   ChevronLeft,
@@ -25,6 +26,7 @@ import {
   adjust,
   emptySheet,
   frameRecipe,
+  frameOverride,
   maskConflict,
   setFrameMask,
   type FrameMasks,
@@ -35,6 +37,8 @@ import {
   type Preview,
   type Sheet,
 } from './sheet';
+import { canFindSubjects } from './subjectFinder';
+import { excludeReview, fitSubjects, subjectPlan, undoFitting, type Fitting } from './refit';
 import { useSheetPreviews } from './useSheetPreviews';
 import Stage, { usePreviewSize } from './Stage';
 
@@ -92,7 +96,7 @@ function Detail({
     };
   }, [file, onError]);
   const layer = recipe.layers[index];
-  const local = layer && masks?.has(layerKey(layer));
+  const local = layer && frameOverride(layer, masks) !== undefined;
   const blocked = !recipe.mix
     ? 'Raise the mix for this photo first.'
     : !layer?.opacity
@@ -123,7 +127,7 @@ function Detail({
                   l.visible && (
                     <option key={i} value={i}>
                       {String(i + 1).padStart(2, '0')}
-                      {masks?.has(layerKey(l)) ? '*' : ''} / {labelFor(l.effectId)}
+                      {frameOverride(l, masks) !== undefined ? '*' : ''} / {labelFor(l.effectId)}
                     </option>
                   )
               )}
@@ -204,6 +208,10 @@ export default function ContactSheet({
   const [clear, setClear] = useState(false);
   const [format, setFormat] = useState<'jpeg' | 'png' | 'proof'>('jpeg');
   const [progress, setProgress] = useState<number | null>(null);
+  const [fitting, report] = useState<Fitting>();
+  const fitButton = useRef<HTMLButtonElement>(null);
+  const undoFitButton = useRef<HTMLButtonElement>(null);
+  const cancelFitButton = useRef<HTMLButtonElement>(null);
   const { files, settings, masks } = sheet;
   const { recipe } = edit;
   const { preview, source } = useSheetPreviews(sheet, recipe.layers);
@@ -214,7 +222,7 @@ export default function ContactSheet({
   const maskIndex =
     (
       visible.find(({ layer }) => layerKey(layer) === target) ??
-      visible.find(({ layer }) => overrides?.has(layerKey(layer))) ??
+      visible.find(({ layer }) => frameOverride(layer, overrides) !== undefined) ??
       visible.find(({ layer }) => layer.mask && layer.opacity) ??
       visible.find(({ layer, i }) => i === edit.active && layer.opacity) ??
       visible.find(({ layer }) => layer.opacity) ??
@@ -226,7 +234,20 @@ export default function ContactSheet({
   }
   const selected = useMemo(() => selectedFrames(sheet, recipe), [sheet, recipe]);
   const conflict = maskConflict(selected);
-  const working = progress !== null;
+  const fit = useMemo(() => subjectPlan(sheet, recipe), [sheet, recipe]);
+  const working = progress !== null || !!fitting;
+  const showFit = !detail && fit.available && canFindSubjects();
+  const fittingBusy = !!fitting;
+  const wasFitting = useRef(false);
+  useLayoutEffect(() => {
+    if (fittingBusy) cancelFitButton.current?.focus();
+    else if (wasFitting.current) {
+      const button = fitButton.current;
+      if (button?.disabled) undoFitButton.current?.focus();
+      else button?.focus();
+    }
+    wasFitting.current = fittingBusy;
+  }, [fittingBusy]);
   const ready =
     !conflict &&
     selected.length > 0 &&
@@ -291,6 +312,41 @@ export default function ContactSheet({
         setDetail(next);
         return;
       }
+    }
+  }
+  function inspect(file: File, review = false) {
+    setOriginals(false);
+    const miss = review ? fit.review.get(file) : undefined;
+    if (miss) select(miss.key);
+    setMessage(
+      miss
+        ? miss.text + (miss.kept ? '. Shared mask kept.' : '. Check the edges before export.')
+        : ''
+    );
+    setDetail(file);
+    setClear(false);
+    requestAnimationFrame(() => back.current?.focus());
+  }
+  async function fitSelected() {
+    if (!fit.jobs.length || controller.current) return;
+    const job = new AbortController();
+    controller.current = job;
+    setClear(false);
+    setMessage('');
+    try {
+      const result = await fitSubjects(sheet, recipe, job.signal, report);
+      job.signal.throwIfAborted();
+      change(result);
+      setOriginals(false);
+    } catch (e) {
+      setMessage(
+        job.signal.aborted
+          ? 'Fitting canceled. No masks changed.'
+          : (e instanceof Error ? e.message : 'Could not fit subjects.') + ' No masks changed.'
+      );
+    } finally {
+      controller.current = null;
+      report(undefined);
     }
   }
   async function save() {
@@ -369,6 +425,11 @@ export default function ContactSheet({
         exit();
       }}
       onKeyDown={e => {
+        if (fitting && e.key === 'Escape') {
+          e.preventDefault();
+          controller.current?.abort();
+          return;
+        }
         if (
           e.target instanceof HTMLInputElement ||
           e.target instanceof HTMLSelectElement ||
@@ -560,6 +621,69 @@ export default function ContactSheet({
                 </div>
               )}
             </div>
+            {showFit && (
+              <div className="hx-fit">
+                <button
+                  ref={fitButton}
+                  disabled={!fit.jobs.length || !!conflict}
+                  title="Find each subject on selected photos. Keep custom masks."
+                  onClick={() => void fitSelected()}
+                >
+                  <ScanSearch />
+                  Fit subjects
+                </button>
+                <p className="hx-fit-summary" role="status">
+                  {fit.fitted || fit.unchanged || fit.protectedCount ? (
+                    <>
+                      {fit.fitted} fitted
+                      {!!fit.small && (
+                        <span title="These matches cover less than 0.25% of the photo.">
+                          {' '}
+                          ({fit.small} small)
+                        </span>
+                      )}
+                      {!!fit.unchanged && <span>, {fit.unchanged} unchanged</span>}
+                      {!!fit.protectedCount && ', ' + fit.protectedCount + ' protected'}
+                    </>
+                  ) : fit.jobs.length ? (
+                    'Find ' + fit.labels.join(', ') + ' on selected photos'
+                  ) : (
+                    'Select photos to fit'
+                  )}
+                </p>
+                {!!fit.review.size && (
+                  <button
+                    className="hx-fit-exclude"
+                    title={'Exclude ' + fit.review.size + ' photos marked Review from export'}
+                    onClick={() => {
+                      change(excludeReview(sheet, fit.review));
+                      setMessage(
+                        fit.review.size +
+                          (fit.review.size === 1 ? ' photo excluded.' : ' photos excluded.') +
+                          ' Use the checkboxes to include them again.'
+                      );
+                      requestAnimationFrame(() =>
+                        grid.current?.querySelector<HTMLButtonElement>('.hx-frame button')?.focus()
+                      );
+                    }}
+                  >
+                    Exclude review
+                  </button>
+                )}
+                {fit.canUndo && (
+                  <button
+                    ref={undoFitButton}
+                    onClick={() => {
+                      change(undoFitting(sheet));
+                      setMessage('');
+                      requestAnimationFrame(() => fitButton.current?.focus());
+                    }}
+                  >
+                    <Undo2 /> Undo fitting
+                  </button>
+                )}
+              </div>
+            )}
             {clear && (
               <div className="hx-row hx-clear">
                 <span>Remove all photos and frame edits from this sheet?</span>
@@ -605,6 +729,7 @@ export default function ContactSheet({
                 const result = preview(file);
                 const options = settings.get(file);
                 const included = !options?.excluded;
+                const miss = fit.review.get(file);
                 return (
                   <div className={'hx-shot' + (included ? '' : ' hx-omitted')} key={i}>
                     <div className="hx-row hx-frame">
@@ -617,7 +742,22 @@ export default function ContactSheet({
                         {String(i + 1).padStart(2, '0')}
                       </button>
                       <span title={file.name}>{file.name}</span>
-                      {recipe.layers.some(layer => masks.get(file)?.has(layerKey(layer))) && (
+                      {miss && (
+                        <button
+                          className="hx-fit-review"
+                          aria-label={'Review frame ' + (i + 1)}
+                          title={
+                            file.name + ' / ' + miss.text + (miss.kept ? '. Shared mask kept.' : '')
+                          }
+                          disabled={typeof result !== 'object'}
+                          onClick={() => inspect(file, true)}
+                        >
+                          Review
+                        </button>
+                      )}
+                      {recipe.layers.some(
+                        layer => frameOverride(layer, masks.get(file)) !== undefined
+                      ) && (
                         <Brush
                           className="hx-custom-mask"
                           role="img"
@@ -636,13 +776,7 @@ export default function ContactSheet({
                       className="hx-miniature"
                       disabled={typeof result !== 'object'}
                       aria-label={'Inspect frame ' + (i + 1)}
-                      onClick={() => {
-                        setOriginals(false);
-                        setMessage('');
-                        setDetail(file);
-                        setClear(false);
-                        requestAnimationFrame(() => back.current?.focus());
-                      }}
+                      onClick={() => inspect(file, !!miss)}
                     >
                       {!result ? (
                         'Rendering…'
@@ -683,7 +817,26 @@ export default function ContactSheet({
             <Grid2X2 />
             {selected.length} of {files.length} selected
           </span>
-          {working ? (
+          {fitting ? (
+            <>
+              <progress
+                aria-label="Fitting progress"
+                value={fitting.completed}
+                max={fitting.total}
+              />
+              <span role="status" className="hx-fit-progress" title={fitting.label}>
+                Fitting {fitting.completed + 1} / {fitting.total}
+                {fitting.label && (
+                  <span>
+                    Frame {fitting.frame} / {fitting.label}
+                  </span>
+                )}
+              </span>
+              <button ref={cancelFitButton} onClick={() => controller.current?.abort()}>
+                Cancel fitting
+              </button>
+            </>
+          ) : working ? (
             <>
               <progress value={progress ?? 0} max={selected.length} />
               <span role="status">

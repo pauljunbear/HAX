@@ -26,6 +26,7 @@ export const modes: Record<string, Record<string, string[]>> = {
     palette: ['B&W', '4-color', '8-color', '16-color', 'Game Boy', 'CGA'],
   },
   heatmap: { gradientType: ['Rainbow', 'Inferno', 'Grayscale', 'Viridis'] },
+  orton: { blendMode: ['Screen', 'Overlay', 'Soft Light'] },
   doubleExposure: { blendMode: ['Screen', 'Multiply', 'Overlay'] },
   fractalNoise: { blendMode: ['Overlay', 'Multiply', 'Screen', 'Add', 'Normal', 'Difference'] },
 };

@@ -3,15 +3,35 @@ import type { Recipe } from '@/lib/recipe';
 import { timelineAt } from '@/lib/timeline';
 import { blend, type Session } from './surface';
 
+// Display an exact percent on the playback grid without rounding imported times.
+export function phasePercent(at: number) {
+  const percent = at * 100;
+  const whole = Math.round(percent);
+  return whole / 100 === at ? whole : percent;
+}
+
+// Preserve exact imported positions, including the switching instant of held values.
+export function positionAt(recipe: Recipe, phase: number) {
+  for (const layer of recipe.layers) {
+    if (!layer.visible || !layer.animation) continue;
+    for (const track of layer.animation.tracks) {
+      const key = track.keys.find(k => phasePercent(k.at) === phase);
+      if (key) return key.at;
+    }
+  }
+  return phase / 100;
+}
+
 export function timelinePlan(session: Session, draft: Recipe) {
   const frames = new Map<string, ImageData>();
   return {
-    recipeAt: (phase: number) => timelineAt(draft, phase / 100),
+    recipeAt: (phase: number) => timelineAt(draft, positionAt(draft, phase)),
     errorMessage: 'Unable to render the timeline. Try fewer layers.',
     async renderFrame(recipe: Recipe) {
-      // Only local progress changes pixels. Held frames reuse the same image,
-      // and a moving upper layer can reuse the cached layers underneath.
-      const key = recipe.layers.map(l => l.mask?.motion?.progress).join(',');
+      // Key on resolved values so static holds share pixels, even on an animated layer.
+      const key = JSON.stringify(
+        recipe.layers.map(l => [l.mask?.motion?.progress, l.animation && [l.settings, l.opacity]])
+      );
       const existing = frames.get(key);
       if (existing) return existing;
       const layers = recipe.layers.map(layer => {

@@ -54,6 +54,15 @@ export function blend(source: ImageData, pixels: Uint8ClampedArray, mix: number)
   return frame;
 }
 
+function accelerationEnabled(source: ImageData) {
+  if (source.width * source.height < 720 * 480) return false;
+  try {
+    return window.localStorage.getItem('hax:gpu') !== '0';
+  } catch {
+    return true;
+  }
+}
+
 // Each session owns one immutable raster. A replacement image never sees its cache.
 export class Session {
   private client?: RenderWorkerClient;
@@ -61,12 +70,7 @@ export class Session {
   private closed = false;
   private readonly accelerate: boolean;
   constructor(readonly source: ImageData) {
-    const large = source.width * source.height >= 720 * 480;
-    try {
-      this.accelerate = large && window.localStorage.getItem('hax:gpu') !== '0';
-    } catch {
-      this.accelerate = large;
-    }
+    this.accelerate = accelerationEnabled(source);
   }
   async render(layers: Recipe['layers']) {
     const active = layers.filter(l => l.visible && l.opacity > 0);
@@ -146,6 +150,7 @@ export async function encodePhoto(
     const blob = await new Promise<Blob | null>(resolve =>
       canvas.toBlob(resolve, 'image/' + format, 0.95)
     );
+    signal?.throwIfAborted();
     if (!blob?.size || blob.type !== 'image/' + format)
       throw new Error('Export failed. Try a smaller source.');
     return blob;
@@ -169,7 +174,7 @@ export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signa
     const abort = () => worker.terminate();
     signal?.addEventListener('abort', abort, { once: true });
     try {
-      source = await worker.exportFrame(source, recipe);
+      source = await worker.exportFrame(source, recipe, accelerationEnabled(source));
     } catch (error) {
       signal?.throwIfAborted();
       if (!worker.isBroken() && source.data.byteLength === 0) throw error;

@@ -11,7 +11,7 @@ import {
   timelineTracks,
 } from '@/lib/timeline';
 import { blend, Session } from './surface';
-import { timelinePlan, trim } from './timelinePreview';
+import { phasePercent, positionAt, timelinePlan, trim } from './timelinePreview';
 
 const mask = {
   strokes: [{ mode: 'paint', radius: 0.28, softness: 0.2, opacity: 0.9, points: [[0.45, 0.34]] }],
@@ -70,7 +70,11 @@ test('one playhead holds, moves and releases each visible selection independentl
   const muted = { ...source, mix: 0 };
   expect(canUseTimeline(muted)).toBe(false);
   expect(timelineAt(muted, 1)).toBe(muted);
-  expect(canUseTimeline({ ...source, layers: source.layers.slice(1, 3) })).toBe(false);
+  expect(canUseTimeline({ ...source, layers: source.layers.slice(1, 2) })).toBe(false);
+  // A visible layer can fade up from zero. Its mask stays dormant until then.
+  const dark = { ...source, layers: source.layers.slice(1, 3) };
+  expect(canUseTimeline(dark)).toBe(true);
+  expect(timelineTracks(dark)).toHaveLength(0);
   expect(() => setTrack(source, 1, left)).toThrow();
 });
 
@@ -147,5 +151,50 @@ test('every exported timeline phase matches an independent fresh render, includi
     );
   } finally {
     session.close();
+  }
+});
+
+test('a held menu setting switches at the exact imported key, even between playback samples', () => {
+  const at = 1 / 3;
+  const doc = parseRecipe({
+    version: 1,
+    layers: [
+      {
+        effectId: 'orton',
+        animation: {
+          at: 0,
+          tracks: [
+            {
+              setting: 'blendMode',
+              keys: [
+                { at: 0, value: 0 },
+                { at, value: 2 },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const session = new Session(new ImageData(2, 2));
+  const plan = timelinePlan(session, doc);
+  expect(plan.recipeAt(20).layers[0].settings.blendMode).toBe(0);
+  expect(plan.recipeAt(at * 100).layers[0].settings.blendMode).toBe(2);
+  session.close();
+});
+
+test('all playback samples are integer percentages and fractional imported keys resolve exactly', () => {
+  for (const phase of PRESS_PHASES) expect(phasePercent(phase / 100)).toBe(phase);
+  for (const at of [1 / 3, 0.29, 0.55, 0.672139]) {
+    const doc = parseRecipe({
+      version: 1,
+      layers: [
+        {
+          effectId: 'invert',
+          animation: { at, tracks: [{ setting: '$opacity', keys: [{ at, value: 0.5 }] }] },
+        },
+      ],
+    });
+    expect(positionAt(doc, phasePercent(at))).toBe(at);
   }
 });

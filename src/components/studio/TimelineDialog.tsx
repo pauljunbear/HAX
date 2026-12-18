@@ -1,3 +1,17 @@
+import {
+  checkAnimationBudget,
+  keyValue,
+  putKey,
+  setKeyTrack,
+  type KeyTrack,
+} from '@/lib/keyframes';
+import {
+  focusControl,
+  nextControl,
+  KeyLane,
+  KeyInspector,
+  type ControlFocus,
+} from './EffectTracks';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ListVideo, MoveRight, Plus, RotateCcw, X } from 'lucide-react';
 import { MAX_MASK_SCALE, MIN_MASK_SCALE, type MaskMotion } from '@/lib/mask';
@@ -7,6 +21,9 @@ import {
   arrangeTracks,
   canUseTimeline,
   moving,
+  effectTracks,
+  hasTimelineMotion,
+  timelineAt,
   setTrack,
   timelinePosition,
   timelineTracks,
@@ -15,17 +32,18 @@ import { labelFor, Range } from './Controls';
 import { hexColor } from './ColorTools';
 import { MotionFooter, PlaybackBar, useMotionPlayback } from './MotionPlayback';
 import { draw, raster, Session } from './surface';
-import { timelinePlan, trim, type Handle } from './timelinePreview';
+import { phasePercent, positionAt, timelinePlan, trim, type Handle } from './timelinePreview';
 import { phaseAt, useMotionFrames } from './useMotionFrames';
 
 type Props = {
   image: HTMLImageElement;
   recipe: Recipe;
   apply: (next: Recipe) => void;
+  initialLayer?: number;
   close: () => void;
 };
 
-export default function TimelineDialog({ image, recipe, apply, close }: Props) {
+export default function TimelineDialog({ image, recipe, apply, close, initialLayer }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [session, ready] = useState<Session>();
   const [error, fail] = useState('');
@@ -49,9 +67,7 @@ export default function TimelineDialog({ image, recipe, apply, close }: Props) {
       next?.close();
     };
   }, [image]);
-  const problem = canUseTimeline(recipe)
-    ? error
-    : 'Add a mask to a visible layer and raise Mix above zero.';
+  const problem = canUseTimeline(recipe) ? error : 'Show a layer and raise Mix above zero.';
   return (
     <dialog
       ref={dialog}
@@ -62,13 +78,13 @@ export default function TimelineDialog({ image, recipe, apply, close }: Props) {
       <header>
         <ListVideo />
         <h2 id="timeline-title">Motion timeline</h2>
-        <span>Layer masks</span>
+        <span>Effects &amp; masks</span>
         <button aria-label="Close timeline" onClick={close}>
           <X />
         </button>
       </header>
       {session && !problem ? (
-        <Workspace session={session} recipe={recipe} apply={apply} />
+        <Workspace session={session} recipe={recipe} apply={apply} initialLayer={initialLayer} />
       ) : (
         <p role={problem ? 'alert' : 'status'}>{problem || 'Preparing timeline…'}</p>
       )}
@@ -297,13 +313,29 @@ function Workspace({
   session,
   recipe,
   apply,
-}: Pick<Props, 'recipe' | 'apply'> & { session: Session }) {
+  initialLayer = 0,
+}: Pick<Props, 'recipe' | 'apply' | 'initialLayer'> & { session: Session }) {
   const [draft, update] = useState(recipe);
-  const [phase, seek] = useState(() => timelinePosition(recipe) * 100);
+  const [phase, seek] = useState(() => phasePercent(timelinePosition(recipe)));
   const tracks = useMemo(() => timelineTracks(draft), [draft]);
   const paths = tracks.filter(track => moving(track.motion));
-  const [index, select] = useState(() => (paths[0] ?? tracks[0]).index);
-  const track = tracks.find(track => track.index === index)!;
+  const effects = effectTracks(draft);
+  const count = tracks.length + effects.length;
+  const [index, select] = useState(() => (paths[0] ?? tracks[0])?.index ?? initialLayer);
+  const [control, choose] = useState<ControlFocus | undefined>(() => {
+    const first = effects[0];
+    if (first) return { index: first.index, setting: first.track.setting };
+    return tracks.length ? undefined : focusControl(recipe, initialLayer);
+  });
+  const [warning, warn] = useState('');
+  const track = tracks.find(track => track.index === index);
+  const candidate = useMemo(
+    () => nextControl(draft, control?.index ?? index),
+    [control?.index, index, draft]
+  );
+  const panel = useRef<HTMLFieldSetElement>(null);
+  const sample = timelineAt(draft, positionAt(draft, phase));
+  const animated = hasTimelineMotion(draft);
   const canvas = useRef<HTMLCanvasElement>(null);
   const plan = useMemo(() => timelinePlan(session, draft), [session, draft]);
   const { frame, sequence, error } = useMotionFrames(plan, phase);
@@ -313,7 +345,7 @@ function Workspace({
     phase,
     seek,
     sequence,
-    blocked: paths.length ? undefined : 'Add motion to a mask',
+    blocked: animated ? undefined : control ? 'Set two different values' : 'Add motion to a mask',
   });
   const { busy, pause, scrub } = playback;
   useLayoutEffect(() => {
@@ -321,8 +353,43 @@ function Workspace({
   }, [frame]);
   const { width, height } = session.source;
   function edit(next: Recipe, position = phase) {
+    warn('');
     scrub(position);
     update(next);
+  }
+  function focusKey(focus: ControlFocus) {
+    pause();
+    warn('');
+    choose(focus);
+  }
+  function changeKey(focus: ControlFocus, track: KeyTrack | undefined, position = phase) {
+    const layers = draft.layers.slice();
+    layers[focus.index] = setKeyTrack(
+      layers[focus.index],
+      focus.setting,
+      track,
+      positionAt(draft, position)
+    );
+    try {
+      checkAnimationBudget(layers);
+    } catch {
+      return warn('Timeline is full. Remove a track or a few keyframes.');
+    }
+    choose(focus);
+    edit({ ...draft, layers }, position);
+  }
+  function writeValue(value: number) {
+    if (!control) return;
+    const { index, setting } = control;
+    const layer = sample.layers[index];
+    const old = layer.animation?.tracks.find(t => t.setting === setting);
+    const original = keyValue(layer, setting);
+    const keys = phase > 0 && original !== value ? [{ at: 0, value: original }] : [];
+    try {
+      changeKey(control, putKey(old ?? { setting, keys }, { at: positionAt(draft, phase), value }));
+    } catch (e) {
+      warn(e instanceof Error ? e.message : 'Unable to add a keyframe.');
+    }
   }
   function scrubPhoto(e: React.PointerEvent<HTMLCanvasElement>) {
     const el = e.currentTarget;
@@ -354,19 +421,49 @@ function Workspace({
           <fieldset disabled={busy} className="hx-tracks" aria-label="Timeline tracks">
             <div className="hx-timing">
               <strong>
-                {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                {count} {count === 1 ? 'track' : 'tracks'}
               </strong>
+              <button
+                className="hx-key-add"
+                aria-label="Add effect track"
+                disabled={!candidate}
+                onClick={() => {
+                  if (!candidate) return;
+                  focusKey(candidate);
+                  requestAnimationFrame(() =>
+                    panel.current
+                      ?.querySelector<HTMLSelectElement>('[aria-label="Keyframe control"]')
+                      ?.focus()
+                  );
+                }}
+              >
+                <Plus />
+                Effect
+              </button>
               {paths.length > 1 && (
                 <>
-                  <button onClick={() => edit(arrangeTracks(draft, false))}>Together</button>
-                  <button onClick={() => edit(arrangeTracks(draft, true), 50)}>Stagger</button>
+                  <button
+                    title="Align mask motion"
+                    onClick={() => edit(arrangeTracks(draft, false))}
+                  >
+                    Together
+                  </button>
+                  <button
+                    title="Stagger mask motion"
+                    onClick={() => edit(arrangeTracks(draft, true), 50)}
+                  >
+                    Stagger
+                  </button>
                 </>
               )}
               <button
                 title="Reset timeline"
                 aria-label="Reset timeline"
                 disabled={draft === recipe}
-                onClick={() => edit(recipe, timelinePosition(recipe) * 100)}
+                onClick={() => {
+                  if (control) choose(focusControl(recipe, control.index));
+                  edit(recipe, phasePercent(timelinePosition(recipe)));
+                }}
               >
                 <RotateCcw />
               </button>
@@ -375,15 +472,35 @@ function Workspace({
               className="hx-track-list"
               style={{ '--playhead': phase + '%' } as React.CSSProperties}
             >
+              {effects.map(({ index: i, track: t }) => {
+                const focus = { index: i, setting: t.setting };
+                return (
+                  <KeyLane
+                    key={i + '-' + t.setting}
+                    layer={draft.layers[i]}
+                    index={i}
+                    track={t}
+                    phase={phase}
+                    active={control?.index === i && control.setting === t.setting}
+                    pick={next => {
+                      focusKey(focus);
+                      if (next !== undefined) scrub(next);
+                    }}
+                    change={(track, next) => changeKey(focus, track, next)}
+                  />
+                );
+              })}
               {tracks.map(row => (
                 <TrackBar
                   key={row.index}
                   track={row}
                   color={trackColor(draft.layers[row.index])}
-                  active={row === track}
+                  active={!control && row === track}
                   phase={phase}
                   select={() => {
                     pause();
+                    choose(undefined);
+                    warn('');
                     select(row.index);
                   }}
                   edit={(motion, pos) => edit(setTrack(draft, row.index, motion), pos)}
@@ -393,18 +510,37 @@ function Workspace({
             </div>
           </fieldset>
         </section>
-        <fieldset disabled={busy} className="hx-press-panel" aria-label="Track settings">
-          <TrackSettings
-            track={track}
-            change={(motion, pos) => edit(setTrack(draft, index, motion), pos)}
-          />
+        <fieldset
+          ref={panel}
+          disabled={busy}
+          className="hx-press-panel"
+          aria-label="Track settings"
+        >
+          {control ? (
+            <KeyInspector
+              frame={sample}
+              phase={phase}
+              focus={control}
+              select={focusKey}
+              seek={scrub}
+              change={(track, pos) => changeKey(control, track, pos)}
+              write={writeValue}
+            />
+          ) : (
+            track && (
+              <TrackSettings
+                track={track}
+                change={(motion, pos) => edit(setTrack(draft, index, motion), pos)}
+              />
+            )
+          )}
         </fieldset>
       </div>
-      <MotionFooter playback={playback} error={error}>
+      <MotionFooter playback={playback} error={warning || error}>
         <button
           className="hx-primary"
           aria-label="Apply timeline"
-          disabled={busy || !frame || (!paths.length && draft === recipe)}
+          disabled={busy || !frame || (!count && draft === recipe)}
           onClick={() => apply(plan.recipeAt(phase))}
         >
           <Check />

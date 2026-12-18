@@ -52,7 +52,7 @@ import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
 import TimelineDialog from './TimelineDialog';
-import { canUseTimeline, timelineTracks } from '@/lib/timeline';
+import { canUseTimeline, timelineTracks, effectTracks } from '@/lib/timeline';
 
 function lookEdit(id: string) {
   const look = getLook(id);
@@ -91,7 +91,7 @@ export default function StudioApp() {
   const [transition, setTransition] = useState(false);
   const [showTimeline, openTimeline] = useState(false);
   const timelineButton = useRef<HTMLButtonElement>(null);
-  const tracks = timelineTracks(recipe);
+  const trackCount = timelineTracks(recipe).length + effectTracks(recipe).length;
   const closeTimeline = () => {
     openTimeline(false);
     requestAnimationFrame(() => timelineButton.current?.focus());
@@ -667,7 +667,7 @@ export default function StudioApp() {
               />
               <output>{Math.round(recipe.mix * 100)}%</output>
             </div>
-            {!!tracks.length && (
+            {!!layers.length && (
               <button
                 className="hx-open-timeline"
                 aria-label="Motion timeline"
@@ -679,7 +679,9 @@ export default function StudioApp() {
                 <ListVideo />
                 Timeline
                 <span>
-                  {tracks.length} {tracks.length === 1 ? 'mask' : 'masks'}
+                  {trackCount
+                    ? trackCount + (trackCount === 1 ? ' track' : ' tracks')
+                    : 'Animate effects'}
                 </span>
               </button>
             )}
@@ -720,6 +722,7 @@ export default function StudioApp() {
               edit={edit}
               set={set}
               select={index => dispatch({ type: 'select', index })}
+              warn={setNotice}
               openMask={(index, trigger, motion) => {
                 if (!image) return setNotice('Open a photo first.');
                 if (!layers[index].visible) return setNotice('Show this layer before painting.');
@@ -854,9 +857,14 @@ export default function StudioApp() {
         <TimelineDialog
           image={image}
           recipe={recipe}
+          initialLayer={edit.active}
           close={closeTimeline}
           apply={next => {
-            apply({ ...edit, name: 'Custom stack', recipe: next });
+            apply({
+              ...edit,
+              name: 'Custom stack',
+              recipe: preserveLayerKeys(recipe, next, recipe.layers.length),
+            });
             closeTimeline();
           }}
         />
