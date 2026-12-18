@@ -1231,3 +1231,15 @@ test('Print Room recipes support finishing, gradients and tonal restrictions', a
     /low tone/i
   );
 });
+
+test('all starter stocks open as editable film layers from the catalog', async () => {
+  const { stocks } = await call('list_catalog');
+  assert.equal(stocks.length, 12);
+  for (const { lookId, name, description } of stocks) {
+    const result = await call('get_look', { lookId });
+    assert.equal(result.name, name);
+    assert.equal(result.blurb, description);
+    assert.ok(result.recipe.layers.some(layer => layer.effectId === 'unifiedFilm'));
+    await call('validate_recipe', { recipe: result.recipe });
+  }
+});

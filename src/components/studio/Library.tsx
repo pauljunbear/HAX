@@ -53,7 +53,7 @@ const effects = all.map(id => ({
 }));
 
 // A single small raster and a single queue per photo, independent of the main preview.
-class Thumbnails {
+export class Thumbnails {
   private queue = Promise.resolve();
   private cache = new Map<string, ImageData>();
   private session: Session;
@@ -61,7 +61,7 @@ class Thumbnails {
   constructor(image: HTMLImageElement | ImageData) {
     this.session = new Session(image instanceof ImageData ? image : raster(image, 216));
   }
-  show(choice: Choice, canvas: HTMLCanvasElement, base?: Recipe) {
+  show(choice: Pick<Choice, 'mix' | 'id' | 'layers'>, canvas: HTMLCanvasElement, base?: Recipe) {
     let cancelled = false;
     this.queue = this.queue
       .then(async () => {

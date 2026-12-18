@@ -34,9 +34,9 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 | Tool                 | What it does                                                                                                                                                                                                         |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_workspace`     | Shows up to 100 candidate JPEG, PNG and JSON filenames with sizes. Stops after scanning 500 entries.                                                                                                                 |
-| `list_catalog`       | Lists effect IDs, hidden legacy filters, curated looks and moods.                                                                                                                                                    |
+| `list_catalog`       | Lists effect IDs, hidden legacy filters, curated looks, starter film stocks and moods.                                                                                                                               |
 | `describe_effect`    | Returns controls, bounds, defaults, preset labels and remix constraints for an effect ID.                                                                                                                            |
-| `get_look`           | Returns a named look as an editable recipe.                                                                                                                                                                          |
+| `get_look`           | Returns a named look or starter film stock as an editable recipe.                                                                                                                                                    |
 | `compose_recipe`     | Rebuilds unlocked layers from a mood, seed and wildness from 0 to 1. Returns the seed if one was generated.                                                                                                          |
 | `print_recipe`       | Lists still treatments or creates editable layers with linked controls and an optional finish.                                                                                                                       |
 | `suggest_textures`   | Ranks six print textures based on light and detail in the current edit. Takes `source` and an optional `recipe`. Returns a reason and six editable `entries` ready for `render_sheet`. Reads only.                   |
@@ -86,6 +86,10 @@ A contact sheet can combine built-in looks and saved recipes.
   ]
 }
 ```
+
+## Work with film stocks
+
+Read `stocks` from `list_catalog`, then pass a returned `lookId` to `get_look`. For example, `{"lookId":"film-linen"}` returns a name, description in `blurb` and a standard Studio recipe. Use the recipe with `render_image`, or pass the ID to `render_sheet`. To work with a personal variation, export its individual recipe from [Stocks](../docs/film-stocks.md) and put that JSON in the assistant workspace. Browser library data and comparison choices stay in the browser.
 
 ## Make a still print
 

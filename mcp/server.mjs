@@ -22,6 +22,7 @@ import {
   PRESS_PREVIEW_EDGE,
   EFFECT_META,
   LOOKS,
+  STARTER_STOCKS,
   compose,
   effectsConfig,
   getEffectCategory,
@@ -90,9 +91,14 @@ tool(
 
 tool(
   'list_catalog',
-  'List effect IDs, named looks and moods. Legacy effects are hidden in Studio.',
+  'List effect IDs, starter film stocks, named looks and moods. Legacy effects are hidden in Studio.',
   {},
   () => ({
+    stocks: STARTER_STOCKS.map(({ id: lookId, name, description }) => ({
+      lookId,
+      name,
+      description,
+    })),
     prints: PRINT_CATALOG.map(({ id, name, controls }) => ({ id, name, controls })),
     blends: BLENDS,
     tones: TONES,
@@ -125,6 +131,8 @@ tool(
 );
 
 function namedLook({ lookId }) {
+  const stock = STARTER_STOCKS.find(item => item.id === lookId);
+  if (stock) return { name: stock.name, blurb: stock.description, recipe: stock.recipe };
   const look = getLook(lookId);
   if (!look) throw new Error('Unknown look ID.');
   return {
@@ -134,7 +142,12 @@ function namedLook({ lookId }) {
   };
 }
 
-tool('get_look', 'Turn a curated look into an editable Studio recipe.', { lookId: id }, namedLook);
+tool(
+  'get_look',
+  'Turn a curated look or starter film stock into an editable Studio recipe.',
+  { lookId: id },
+  namedLook
+);
 
 tool(
   'compose_recipe',

@@ -673,3 +673,66 @@ test('effect-only timeline creates, retimes, deletes, exports, and restores keys
   expect(screen.queryByLabelText('Previous keyframe')).toBeDisabled();
   click('Close timeline');
 });
+
+test('develop a reusable stock, version it and compare it against a starter without revealing names', async () => {
+  localStorage.clear();
+  click('Film stocks');
+  const room = within(screen.getByRole('dialog'));
+  const press = (name: string) => fireEvent.click(room.getByRole('button', { name }));
+  press('My stocks (0)');
+  expect(room.getByText('Your first stock')).toBeVisible();
+  press('Browse stocks');
+  press('Open Linen');
+  const ready = () =>
+    waitFor(() => expect(room.getByRole('button', { name: 'Apply to photo' })).toBeEnabled());
+  await ready();
+  expect(room.getByLabelText('Stock name')).toHaveValue('My Linen');
+  fireEvent.change(room.getByLabelText('Exposure'), { target: { value: '0.5' } });
+  await ready();
+  press('Original');
+  press('Show stock');
+  press('Save to My stocks');
+  await room.findByText('Saved in My stocks / Version 1');
+  change('Grain', '125');
+  await ready();
+  press('Save new version');
+  await room.findByText('Saved in My stocks / Version 2');
+  press('Back to library');
+  press('Clear selection');
+  press('Compare Linen');
+  expect(room.getByRole('button', { name: 'Blind comparison' })).toBeDisabled();
+  press('Compare My Linen');
+  press('Blind comparison');
+  const choose = await room.findByRole('button', { name: 'Choose B' });
+  await waitFor(() => expect(choose).toBeEnabled());
+  expect(room.queryByText('My Linen')).toBeNull();
+  fireEvent.keyDown(window, { key: 'b' });
+  press('Previous pair');
+  await waitFor(() => expect(room.getByRole('button', { name: 'Choose A' })).toBeEnabled());
+  press('Tie');
+  press('Reveal results');
+  expect(room.getByText('No preferences recorded')).toBeVisible();
+  press('Results');
+  expect(downloads).toContain('imhax-comparison.json');
+  press('Review pairs');
+  await room.findByText('My Linen');
+  press('Results');
+  press('Open My Linen');
+  await ready();
+  press('Apply to photo');
+  expect(screen.getByTitle('My Linen')).toBeVisible();
+  click('Undo');
+  await pixels(original);
+  localStorage.clear();
+});
+
+test('a one percent imported emulsion is also one percent inside the stock controls', async () => {
+  load(file({ version: 1, layers: [{ effectId: 'unifiedFilm', settings: { strength: 1 } }] }));
+  await screen.findByTitle('Grade');
+  click('Film stocks');
+  click('Save current edit');
+  const room = within(screen.getByRole('dialog'));
+  expect(room.getByLabelText('Strength')).toHaveValue('1');
+  expect(room.getByText('1%')).toBeVisible();
+  click('Close film stocks');
+});

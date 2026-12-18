@@ -118,6 +118,8 @@ Move one cohesive group at a time out of the large effect file. Begin with point
 
 Start with user-initiated import and export of favorite recipes, including optional preview thumbnails. Use new filenames and explicit duplicate handling. A saved recipe should remain useful without its source image. Add local persistence only with a clear restore and delete path. Test quota failure, private browsing and the same recipe on a very different image. Avoid accounts or cloud sync until people need the same edits across devices.
 
+[Personal film stocks](film-stocks.md) uses the same editable, versioned library. The twelve starters can be compared on one image or across a sheet, then saved with the photographer’s adjustments. Verify blind choices, progress and counts with the [film stock checks](../.agents/skills/verify-imhax/features/film-stocks.md). A paper proof remains a separate check of actual ink and paper.
+
 ### 27. Improve suggestions through deliberate comparisons
 
 **Implemented locally for print textures.** [Texture lab](texture-lab.md) ranks six treatments using the photo after grading. The same measurements power the assistant’s `suggest_textures` tool. Broader Pairings and visual acceptance are still open.

@@ -5,6 +5,7 @@ import {
   Play,
   ListVideo,
   Aperture,
+  Film,
   Fingerprint,
   Grid2X2,
   FolderHeart,
@@ -50,6 +51,7 @@ import { hasSelection } from '@/lib/mask';
 import MaskMotionDialog from './MaskMotionDialog';
 import BrushDialog from './BrushDialog';
 import PrintRoom from './PrintRoom';
+import StockLibrary from './StockLibrary';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
@@ -97,6 +99,13 @@ export default function StudioApp() {
   const closeTimeline = () => {
     openTimeline(false);
     requestAnimationFrame(() => timelineButton.current?.focus());
+  };
+  const [stocks, openStocks] = useState<'library' | 'blind'>();
+  const stockButton = useRef<HTMLButtonElement>(null);
+  const stockRoll = getParams().get('roll');
+  const closeStocks = () => {
+    openStocks(undefined);
+    requestAnimationFrame(() => stockButton.current?.focus());
   };
   const [print, openPrint] = useState<string>();
   const printButton = useRef<HTMLButtonElement>(null);
@@ -185,7 +194,7 @@ export default function StudioApp() {
         if (temporary && currentURL.current !== url) URL.revokeObjectURL(url);
       }
     },
-    [setFullSize, existing]
+    [setFullSize, existing, setNotice]
   );
 
   useEffect(() => {
@@ -277,7 +286,7 @@ export default function StudioApp() {
         if (selection === recipeRevision.current) setNotice(message(e));
       }
     },
-    [show, set]
+    [show, set, setNotice]
   );
 
   function openFiles(list: FileList | null) {
@@ -301,6 +310,19 @@ export default function StudioApp() {
     openSheet(true);
   }
 
+  function editFile(file: File) {
+    recipeRevision.current++;
+    pendingPhoto.current = show(
+      URL.createObjectURL(file),
+      file.name,
+      ++revision.current,
+      undefined,
+      file
+    );
+    setFocus(false);
+    return pendingPhoto.current;
+  }
+
   useEffect(() => {
     if (getParams().get('sheet') !== 'study') return;
     const controller = new AbortController();
@@ -316,7 +338,11 @@ export default function StudioApp() {
       }
       if (signal.aborted) return;
       setSheet(current => (current.files.length ? current : { ...current, files }));
-      openSheet(true);
+      const lab = getParams().get('lab');
+      if (lab === 'blind' || lab === 'stocks') {
+        const ready = await pendingPhoto.current;
+        if (ready && !signal.aborted) openStocks(lab === 'blind' ? 'blind' : 'library');
+      } else openSheet(true);
     }
     void study().catch(() => {
       if (!signal.aborted)
@@ -687,6 +713,18 @@ export default function StudioApp() {
                 <Aperture />
                 Print room
               </button>
+              <button
+                className="hx-stocks-open"
+                title="Film stocks and blind comparisons"
+                aria-label="Film stocks"
+                aria-haspopup="dialog"
+                ref={stockButton}
+                disabled={!image}
+                onClick={() => openStocks('library')}
+              >
+                <Film />
+                <span>Stocks</span>
+              </button>
               {!!layers.length && (
                 <button
                   aria-label="Motion timeline"
@@ -785,6 +823,27 @@ export default function StudioApp() {
           </div>
         </aside>
       </div>
+      {stocks && image && (
+        <StockLibrary
+          image={image}
+          files={sheet.files.filter(f => !sheet.settings.get(f)?.excluded)}
+          activeFile={activeFile}
+          edit={edit}
+          library={library}
+          roll={stockRoll && /^\d{1,9}$/.test(stockRoll) ? Number(stockRoll) : undefined}
+          blind={stocks === 'blind'}
+          close={closeStocks}
+          manage={() => {
+            openStocks(undefined);
+            manage(true);
+          }}
+          apply={async (stock, file) => {
+            closeStocks();
+            if (file && file !== activeFile && !(await editFile(file))) return;
+            apply(initial(stock.recipe, stock.name));
+          }}
+        />
+      )}
       {myLooks && (
         <MyLooks
           edit={edit}
@@ -803,15 +862,7 @@ export default function StudioApp() {
           activeFile={activeFile}
           change={setSheet}
           onEditPhoto={file => {
-            recipeRevision.current++;
-            pendingPhoto.current = show(
-              URL.createObjectURL(file),
-              file.name,
-              ++revision.current,
-              undefined,
-              file
-            );
-            setFocus(false);
+            void editFile(file);
             openSheet(false);
           }}
           edit={edit}

@@ -3,6 +3,7 @@
 | Surface                                   | Entry                                                   | Drive                                                  |
 | ----------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
 | Studio, Classic and optional studies      | `/`, `/studio`, `/classic`, `/examples/` in review mode | [Edit and compare](studio.md)                          |
+| Film stocks and blind choices             | Studio → Stocks, private sheet                          | [Develop, vote and reopen](film-stocks.md)             |
 | Still prints and spatial masks            | Print room, layer brush and assistant                   | [Compare and reopen prints](print-room.md)             |
 | My looks and contact sheet                | Studio and optional local photo set                     | [Save, compare and export](shoot.md)                   |
 | Brush masks                               | Studio → layer brush                                    | [Paint, copy and verify a selection](masks.md)         |
