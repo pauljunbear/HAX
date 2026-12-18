@@ -59,7 +59,15 @@ export class Session {
   private client?: RenderWorkerClient;
   private fallback?: PrefixRenderCache;
   private closed = false;
-  constructor(readonly source: ImageData) {}
+  private readonly accelerate: boolean;
+  constructor(readonly source: ImageData) {
+    const large = source.width * source.height >= 720 * 480;
+    try {
+      this.accelerate = large && window.localStorage.getItem('hax:gpu') !== '0';
+    } catch {
+      this.accelerate = large;
+    }
+  }
   async render(layers: Recipe['layers']) {
     const active = layers.filter(l => l.visible && l.opacity > 0);
     if (!active.length) return { data: this.source.data, recomputed: 0, path: 'Source' };
@@ -69,7 +77,8 @@ export class Session {
         if (!this.closed && workerEnabled()) {
           const worker = (this.client ??= new RenderWorkerClient());
           await worker.setSource('source', this.source);
-          return { ...(await worker.render(active)), path: 'Worker' };
+          const result = await worker.render(active, this.accelerate);
+          return { ...result, path: result.engine ? 'Worker / ' + result.engine : 'Worker' };
         }
       } catch (e) {
         if (this.closed) throw e;

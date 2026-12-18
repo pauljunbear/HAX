@@ -1,3 +1,4 @@
+import { subjectCoverage, unionCoverage } from '../subject';
 import type { BrushMask, BrushStroke } from '../mask';
 import { smoothstep } from './glow';
 import { edgeStroke } from './edgeStroke';
@@ -233,9 +234,12 @@ export function rasterMask(
   height: number,
   before?: Uint8ClampedArray
 ): Uint8ClampedArray {
-  let coverage = mask.color
+  const colors = mask.color
     ? colorCoverage(mask.color, width, height, inputPixels(before, width, height))
-    : new Uint8ClampedArray(width * height);
+    : undefined;
+  let coverage =
+    unionCoverage(colors, mask.subject && subjectCoverage(mask.subject, width, height)) ??
+    new Uint8ClampedArray(width * height);
   for (const stroke of mask.strokes) applyStroke(coverage, stroke, width, height, before);
   if (mask.motion?.progress) coverage = moveCoverage(coverage, width, height, mask.motion);
   if (mask.inverted) invertCoverage(coverage);

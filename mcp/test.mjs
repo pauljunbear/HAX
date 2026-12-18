@@ -95,7 +95,14 @@ test('real stdio discovery covers the application catalog and eligible filenames
       .filter(tool => !tool.annotations.readOnlyHint)
       .map(tool => tool.name)
       .sort(),
-    ['export_mask_motion', 'export_origami', 'render_image', 'render_sheet', 'save_recipe']
+    [
+      'export_mask_motion',
+      'export_origami',
+      'export_timeline',
+      'render_image',
+      'render_sheet',
+      'save_recipe',
+    ]
   );
   assert.equal(
     tools.find(tool => tool.name === 'sample_color_mask').annotations.readOnlyHint,
@@ -956,4 +963,80 @@ test('layer blend and tonal range survive the whole path from a named look to a 
   const normalized = await change('normal', 'all');
   assert.equal(normalized.layers[0].tone, undefined);
   assert.equal(normalized.layers[0].blend, undefined);
+});
+
+test('a staggered two-mask timeline exports exactly the same frames as scrubbing', async () => {
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const track = (start, end, x) => ({ ...movingMask, motion: { ...travel, start, end, x } });
+  const recipe = {
+    version: 1,
+    layers: [
+      { effectId: 'invert', mask: track(0, 0.6, -0.3) },
+      { effectId: 'grayscale', mask: track(0.35, 1, 0.35) },
+    ],
+  };
+  const args = { source: 'in.png', recipe, output: 'sequence.zip', seconds: 3 };
+  const result = await call('export_timeline', args);
+  assert.equal(result.frames, 21);
+  const files = unzipSync(await readFile(join(root, args.output)));
+  assert.match(strFromU8(files['README.txt']), /Timeline motion/);
+  const atlas = await loadImage(Buffer.from(files['Press.png']));
+  const ctx = createCanvas(atlas.width, atlas.height).getContext('2d');
+  ctx.drawImage(atlas, 0, 0);
+  for (let i = 0; i <= 20; i++) {
+    const at = i / 20;
+    const snapshot = JSON.parse(
+      strFromU8(files['Recipes/' + String(i * 5).padStart(3, '0') + '.json'])
+    );
+    const { recipe: step } = await call('timeline_frame', { recipe, at });
+    assert.deepEqual(snapshot, step);
+    assert.equal(step.layers[0].mask.motion.progress, Math.min(1, at / 0.6));
+    assert.equal(step.layers[1].mask.motion.progress, Math.max(0, (at - 0.35) / 0.65));
+    const frame = image.getContext('2d').getImageData(0, 0, 32, 24);
+    await renderStackInto(frame, step.layers, new PrefixRenderCache());
+    assert.deepEqual(
+      ctx.getImageData((i % 5) * 32, Math.floor(i / 5) * 24, 32, 24).data,
+      frame.data
+    );
+  }
+  await fails('export_timeline', args, /taken/);
+  await fails('export_timeline', { ...args, recipe: { ...recipe, mix: 0 } }, /moving path/);
+  await fails('select_subject', { source: 'in.png', recipe, index: 2, label: 'sky' }, /No layer/);
+  await fails(
+    'select_subject',
+    {
+      source: 'in.png',
+      recipe: { version: 1, layers: [{ effectId: 'invert', locked: true }] },
+      index: 0,
+      label: 'sky',
+    },
+    /Unlock/
+  );
+});
+
+test('stopping a subject search before a missing Python executable starts keeps the server alive', () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+    import assert from 'node:assert/strict';
+    import { selectSubject } from '${new URL('../scripts/local-subject.mjs', import.meta.url).href}';
+    const job = new AbortController();
+    const find = signal => selectSubject({label:'sky', width:1, height:1}, Buffer.alloc(4), signal);
+    const response = find(job.signal);
+    job.abort();
+    await assert.rejects(response, /needs Python/);
+    await assert.rejects(find(), /needs Python/);
+  `,
+    ],
+    {
+      timeout: 5000,
+      detached: true,
+      encoding: 'utf8',
+      env: { ...process.env, IMHAX_PYTHON: '/no-such-imhax-python' },
+    }
+  );
+  assert.equal(child.status, 0, child.signal ?? child.stderr);
 });

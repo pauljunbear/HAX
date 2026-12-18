@@ -13,19 +13,23 @@
  * allowed into the GPU set.
  */
 
+import type { PipelineImage } from '../performance/LayerPipeline';
+
 export interface GpuPass {
   /** Fragment shader source (GLSL ES 3.00). Must define `out vec4 outColor`. */
   frag: string;
   /** Set uniforms for this pass (program is already in use). */
   setUniforms?: (gl: WebGL2RenderingContext, program: WebGLProgram) => void;
   /**
-   * Optional 256-entry per-channel byte→byte lookup table, uploaded as a 256×1
+   * Optional byte→byte lookup table with 256 entries per row, uploaded as a 256-wide
    * texture and bound to sampler `u_lut` on unit 1. The shader samples it with
    * NEAREST at `(c*255+0.5)/256`, reading the exact CPU LUT entry — so any
    * effect expressed as a per-channel byte LUT (exposure, tone curves, film
    * characteristic curves) is GPU-rendered BYTE-IDENTICALLY to the CPU.
    */
   lut?: Uint8ClampedArray;
+  /** Full-size, single-channel coverage. Never premultiplied into the source. */
+  coverage?: Uint8ClampedArray;
 }
 
 const VERT = `#version 300 es
@@ -62,6 +66,7 @@ export class WebGL2Renderer {
         premultipliedAlpha: false,
         preserveDrawingBuffer: false,
         antialias: false,
+        failIfMajorPerformanceCaveat: true,
       }) as WebGL2RenderingContext | null;
       if (!gl) {
         this.failed = true;
@@ -71,6 +76,8 @@ export class WebGL2Renderer {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
       gl.disable(gl.BLEND);
       gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.DITHER);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
       const quad = gl.createBuffer();
       if (!quad) throw new Error('GPU geometry allocation failed');
@@ -145,7 +152,8 @@ export class WebGL2Renderer {
     gl: WebGL2RenderingContext,
     w: number,
     h: number,
-    pixels: Uint8Array | Uint8ClampedArray | null
+    pixels: Uint8Array | Uint8ClampedArray | null,
+    singleChannel = false
   ): WebGLTexture | null {
     const tex = gl.createTexture();
     if (!tex) return null;
@@ -155,7 +163,17 @@ export class WebGL2Renderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        singleChannel ? gl.R8 : gl.RGBA8,
+        w,
+        h,
+        0,
+        singleChannel ? gl.RED : gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        pixels
+      );
       return tex;
     } catch (error) {
       gl.deleteTexture(tex);
@@ -163,8 +181,10 @@ export class WebGL2Renderer {
     }
   }
 
-  /** A 256×1 RGBA8 texture holding a per-channel byte→byte LUT, NEAREST-sampled. */
+  /** One or more byte LUTs, sampled at integer texels. */
   private makeLutTexture(gl: WebGL2RenderingContext, lut: Uint8ClampedArray): WebGLTexture | null {
+    if (lut.length % 256 || !lut.length) return null;
+    if (lut.length > 256) return this.makeTexture(gl, 256, lut.length / 256, lut, true);
     const rgba = new Uint8Array(256 * 4);
     for (let i = 0; i < 256; i++) {
       const v = lut[i] ?? 0;
@@ -181,7 +201,7 @@ export class WebGL2Renderer {
    * is unavailable / anything fails (caller falls back to CPU). The caller may
    * copy result.data back into the source.
    */
-  render(source: ImageData, passes: GpuPass[]): ImageData | null {
+  render(source: PipelineImage, passes: GpuPass[]): ImageData | null {
     if (passes.length === 0) return null;
     const gl = this.ensureContext();
     if (!gl) return null;
@@ -192,6 +212,7 @@ export class WebGL2Renderer {
     let texB: WebGLTexture | null = null;
     let fbo: WebGLFramebuffer | null = null;
     let lutTex: WebGLTexture | null = null;
+    let maskTex: WebGLTexture | null = null;
     try {
       texA = this.makeTexture(gl, w, h, source.data);
       texB = this.makeTexture(gl, w, h, null);
@@ -230,7 +251,19 @@ export class WebGL2Renderer {
           if (uLut) gl.uniform1i(uLut, 1);
           gl.activeTexture(gl.TEXTURE0);
         }
+        if (pass.coverage) {
+          if (pass.coverage.length !== w * h) return null;
+          gl.activeTexture(gl.TEXTURE2);
+          maskTex = this.makeTexture(gl, w, h, pass.coverage, true);
+          if (!maskTex) return null;
+          gl.uniform1i(gl.getUniformLocation(prog, 'u_mask'), 2);
+          gl.activeTexture(gl.TEXTURE0);
+        }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (maskTex) {
+          gl.deleteTexture(maskTex);
+          maskTex = null;
+        }
         if (lutTex) {
           gl.deleteTexture(lutTex);
           lutTex = null;
@@ -245,6 +278,7 @@ export class WebGL2Renderer {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, src, 0);
       const out = new Uint8ClampedArray(w * h * 4);
       gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, out);
+      if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) return null;
       return new ImageData(out, w, h);
     } catch {
       return null;
@@ -252,6 +286,7 @@ export class WebGL2Renderer {
       if (texA) gl.deleteTexture(texA);
       if (texB) gl.deleteTexture(texB);
       if (lutTex) gl.deleteTexture(lutTex);
+      if (maskTex) gl.deleteTexture(maskTex);
       if (fbo) gl.deleteFramebuffer(fbo);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }

@@ -5,11 +5,8 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
-  Download,
   Minimize2,
   Move,
-  Pause,
-  Play,
   RotateCcw,
   Scaling,
   Spline,
@@ -28,9 +25,9 @@ import {
   type Endpoint,
   type MotionPreview,
 } from './maskMotion';
-import { download, draw, raster, Session } from './surface';
-import { encodeFrames, loopPhase } from './transition';
-import { phaseAt, phaseStep, useMotionFrames } from './useMotionFrames';
+import { draw, raster, Session } from './surface';
+import { MotionFooter, PlaybackBar, useMotionPlayback } from './MotionPlayback';
+import { useMotionFrames } from './useMotionFrames';
 
 type Props = {
   image: HTMLImageElement;
@@ -140,27 +137,38 @@ function Workspace({
   mask: BrushMask;
   apply: Props['apply'];
 }) {
-  const [path, move] = useState<Endpoint>(mask.motion ?? presets[1].path);
+  const [endpoint, move] = useState<Endpoint>(mask.motion ?? presets[1].path);
+  const path = useMemo(() => {
+    const { x, y, scale } = endpoint;
+    const { start, end } = mask.motion ?? {};
+    return {
+      x,
+      y,
+      scale,
+      ...(start === undefined ? {} : { start }),
+      ...(end === undefined ? {} : { end }),
+    };
+  }, [endpoint, mask.motion]);
   const [phase, seek] = useState((mask.motion?.progress ?? 0) * 100);
-  const [seconds, duration] = useState(2);
-  const [playing, play] = useState(false);
   const [overlay, highlight] = useState(false);
-  const [format, setFormat] = useState<'html' | 'zip' | 'gif'>('html');
-  const [saving, save] = useState<number | null>(null);
-  const [exportError, fail] = useState('');
-  const task = useRef<AbortController | null>(null);
   const drag = useRef<Drag | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const position = useRef(phase);
   const plan = useMemo(() => preview.plan(path), [preview, path]);
   const { frame, sequence, error } = useMotionFrames(plan, phase);
-  const busy = saving !== null;
   const stationary = same(path, still);
+  const playback = useMotionPlayback({
+    kind: 'mask',
+    filename: 'mask',
+    phase,
+    seek,
+    sequence,
+    blocked: stationary ? 'Choose a path' : undefined,
+    dragging: () => !!drag.current,
+  });
+  const { busy, scrub, pause } = playback;
   const current = useMemo(() => atPhase(path, phase), [path, phase]);
   const { width, height } = preview;
-  useEffect(() => () => task.current?.abort(), []);
   useLayoutEffect(() => {
-    position.current = phase;
     if (!frame || !canvas.current) return;
     if (!overlay) {
       draw(canvas.current, frame);
@@ -178,23 +186,6 @@ function Workspace({
     }
     draw(canvas.current, tinted);
   }, [frame, phase, overlay, preview, width, height, current]);
-  useEffect(() => {
-    if (!playing || !sequence) return;
-    const start =
-      performance.now() - (seconds * 1000 * Math.acos(1 - position.current / 50)) / (2 * Math.PI);
-    let handle = requestAnimationFrame(tick);
-    function tick(now: number) {
-      seek(phaseAt(loopPhase(now - start, seconds * 1000)));
-      handle = requestAnimationFrame(tick);
-    }
-    return () => cancelAnimationFrame(handle);
-  }, [playing, seconds, sequence]);
-
-  function scrub(next: number) {
-    play(false);
-    seek(next);
-    fail('');
-  }
   function adjust(next: Endpoint) {
     scrub(100);
     move(next);
@@ -204,7 +195,7 @@ function Workspace({
   }
   function grab(e: Pen) {
     if (busy || drag.current || !e.isPrimary || e.button !== 0) return;
-    play(false);
+    pause();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, path, phase };
   }
@@ -225,29 +216,6 @@ function Workspace({
     move(origin.path);
     scrub(origin.phase);
   }
-  async function deliver() {
-    if (!sequence || task.current || drag.current) return;
-    const job = (task.current = new AbortController());
-    const { frames, recipes } = sequence;
-    play(false);
-    fail('');
-    save(0);
-    try {
-      const blob =
-        format === 'gif'
-          ? await encodeFrames(t => frames[phaseAt(t) / phaseStep], seconds, save, job.signal)
-          : await (
-              await import('@/lib/export/pressKit')
-            ).pressKit(format, frames, recipes, seconds, job.signal, 'mask');
-      if (!job.signal.aborted) download(blob, 'imhax-mask.' + format);
-    } catch (e) {
-      if (!job.signal.aborted) fail(e instanceof Error ? e.message : 'Unable to save this loop.');
-    } finally {
-      task.current = null;
-      if (!job.signal.aborted) save(null);
-    }
-  }
-
   return (
     <>
       <div className="hx-press-body">
@@ -283,51 +251,7 @@ function Workspace({
               Drag the photo to set the end position
             </span>
           </div>
-          <div className="hx-press-time">
-            <button
-              aria-label={playing ? 'Pause mask' : 'Play mask'}
-              disabled={busy || !sequence || stationary}
-              onClick={() => play(!playing)}
-            >
-              {playing ? <Pause /> : <Play />}
-            </button>
-            <input
-              className="hx-range"
-              type="range"
-              aria-label="Mask progress"
-              min={0}
-              max={100}
-              step={phase % phaseStep ? 'any' : phaseStep}
-              disabled={busy}
-              value={phase}
-              aria-valuetext={percent(phase / 100) + '%'}
-              style={{ '--progress': phase + '%' } as React.CSSProperties}
-              onKeyDown={e => {
-                if (phase % phaseStep && e.key.startsWith('Arrow')) {
-                  e.preventDefault();
-                  scrub(
-                    (e.key === 'ArrowRight' || e.key === 'ArrowUp' ? Math.ceil : Math.floor)(
-                      phase / phaseStep
-                    ) * phaseStep
-                  );
-                }
-              }}
-              onChange={e => scrub(phaseAt(e.currentTarget.valueAsNumber / 100))}
-            />
-            <output>{percent(phase / 100)}%</output>
-            <select
-              aria-label="Mask duration"
-              disabled={busy}
-              value={seconds}
-              onChange={e => duration(Number(e.currentTarget.value))}
-            >
-              {[1, 2, 3, 4].map(n => (
-                <option value={n} key={n}>
-                  {n}s
-                </option>
-              ))}
-            </select>
-          </div>
+          <PlaybackBar playback={playback} />
         </section>
         <fieldset className="hx-press-panel" disabled={busy} aria-label="Motion controls">
           <div className="hx-press-toolbar">
@@ -392,38 +316,7 @@ function Workspace({
           )}
         </fieldset>
       </div>
-      {(error || exportError) && <p role="alert">{error || exportError}</p>}
-      <footer>
-        <select
-          aria-label="Motion format"
-          disabled={busy}
-          value={format}
-          onChange={e => setFormat(e.target.value as typeof format)}
-        >
-          <option value="html">Interactive HTML</option>
-          <option value="gif">Loop GIF</option>
-          <option value="zip">Origami kit</option>
-        </select>
-        <button
-          aria-label="Download motion"
-          title="Download motion"
-          disabled={busy || !sequence || stationary}
-          onClick={deliver}
-        >
-          <Download />
-          <span>
-            {busy ? (format === 'gif' ? Math.round(saving * 100) + '%' : 'Saving…') : 'Download'}
-          </span>
-        </button>
-        <small role="status">
-          {busy
-            ? 'Preparing download…'
-            : stationary
-              ? 'Choose a path'
-              : sequence
-                ? width + ' × ' + height + ' px'
-                : 'Preparing motion…'}
-        </small>
+      <MotionFooter playback={playback} error={error}>
         <button
           className="hx-primary"
           disabled={!frame || busy || stationary}
@@ -432,7 +325,7 @@ function Workspace({
           <Check />
           Apply motion
         </button>
-      </footer>
+      </MotionFooter>
     </>
   );
 }

@@ -5,6 +5,7 @@ import {
   PRESS_STYLES,
   PRESS_PHASES,
   PRESS_GRID,
+  timelineAt,
   maskAt,
   mixMask,
   prepareMotionMask,
@@ -110,12 +111,35 @@ async function renderSheet(image, width, height, sheet) {
   };
 }
 
+async function renderTimeline(source, recipe, { seconds }) {
+  const { width, height } = source;
+  const atlas = createCanvas(PRESS_GRID * width, PRESS_GRID * height);
+  const ctx = atlas.getContext('2d');
+  const frame = ctx.createImageData(width, height);
+  const pipeline = new PrefixRenderCache(12, 24 * 1024 * 1024);
+  const recipes = [];
+  for (const [i, phase] of PRESS_PHASES.entries()) {
+    const step = timelineAt(recipe, phase / 100);
+    recipes.push(step);
+    frame.data.set(source.data);
+    await apply(frame, step, pipeline);
+    ctx.putImageData(frame, (i % PRESS_GRID) * width, Math.floor(i / PRESS_GRID) * height);
+  }
+  return {
+    width,
+    height,
+    seconds,
+    frames: recipes.length,
+    bytes: origamiArchive(atlas.toBuffer('image/png'), recipes, width, height, seconds, 'timeline'),
+  };
+}
+
 async function renderMaskMotion(source, recipe, { index, seconds }) {
   const { width, height } = source;
   const layer = recipe.layers[index];
   const { motion } = layer.mask;
   const recipes = PRESS_PHASES.map(phase =>
-    maskAt(recipe, index, { ...motion, progress: phase / 100 })
+    maskAt(recipe, index, { ...motion, at: undefined, progress: phase / 100 })
   );
   const atlas = createCanvas(PRESS_GRID * width, PRESS_GRID * height);
   const ctx = atlas.getContext('2d');
@@ -156,6 +180,8 @@ async function render({
   press,
   pick,
   maskMotion,
+  subjectFrame,
+  timeline,
 }) {
   const image = await decode(source);
   const longest = Math.max(image.width, image.height);
@@ -167,6 +193,8 @@ async function render({
     throw new Error('Render limit is 8 megapixels per panel. Try maxEdge 2400.');
   }
   const { output, ctx, pixels } = raster(image, width, height, compare);
+  if (subjectFrame) return { width, height, rgba: pixels.data };
+  if (timeline) return renderTimeline(pixels, recipe, timeline);
   if (maskMotion) return renderMaskMotion(pixels, recipe, maskMotion);
   if (pick) {
     await apply(pixels, recipe);

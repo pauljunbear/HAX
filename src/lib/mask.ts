@@ -1,3 +1,4 @@
+import type { Subject } from './subject';
 /** Shared across every layer of a recipe so saved masks fit the 256 KiB file limit. */
 export const MAX_MASK_POINTS = 6144;
 export const MAX_MASK_STROKES = 256;
@@ -24,6 +25,10 @@ export interface MaskMotion {
   scale: number;
   /** Fraction of the path from the original mask to its end transform. */
   progress: number;
+  /** Optional timeline window and last global playhead, normalized to the loop. */
+  start?: number;
+  end?: number;
+  at?: number;
 }
 
 export interface BrushStroke {
@@ -41,11 +46,12 @@ export interface BrushMask {
   inverted: boolean;
   strokes: BrushStroke[];
   color?: ColorRange;
+  subject?: Subject;
   motion?: MaskMotion;
 }
 
 export function hasSelection(mask?: BrushMask) {
-  return !!(mask?.color || mask?.strokes.length);
+  return !!(mask?.subject || mask?.color || mask?.strokes.length);
 }
 
 export function addSample(
@@ -79,11 +85,19 @@ export function roundMaskCoordinate(value: number) {
 export interface MaskUsage {
   points: number;
   strokes: number;
+  subjectBytes?: number;
 }
 
-export function checkMaskUsage({ points, strokes }: MaskUsage) {
+// One normalized [x,y] record occupies up to 18 ASCII bytes in compact JSON.
+export function exceedsMaskBudget({ points, subjectBytes = 0 }: MaskUsage) {
+  return points * 18 + subjectBytes > MAX_MASK_POINTS * 18;
+}
+
+export function checkMaskUsage({ points, strokes, subjectBytes }: MaskUsage) {
   if (strokes > MAX_MASK_STROKES)
     throw new Error(`Expected at most ${MAX_MASK_STROKES} mask strokes per recipe`);
+  if (subjectBytes && exceedsMaskBudget({ points, strokes, subjectBytes }))
+    throw new Error('Too many subject pixels and mask points. Clear a mask first.');
   if (points > MAX_MASK_POINTS)
     throw new Error(`Expected at most ${MAX_MASK_POINTS} mask points per recipe`);
 }
@@ -91,10 +105,12 @@ export function checkMaskUsage({ points, strokes }: MaskUsage) {
 export function maskUsage(layers: readonly { mask?: BrushMask }[]): MaskUsage {
   let points = 0;
   let strokes = 0;
+  let subjectBytes = 0;
   for (const { mask } of layers) {
     if (!mask) continue;
+    subjectBytes += mask.subject?.alpha.length ?? 0;
     strokes += mask.strokes.length;
     for (const stroke of mask.strokes) points += stroke.points.length;
   }
-  return { points, strokes };
+  return { points, strokes, ...(subjectBytes ? { subjectBytes } : {}) };
 }

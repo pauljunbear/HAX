@@ -1,6 +1,7 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Brush,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -15,13 +16,18 @@ import {
 import { LOOKS } from '@/lib/looks/looks';
 import { parseRecipe, type Recipe } from '@/lib/recipe';
 import type { SavedLook } from './savedLooks';
-import { initial, type Edit } from './document';
+import { initial, layerKey, type Edit } from './document';
 import { draw, blend, download } from './surface';
-import { Range } from './Controls';
+import { labelFor, Range } from './Controls';
+import BrushDialog from './BrushDialog';
 import { withPhoto, exportSheet } from './sheetExport';
 import {
   adjust,
   emptySheet,
+  frameRecipe,
+  maskConflict,
+  setFrameMask,
+  type FrameMasks,
   MAX_PHOTOS,
   proofPrint,
   removePhoto,
@@ -42,13 +48,33 @@ function Miniature({ preview, mix }: { preview: Preview; mix: number }) {
   return <canvas ref={ref} aria-hidden="true" />;
 }
 
+type FrameBrush = {
+  file: File;
+  image: HTMLImageElement;
+  recipe: Recipe;
+  index: number;
+  previewEdge: number;
+  trigger: HTMLButtonElement;
+};
 function Detail({
   file,
   recipe,
+  index,
+  select,
+  masks,
+  open,
+  follow,
+  strength,
   onError,
 }: {
   file: File;
   recipe: Recipe;
+  index: number;
+  select: (index: number) => void;
+  masks?: FrameMasks;
+  open: (target: FrameBrush) => void;
+  follow: () => void;
+  strength: React.ReactNode;
   onError: (text: string) => void;
 }) {
   const [photo, setPhoto] = useState<HTMLImageElement | null>(null);
@@ -65,15 +91,78 @@ function Detail({
       live = false;
     };
   }, [file, onError]);
+  const layer = recipe.layers[index];
+  const local = layer && masks?.has(layerKey(layer));
+  const blocked = !recipe.mix
+    ? 'Raise the mix for this photo first.'
+    : !layer?.opacity
+      ? 'Raise the layer opacity in the shared look first.'
+      : '';
   return (
-    <Stage
-      resolution={resolution}
-      image={photo}
-      recipe={recipe}
-      held={held}
-      setHeld={setHeld}
-      onError={onError}
-    />
+    <>
+      <Stage
+        resolution={resolution}
+        image={photo}
+        recipe={recipe}
+        held={held}
+        setHeld={setHeld}
+        onError={onError}
+      />
+      <div className="hx-frame-edit" role="group" aria-label="This photo">
+        {strength}
+        {layer && (
+          <div className="hx-frame-mask">
+            <select
+              aria-label="Layer for this photo"
+              title={local ? 'Custom mask on this photo' : 'Shared mask'}
+              value={index}
+              onChange={e => select(Number(e.target.value))}
+            >
+              {recipe.layers.map(
+                (l, i) =>
+                  l.visible && (
+                    <option key={i} value={i}>
+                      {String(i + 1).padStart(2, '0')}
+                      {masks?.has(layerKey(l)) ? '*' : ''} / {labelFor(l.effectId)}
+                    </option>
+                  )
+              )}
+            </select>
+            <button
+              className={local ? 'hx-custom-mask' : ''}
+              aria-label="Edit mask for this photo"
+              aria-haspopup="dialog"
+              title={blocked || 'Change the selected layer on this photo only'}
+              disabled={!photo || !!blocked}
+              onClick={e => {
+                if (!photo) return;
+                setHeld(false);
+                open({
+                  file,
+                  recipe,
+                  image: photo,
+                  previewEdge: resolution.edge,
+                  index,
+                  trigger: e.currentTarget,
+                });
+              }}
+            >
+              <Brush />
+              Edit mask
+            </button>
+            <button
+              aria-label="Follow shared mask"
+              title="Remove this photo’s change and follow the shared mask"
+              disabled={!local}
+              onClick={follow}
+            >
+              <RotateCcw />
+              <span>Use shared</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -109,17 +198,39 @@ export default function ContactSheet({
   const controller = useRef<AbortController | null>(null);
   const [message, setMessage] = useState(initialError);
   const [detail, setDetail] = useState<File | null>(null);
+  const [brush, setBrush] = useState<FrameBrush>();
+  const [target, select] = useState<ReturnType<typeof layerKey>>();
   const [originals, setOriginals] = useState(false);
   const [clear, setClear] = useState(false);
   const [format, setFormat] = useState<'jpeg' | 'png' | 'proof'>('jpeg');
   const [progress, setProgress] = useState<number | null>(null);
-  const { files, settings } = sheet;
+  const { files, settings, masks } = sheet;
   const { recipe } = edit;
-  const { preview, source } = useSheetPreviews(files, recipe.layers);
-  const selected = selectedFrames(sheet, recipe);
+  const { preview, source } = useSheetPreviews(sheet, recipe.layers);
+  const visible = recipe.layers
+    .map((layer, i) => ({ layer, i }))
+    .filter(({ layer }) => layer.visible);
+  const overrides = detail ? masks.get(detail) : undefined;
+  const maskIndex =
+    (
+      visible.find(({ layer }) => layerKey(layer) === target) ??
+      visible.find(({ layer }) => overrides?.has(layerKey(layer))) ??
+      visible.find(({ layer }) => layer.mask && layer.opacity) ??
+      visible.find(({ layer, i }) => i === edit.active && layer.opacity) ??
+      visible.find(({ layer }) => layer.opacity) ??
+      visible[0]
+    )?.i ?? -1;
+  function closeBrush() {
+    setBrush(undefined);
+    requestAnimationFrame(() => brush?.trigger.focus());
+  }
+  const selected = useMemo(() => selectedFrames(sheet, recipe), [sheet, recipe]);
+  const conflict = maskConflict(selected);
   const working = progress !== null;
   const ready =
-    selected.length > 0 && selected.every(({ file }) => typeof preview(file) === 'object');
+    !conflict &&
+    selected.length > 0 &&
+    selected.every(({ file }) => typeof preview(file) === 'object');
   const index = detail ? files.indexOf(detail) : -1;
   const navigable = files.some(f => f !== detail && typeof preview(f) === 'object');
   const completed = files.filter(file => preview(file) !== undefined).length;
@@ -239,7 +350,7 @@ export default function ContactSheet({
       </div>
     );
   }
-  return (
+  const sheetDialog = (
     <dialog
       className="hx-sheet"
       ref={dialog}
@@ -470,10 +581,18 @@ export default function ContactSheet({
                 <Detail
                   key={index}
                   file={detail}
-                  recipe={{ ...recipe, mix: settings.get(detail)?.mix ?? recipe.mix }}
+                  recipe={frameRecipe(sheet, detail, recipe)}
                   onError={setMessage}
+                  index={maskIndex}
+                  select={i => select(layerKey(recipe.layers[i]))}
+                  open={setBrush}
+                  masks={overrides}
+                  strength={strength(detail, index)}
+                  follow={() => {
+                    change(setFrameMask(sheet, detail, recipe.layers[maskIndex], undefined));
+                    setMessage('');
+                  }}
                 />
-                {strength(detail, index)}
               </div>
             )}
             <div
@@ -498,6 +617,13 @@ export default function ContactSheet({
                         {String(i + 1).padStart(2, '0')}
                       </button>
                       <span title={file.name}>{file.name}</span>
+                      {recipe.layers.some(layer => masks.get(file)?.has(layerKey(layer))) && (
+                        <Brush
+                          className="hx-custom-mask"
+                          role="img"
+                          aria-label={'Custom mask on frame ' + (i + 1)}
+                        />
+                      )}
                       <button
                         aria-label={'Remove frame ' + (i + 1)}
                         title="Remove from sheet"
@@ -538,7 +664,12 @@ export default function ContactSheet({
           </>
         )}
       </fieldset>
-      {message && (
+      {conflict && (
+        <div role="alert" className="hx-sheet-message">
+          Frame {conflict} exceeds the mask limit. Reset a mask or deselect this photo.
+        </div>
+      )}
+      {message && !conflict && (
         <div role="status" className="hx-sheet-message">
           {message}
           <button aria-label="Dismiss message" onClick={() => setMessage('')}>
@@ -565,13 +696,15 @@ export default function ContactSheet({
               <p>
                 {completed < files.length
                   ? 'Rendering ' + completed + ' / ' + files.length
-                  : selected.length && !ready
-                    ? 'Remove or deselect unreadable frames.'
-                    : originals
-                      ? 'Viewing originals. Export uses your edits.'
-                      : format === 'proof'
-                        ? 'One JPEG from the full-size edits'
-                        : 'Full size with editable recipes'}
+                  : conflict
+                    ? 'Check the mask limit.'
+                    : selected.length && !ready
+                      ? 'Remove or deselect unreadable frames.'
+                      : originals
+                        ? 'Viewing originals. Export uses your edits.'
+                        : format === 'proof'
+                          ? 'One JPEG from the full-size edits'
+                          : 'Full size with editable recipes'}
               </p>
               <select
                 aria-label="Sheet format"
@@ -590,5 +723,27 @@ export default function ContactSheet({
         </div>
       )}
     </dialog>
+  );
+  return (
+    <>
+      {sheetDialog}
+      {brush && (
+        <BrushDialog
+          image={brush.image}
+          previewEdge={brush.previewEdge}
+          recipe={brush.recipe}
+          index={brush.index}
+          close={closeBrush}
+          apply={mask => {
+            const layer = brush.recipe.layers[brush.index];
+            select(layerKey(layer));
+            change(setFrameMask(sheet, brush.file, layer, mask ?? null));
+            setOriginals(false);
+            setMessage('');
+            closeBrush();
+          }}
+        />
+      )}
+    </>
   );
 }

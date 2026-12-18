@@ -43,6 +43,9 @@ Open the same photo in Studio, then choose **Open** again and pick `bay.json`. E
 | `edit_recipe`        | Changes one copy in a single batch. Returns the new recipe only if every edit succeeds.                                                                                                                              |
 | `save_recipe`        | Writes an inline recipe as a new JSON file.                                                                                                                                                                          |
 | `render_image`       | Writes a new PNG. Set `compare` to true to place the original on the left.                                                                                                                                           |
+| `select_subject`     | Finds a subject on a local image and returns a recipe with a reusable selection. Requires a locally cached model.                                                                                                    |
+| `timeline_frame`     | Sets a common position on visible moving masks and returns the recipe.                                                                                                                                               |
+| `export_timeline`    | Creates an Origami ZIP with 21 frames of independently timed masks and their recipes.                                                                                                                                |
 | `sample_color_mask`  | Selects a color entering one layer. Returns the RGB sample and an updated recipe. Reads only.                                                                                                                        |
 | `inspect_pixel`      | Shows a point’s color before, after every layer and after Mix. Use `source`, `recipe` and fractions `x`, `y` from the left and top. Reads only.                                                                      |
 | `export_origami`     | Creates a ZIP with two PNGs, matching recipes, instructions and a JavaScript patch. Supply `source`, `end` and `output`. Optional `start` defaults to the original, `seconds` is 1–4, and `maxEdge` defaults to 640. |
@@ -109,6 +112,18 @@ A layer can carry a blend mode and a tone selection. Omit them to keep the norma
 ```
 
 Ask for the [catalog](../docs/filter-catalog.md) to see legal names. To compare an exported pixel with an inspection, match the image, dimensions, recipe and decode path. Long stacks can use a smaller inspection plane to stay within the memory bound.
+
+## Fit a subject and scrub multiple tracks
+
+Use [the local model setup](../docs/film-studio.md#local-subject-setup) for new searches. Call `select_subject` with `source`, `recipe`, a zero-based layer `index` and a short `label` such as `face`. It returns a new recipe. Searching again on a second photo replaces the shape and keeps strokes, feather, color, inversion and motion. Reusing a resolved shape requires no model. It stays in the same position until another search.
+
+Use the `motion` operation in `edit_recipe` for each path. Optional `start` and `end` lie between 0 and 1. Start must precede end. For example, use 0 to 0.75 for the first track and 0.25 to 1 for the second. Call `timeline_frame` with `recipe` and `at` from 0 to 1. Each track holds outside its interval. Pass the returned recipe to `render_image` for a still.
+
+Call `export_timeline` with the original or scrubbed recipe and a fresh output name. The kit covers the full motion. The [single-mask controls](../docs/selection-motion.md) still work.
+
+```json
+{ "source": "street.png", "recipe": "lights.json", "output": "lights.zip", "seconds": 3 }
+```
 
 ## Paint a local effect
 

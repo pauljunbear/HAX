@@ -2,8 +2,8 @@
 /**
  * renderWorker — runs the effect stack OFF the main thread.
  *
- * It imports the SAME `renderStack` module the main thread uses, so its output
- * is byte-identical (verified by /devtest/worker). It owns the rasterized
+ * The worker shares the CPU filter specifications with exports. Studio can
+ * collapse channel-only effects into a byte table. It owns the rasterized
  * source plus a PrefixRenderCache, so editing layer k recomputes only [k..N],
  * and returns the processed pixels as a TRANSFERABLE ArrayBuffer (zero-copy).
  *
@@ -12,7 +12,8 @@
  * (film, grain, pro) are deterministic from settings.seed.
  */
 
-import { renderStackInto } from '../lib/effects/renderStack';
+import { buildSpecs } from '../lib/effects/renderStack';
+import { StudioPreview } from '../lib/webgl/studioPreview';
 import type { SerializableLayer, ClosureResult } from '../lib/effects/renderStack';
 import { PrefixRenderCache } from '../lib/performance/LayerPipeline';
 
@@ -23,7 +24,7 @@ type SetSourceMsg = {
   height: number;
   buffer: ArrayBuffer;
 };
-type RenderMsg = { type: 'render'; id: number; layers: SerializableLayer[] };
+type RenderMsg = { type: 'render'; id: number; layers: SerializableLayer[]; accelerate?: boolean };
 import { traceLayers } from '../lib/effects/trace';
 import { renderFullFrame } from '../lib/export/fullFrame';
 import type { Recipe } from '../lib/recipe';
@@ -38,6 +39,7 @@ let source: {
   width: number;
   height: number;
   cache: PrefixRenderCache;
+  preview: StudioPreview;
 } | null = null;
 const closureCache = new Map<string, ClosureResult>();
 
@@ -69,6 +71,7 @@ ctx.onmessage = async (e: MessageEvent<InMsg>) => {
     // A pending render must never fill the next image’s cache after an await.
     source = {
       cache: new PrefixRenderCache(),
+      preview: new StudioPreview(),
       data: new Uint8ClampedArray(msg.buffer),
       width: msg.width,
       height: msg.height,
@@ -86,7 +89,11 @@ ctx.onmessage = async (e: MessageEvent<InMsg>) => {
       // Render into a COPY so the source survives for the next edit.
       const data = new Uint8ClampedArray(source.data);
       const img = { data, width: source.width, height: source.height };
-      const recomputed = await renderStackInto(img, msg.layers, source.cache, closureCache);
+      const { cache, preview } = source;
+      const specs = await buildSpecs(msg.layers, closureCache);
+      const { recomputed, engine } = msg.accelerate
+        ? preview.render(img, specs, cache)
+        : { recomputed: cache.render(img, specs), engine: undefined };
       ctx.postMessage(
         {
           type: 'rendered',
@@ -94,6 +101,7 @@ ctx.onmessage = async (e: MessageEvent<InMsg>) => {
           width: img.width,
           height: img.height,
           recomputed,
+          engine,
           buffer: data.buffer,
         },
         [data.buffer]

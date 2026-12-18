@@ -4,6 +4,9 @@ import {
   TONES,
   MAX_LAYERS,
   MAX_MASK_POINTS,
+  MAX_SUBJECT_EDGE,
+  MAX_SUBJECT_DATA,
+  MAX_FEATHER,
   MAX_COLOR_SAMPLES,
   MIN_MASK_SCALE,
   MAX_MASK_SCALE,
@@ -54,6 +57,9 @@ const color = z.strictObject({
 });
 const displacement = z.number().min(-1).max(1);
 const motion = z.strictObject({
+  start: amount.optional(),
+  end: amount.optional(),
+  at: amount.optional(),
   x: displacement.describe('Horizontal end displacement as a fraction of image width.'),
   y: displacement.describe('Vertical end displacement as a fraction of image height.'),
   scale: z
@@ -68,6 +74,15 @@ const mask = z
     inverted: z.boolean(),
     strokes: z.array(stroke).max(MAX_MASK_STROKES),
     color: color.optional(),
+    subject: z
+      .strictObject({
+        label: z.string().min(1).max(64),
+        width: z.int().min(1).max(MAX_SUBJECT_EDGE),
+        height: z.int().min(1).max(MAX_SUBJECT_EDGE),
+        alpha: z.string().max(MAX_SUBJECT_DATA),
+        feather: z.int().min(0).max(MAX_FEATHER).optional(),
+      })
+      .optional(),
     motion: motion.optional(),
   })
   .describe(

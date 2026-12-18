@@ -12,12 +12,32 @@ export type Edit = {
   active: number;
 };
 
+// Film and effect tiles are reused by the library. Each placement needs its own
+// identity, even for two copies of the same preset. Keys never enter a saved file.
+type Settings = RecipeLayer['settings'];
+const originalSettings = new WeakMap<Settings, Settings>();
+export function layerKey(layer: RecipeLayer) {
+  return originalSettings.get(layer.settings) ?? layer.settings;
+}
+
+// Only use on updates that preserve existing rows (e.g. editing the final print).
+// A replacement look, even one with identical effects, starts with fresh keys.
+export function preserveLayerKeys(previous: Recipe, next: Recipe, count: number): Recipe {
+  for (let i = 0; i < count; i++) {
+    const before = previous.layers[i];
+    const after = next.layers[i];
+    if (before && after && before.effectId === after.effectId && before.settings !== after.settings)
+      originalSettings.set(after.settings, layerKey(before));
+  }
+  return next;
+}
+
 export function initial(
   recipe: Recipe = { version: 1, layers: [], mix: 1 },
   name = 'Original'
 ): Edit {
   return {
-    recipe,
+    recipe: { ...recipe, layers: recipe.layers.map(l => ({ ...l, settings: { ...l.settings } })) },
     mood: 'faded',
     wildness: 0.42,
     seed: '',
@@ -28,7 +48,9 @@ export function initial(
 
 export function remix(edit: Edit, seed: string, mood = edit.mood, wildness = edit.wildness): Edit {
   const pins = edit.recipe.layers.filter(l => l.locked);
-  const layers = compose(seed, mood, pins, wildness).layers.map(parseLayer);
+  const layers = compose(seed, mood, pins, wildness).layers.map(
+    layer => pins.find(pin => pin === layer) ?? parseLayer(layer)
+  );
   return {
     ...edit,
     recipe: { ...edit.recipe, layers },
@@ -59,9 +81,15 @@ export function pairings({ recipe, mood }: Edit) {
 }
 
 export function replaceLayer(edit: Edit, index: number, change: Partial<RecipeLayer>) {
-  const layers = edit.recipe.layers.map((layer, i) =>
-    i === index ? { ...layer, ...change } : layer
-  );
+  const layers = edit.recipe.layers.slice();
+  const before = layers[index];
+  if (!before) return edit;
+  const next = { ...before, ...change };
+  if (change.settings || before.effectId !== next.effectId) {
+    next.settings = { ...next.settings };
+    if (before.effectId === next.effectId) originalSettings.set(next.settings, layerKey(before));
+  }
+  layers[index] = next;
   return { ...edit, recipe: { ...edit.recipe, layers } };
 }
 

@@ -343,9 +343,52 @@
 .hx-detail-view .hx-viewport {
   margin-top: 5px;
 }
-.hx-detail-view .hx-strength {
-  width: min(320px, 90%);
-  margin: 0 auto 12px;
+.hx-frame-edit,
+.hx-frame-mask {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hx-frame-edit {
+  flex: none;
+  padding: 8px var(--gutter) 12px;
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.hx-frame-edit .hx-strength {
+  width: min(300px, 100%);
+  margin: 0;
+}
+.hx-frame-mask {
+  min-width: 0;
+  gap: 6px;
+}
+.hx-frame-mask select {
+  width: 202px;
+  text-overflow: ellipsis;
+  background: var(--plate);
+}
+.hx-frame-mask button {
+  flex: none;
+}
+.hx-frame-mask button[aria-haspopup] {
+  border: 1px solid #48484c;
+  padding-inline: 12px;
+}
+.hx-frame-mask button[aria-haspopup].hx-custom-mask {
+  border-color: var(--hot);
+}
+.hx-frame-mask button:last-child {
+  color: var(--dim);
+}
+.hx-frame-mask .hx-custom-mask,
+.hx-frame .hx-custom-mask {
+  color: var(--hot);
+}
+.hx-frame .hx-custom-mask {
+  width: 13px;
+  height: 13px;
 }
 .hx-sheet-bottom {
   border-top: 1px solid var(--line);
@@ -382,6 +425,19 @@
   }
 }
 @media (max-width: 800px) {
+  .hx-frame-edit {
+    padding-block: 5px;
+    gap: 8px;
+  }
+  .hx-frame-mask {
+    gap: 4px;
+  }
+  .hx-frame-mask button:last-child span {
+    display: none;
+  }
+  .hx-frame-mask select {
+    width: 175px;
+  }
   .hx-sheet-open span,
   .hx-sheet-open small {
     display: none;
@@ -454,6 +510,18 @@
   }
   .hx-title .hx-row:not(.hx-mix) {
     gap: 2px;
+  }
+}
+@media (max-width: 610px) and (min-height: 481px) {
+  .hx-frame-edit {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .hx-frame-mask {
+    width: min(100%, 300px);
+  }
+  .hx-frame-mask select {
+    flex: 1;
   }
 }
 @media (max-width: 540px) {
@@ -570,6 +638,16 @@
   }
 }
 @media (max-height: 480px) {
+  .hx-frame-edit {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .hx-frame-edit .hx-strength {
+    width: min(240px, 39vw);
+  }
+  .hx-frame-edit .hx-strength > span {
+    display: none;
+  }
   .hx-sheet-bar,
   .hx-sheet-tools,
   .hx-sheet-bottom {

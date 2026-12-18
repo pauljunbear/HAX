@@ -21,10 +21,12 @@ import {
   type BrushMask,
   type RGB,
   type BrushStroke,
-  MAX_MASK_POINTS,
+  exceedsMaskBudget,
   MAX_MASK_STROKES,
   maskUsage,
 } from '@/lib/mask';
+import SubjectTools, { canFindSubjects, useSubjectPicker } from './SubjectTools';
+import type { Subject } from '@/lib/subject';
 import type { Recipe } from '@/lib/recipe';
 import { labelFor, Range } from './Controls';
 import {
@@ -69,7 +71,20 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   const [cursor, move] = useState<Point>();
   const [selected, choose] = useState<Tool>('paint');
   const mask = state.current;
-  const [picking, setPicking] = useState(!!layer.mask?.color);
+  const local = canFindSubjects();
+  const [panel, setPanel] = useState<'subject' | 'color' | 'brush'>(
+    layer.mask?.subject ? 'subject' : layer.mask?.color ? 'color' : 'brush'
+  );
+  const picking = panel === 'color';
+  const subjects = panel === 'subject';
+  const finder = useSubjectPicker(image);
+  const finding = !!finder.pending;
+  function switchPanel(next: typeof panel) {
+    finder.cancel();
+    setPanel(next);
+    setPan(false);
+    warn('');
+  }
   const [replace, setReplace] = useState(false);
   const [edge, setEdge] = useState(0);
   const [motion, setMotion] = useState<Recipe>();
@@ -143,24 +158,39 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   }
 
   function select(next: Tool) {
-    setPan(false);
-    setPicking(false);
+    switchPanel('brush');
     if (view === 'Input') see('Result');
     choose(next);
     if (!hasSelection(mask)) change({ start: next });
   }
   function edit(action: BrushMask | 'undo' | 'redo') {
     stop();
+    finder.cancel();
     warn('');
     change(action);
   }
   function selectColor() {
-    setPan(false);
-    setPicking(true);
+    switchPanel('color');
     setReplace(false);
     see('Input');
     warn('');
     if (!hasSelection(mask)) change({ start: 'paint' });
+  }
+  function setSubject(shape?: Subject) {
+    const next = {
+      ...mask,
+      subject: shape && mask.subject?.feather ? { ...shape, feather: mask.subject.feather } : shape,
+    };
+    if (
+      exceedsMaskBudget({
+        ...used,
+        subjectBytes:
+          (used.subjectBytes ?? 0) - (mask.subject?.alpha.length ?? 0) + (shape?.alpha.length ?? 0),
+      })
+    )
+      return warn('Selection too large. Clear a mask to free space.');
+    edit(hasSelection(next) ? next : clearMarks(next));
+    see(shape ? 'Overlay' : 'Result');
   }
   function sample(p: Point) {
     addColor(pick(...p));
@@ -183,16 +213,19 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     const budget = maskUsage(
       recipe.layers.map((layer, j) => (j === index ? { mask: source } : layer))
     );
-    if (budget.points > MAX_MASK_POINTS || budget.strokes > MAX_MASK_STROKES) {
+    if (exceedsMaskBudget(budget) || budget.strokes > MAX_MASK_STROKES) {
       warn('This mask is too large to copy. Clear a mask to free space.');
       return;
     }
     edit(source);
-    setPicking(!!source.color);
+    switchPanel(source.subject ? 'subject' : source.color ? 'color' : 'brush');
     see('Result');
   }
   function fits(stroke: BrushStroke) {
-    if (used.strokes >= MAX_MASK_STROKES || used.points + stroke.points.length > MAX_MASK_POINTS) {
+    if (
+      used.strokes >= MAX_MASK_STROKES ||
+      exceedsMaskBudget({ ...used, points: used.points + stroke.points.length })
+    ) {
       stop();
       warn('Mask limit reached. Stroke skipped. Undo or clear a mask to free space.');
       return false;
@@ -209,7 +242,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     return position((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
   }
   function begin(e: Pen) {
-    if (!e.isPrimary || gesture.current || e.button !== 0 || !ready) return;
+    if (!e.isPrimary || gesture.current || e.button !== 0 || !ready || (subjects && !pan)) return;
     e.preventDefault();
     const el = viewport.current!;
     e.currentTarget.focus({ preventScroll: true });
@@ -283,6 +316,13 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     }
   }
   function shortcut(e: React.KeyboardEvent) {
+    // Nested dialogs can share a single browser close request. Dismiss only this one.
+    if (e.key === 'Escape' && !e.defaultPrevented && !(e.target instanceof HTMLSelectElement)) {
+      e.preventDefault();
+      if (!e.repeat) close();
+      return;
+    }
+    if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
     const key = e.key.toLowerCase();
     if (e.metaKey || e.ctrlKey) {
       if (key === 'z' || key === 'y') {
@@ -301,7 +341,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
     e.preventDefault();
   }
   function stamp(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (!ready || pan || gesture.current || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!ready || pan || subjects || gesture.current || e.metaKey || e.ctrlKey || e.altKey) return;
     const [x, y] = cursor ?? [0.5, 0.5];
     const step = e.shiftKey ? 0.05 : 0.005;
     if (e.key === 'Enter' || e.key === ' ') {
@@ -330,23 +370,31 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
   }
   const hint = pan
     ? 'Drag the photo to reposition.'
-    : picking
-      ? replace
-        ? 'Pick a color to replace all samples.'
-        : 'Pick a color in the photo or choose a swatch.'
-      : !hasMark && hasSelection(mask)
-        ? 'The mask is empty. Paint an area or undo the last change.'
-        : empty
-          ? 'Paint to reveal this layer. Erase starts with the full photo.'
-          : view === 'Mask'
-            ? 'White shows the effect. Black hides it.'
-            : view === 'Overlay'
-              ? 'Orange shows where the effect is applied.'
-              : edge > 0
-                ? 'Start inside an edge. Lift to select another area.'
-                : tool === 'paint'
-                  ? 'Paint to reveal more of this layer.'
-                  : 'Erase to hide this layer.';
+    : subjects
+      ? finding
+        ? 'Selecting on this Mac…'
+        : mask.subject
+          ? 'Use Paint or Erase to refine. Invert protects the subject.'
+          : local
+            ? 'Pick a subject in the original photo.'
+            : 'Use Paint or Erase to refine.'
+      : picking
+        ? replace
+          ? 'Pick a color to replace all samples.'
+          : 'Pick a color in the photo or choose a swatch.'
+        : !hasMark && hasSelection(mask)
+          ? 'The mask is empty. Paint an area or undo the last change.'
+          : empty
+            ? 'Paint to reveal this layer. Erase starts with the full photo.'
+            : view === 'Mask'
+              ? 'White shows the effect. Black hides it.'
+              : view === 'Overlay'
+                ? 'Orange shows where the effect is applied.'
+                : edge > 0
+                  ? 'Start inside an edge. Lift to select another area.'
+                  : tool === 'paint'
+                    ? 'Paint to reveal more of this layer.'
+                    : 'Erase to hide this layer.';
   return (
     <>
       <dialog
@@ -452,7 +500,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
                       }}
                     />
                   )}
-                  {cursor && !pan && !picking && (
+                  {cursor && !pan && panel === 'brush' && (
                     <div
                       className="hx-mask-ring"
                       style={{
@@ -503,13 +551,25 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
           </div>
           <div className="hx-mask-controls">
             <div className="hx-mask-tabs" role="group" aria-label="Brush tool">
+              {(local || mask.subject || subjects) && (
+                <button
+                  aria-pressed={!pan && subjects}
+                  onClick={() => {
+                    switchPanel('subject');
+                    if (!hasSelection(mask)) change({ start: 'paint' });
+                    if (view === 'Input') see('Result');
+                  }}
+                >
+                  Subject
+                </button>
+              )}
               <button title="Sample color (I)" aria-pressed={!pan && picking} onClick={selectColor}>
                 <Pipette />
                 Color
               </button>
               <button
                 title="Paint (B)"
-                aria-pressed={!pan && !picking && tool === 'paint'}
+                aria-pressed={!pan && panel === 'brush' && tool === 'paint'}
                 onClick={() => select('paint')}
               >
                 <Brush />
@@ -517,14 +577,28 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
               </button>
               <button
                 title="Erase (E)"
-                aria-pressed={!pan && !picking && tool === 'erase'}
+                aria-pressed={!pan && panel === 'brush' && tool === 'erase'}
                 onClick={() => select('erase')}
               >
                 <Eraser />
                 Erase
               </button>
             </div>
-            {picking ? (
+            {subjects ? (
+              <SubjectTools
+                shape={mask.subject}
+                find={label => void finder.find(label, setSubject, warn)}
+                pending={finder.pending}
+                cancel={finder.cancel}
+                remove={() => setSubject()}
+                tune={(feather, continuation) => {
+                  if (!mask.subject) return;
+                  const next = { ...mask, subject: { ...mask.subject, feather } };
+                  if (continuation) change({ adjust: next });
+                  else edit(next);
+                }}
+              />
+            ) : picking ? (
               <ColorTools
                 range={mask.color}
                 replace={replace}
@@ -641,7 +715,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
             <button
               className="hx-mask-animate"
               ref={animateButton}
-              disabled={!hasMark || !!live || busy || !!error}
+              disabled={finding || !hasMark || !!live || busy || !!error}
               onClick={() => {
                 const layers = recipe.layers.slice();
                 layers[index] = { ...layer, mask };
@@ -652,9 +726,13 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
               {mask.motion ? 'Edit motion' : 'Animate mask'}
             </button>
             <p className="hx-mask-keys">
-              {picking
-                ? 'Input shows the photo before this effect. Result shows the whole stack.'
-                : 'I picks a color. B paints and E erases. Use [ and ] to resize the brush.'}
+              {subjects
+                ? mask.subject && local
+                  ? 'Saved shapes stay in place. Use Find again to fit a new photo.'
+                  : 'Colors and strokes stay editable when you change a subject.'
+                : picking
+                  ? 'Input shows the photo before this effect. Result shows the whole stack.'
+                  : 'I picks a color. B paints and E erases. Use [ and ] to resize the brush.'}
             </p>
           </div>
         </div>
@@ -671,7 +749,7 @@ export default function BrushDialog({ image, previewEdge, recipe, index, close, 
             <button onClick={close}>Cancel</button>
             <button
               className="hx-mask-save"
-              disabled={!!error || busy || !!live || !hasMark || !state.past.length}
+              disabled={finding || !!error || busy || !!live || !hasMark || !state.past.length}
               onClick={() => apply(mask)}
             >
               Apply mask

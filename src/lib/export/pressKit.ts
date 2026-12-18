@@ -26,7 +26,7 @@ async function atlas(frames: ImageData[], width: number, height: number) {
   }
 }
 
-type MotionKind = 'texture' | 'mask';
+type MotionKind = 'texture' | 'mask' | 'timeline';
 
 function checkMotion(count: number, width: number, height: number, seconds: number) {
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 4)
@@ -70,7 +70,7 @@ patch.evaluate = function() {
 };
 return patch;
 `;
-  const guide = `imHAX / ${kind === 'mask' ? 'Mask' : 'Texture'} motion in Origami Studio
+  const guide = `imHAX / ${kind === 'timeline' ? 'Timeline' : kind === 'mask' ? 'Mask' : 'Texture'} motion in Origami Studio
 
 1. Add a Group. Set Size to ${width} × ${height} points. Turn Clip Content on and Layout off.
 2. Drop Press.png inside this Group as an Image File layer. Set its Anchor to top left (0, 0), Size to ${grid * width} × ${grid * height} points and Fill Style to Stretch. Keep Scale at 1.
@@ -78,7 +78,7 @@ return patch;
 4. Add a Time patch. Connect its Time output to Time on Press.
 5. Connect Position on Press to Position on the Image File layer. Scale the parent Group to fit your design.
 
-The ${kind === 'mask' ? 'selection' : 'texture'} moves out and back in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Change Duration to adjust its speed. To scrub, turn Play off and connect a gesture scaled to 0–1 to Progress. The Phase output gives the visible ${kind === 'mask' ? 'path position' : 'texture setting'}, from 0 to 100.
+The ${kind === 'timeline' ? 'timeline' : kind === 'mask' ? 'selection' : 'texture'} moves out and back in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}. Change Duration to adjust its speed. To scrub, turn Play off and connect a gesture scaled to 0–1 to Progress. The Phase output gives the visible ${kind === 'timeline' ? 'timeline position' : kind === 'mask' ? 'path position' : 'texture setting'}, from 0 to 100.
 
 Press.png holds 21 rendered frames in reading order. The final four cells are empty. To edit a frame, open the same photo in imHAX and load its matching recipe. For example, Progress 0.5 shows Recipes/050.json. Export again after editing to replace the rendered frames. This kit contains images of your work. The original photo file stays out of the kit.
 `;
@@ -103,7 +103,7 @@ function player(png: string, width: number, height: number, seconds: number, kin
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>imHAX / ${kind === 'mask' ? 'Mask' : 'Texture'} motion</title>
+<title>imHAX / ${kind === 'timeline' ? 'Timeline' : kind === 'mask' ? 'Mask' : 'Texture'} motion</title>
 <style>
 :root{color-scheme:dark;accent-color:#ff6139;background:#101010;color:#f6f3ed;font:14px system-ui,sans-serif}
 *{box-sizing:border-box}
@@ -130,10 +130,10 @@ small{color:#c3c0bb;border-left:1px solid #454442;padding-left:18px}
 </head>
 <body>
 <header><strong>imHAX</strong><span>Drag across the photo</span></header>
-<main><canvas width="${width}" height="${height}" role="img" aria-label="${kind === 'mask' ? 'Interactive mask motion' : 'Interactive print texture'}"></canvas></main>
+<main><canvas width="${width}" height="${height}" role="img" aria-label="${kind === 'timeline' ? 'Interactive timeline' : kind === 'mask' ? 'Interactive mask motion' : 'Interactive print texture'}"></canvas></main>
 <footer>
   <button disabled>Play</button>
-  <input type="range" min="0" max="100" step="${100 / steps}" value="0" aria-label="${kind === 'mask' ? 'Mask progress' : 'Texture phase'}" disabled>
+  <input type="range" min="0" max="100" step="${100 / steps}" value="0" aria-label="${kind === 'timeline' ? 'Timeline progress' : kind === 'mask' ? 'Mask progress' : 'Texture phase'}" disabled>
   <output aria-live="off">0%</output>
   <small>${seconds}s loop</small>
 </footer>

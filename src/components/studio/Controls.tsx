@@ -271,11 +271,13 @@ export default function Controls({
                           ))}
                         </span>
                       )}
-                      {l.mask.color
-                        ? 'Color range'
-                        : l.mask.strokes.some(s => s.edge)
-                          ? 'Edge brush'
-                          : 'Brush mask'}
+                      {l.mask.subject
+                        ? 'Subject'
+                        : l.mask.color
+                          ? 'Color range'
+                          : l.mask.strokes.some(s => s.edge)
+                            ? 'Edge brush'
+                            : 'Brush mask'}
                     </button>
                     <button
                       aria-haspopup="dialog"

@@ -1,3 +1,4 @@
+import { subjectCoverage, unionCoverage } from '@/lib/subject';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { invertCoverage, applyStroke, mixMask, sampleColor } from '@/lib/effects/maskRaster';
 import type { BrushMask, BrushStroke, RGB } from '@/lib/mask';
@@ -138,15 +139,22 @@ export function useBrushPreview(
     () => (samples && pair ? prepareColorRange(samples, width, height, pair.before) : undefined),
     [samples, width, height, pair]
   );
+  const shape = useMemo(
+    () => mask.subject && subjectCoverage(mask.subject, width, height),
+    [mask.subject, width, height]
+  );
   const readCoverage = useMemo(
     () =>
       coverageFor(
         width,
         height,
         pair?.before,
-        colorMap && mask.color ? colorMap(mask.color.tolerance, mask.color.softness) : undefined
+        unionCoverage(
+          colorMap && mask.color ? colorMap(mask.color.tolerance, mask.color.softness) : undefined,
+          shape
+        )
       ),
-    [width, height, pair, colorMap, mask.color]
+    [width, height, pair, colorMap, mask.color, shape]
   );
   const base = useMemo(
     () => (pair ? readCoverage(mask.strokes) : new Uint8ClampedArray(width * height)),

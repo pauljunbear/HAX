@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import {
   Play,
+  ListVideo,
   Fingerprint,
   Grid2X2,
   FolderHeart,
@@ -23,10 +24,18 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { getLook } from '@/lib/looks/looks';
-import { parseRecipe, stringifyRecipe, MAX_LAYERS } from '@/lib/recipe';
+import { parseLayer, parseRecipe, stringifyRecipe, MAX_LAYERS } from '@/lib/recipe';
 import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { randSeed } from '@/lib/randomizer/seed';
-import { timeline, history, initial, remix, replaceLayer, type Edit } from './document';
+import {
+  timeline,
+  preserveLayerKeys,
+  history,
+  initial,
+  remix,
+  replaceLayer,
+  type Edit,
+} from './document';
 import { loadImage, isPhoto, download, exportFrame } from './surface';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
@@ -42,6 +51,8 @@ import BrushDialog from './BrushDialog';
 import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
 import TransitionDialog from './TransitionDialog';
+import TimelineDialog from './TimelineDialog';
+import { canUseTimeline, timelineTracks } from '@/lib/timeline';
 
 function lookEdit(id: string) {
   const look = getLook(id);
@@ -78,6 +89,13 @@ export default function StudioApp() {
   const [sheetError, setSheetError] = useState('');
   const [inspect, setInspect] = useState(false);
   const [transition, setTransition] = useState(false);
+  const [showTimeline, openTimeline] = useState(false);
+  const timelineButton = useRef<HTMLButtonElement>(null);
+  const tracks = timelineTracks(recipe);
+  const closeTimeline = () => {
+    openTimeline(false);
+    requestAnimationFrame(() => timelineButton.current?.focus());
+  };
   const [lab, openLab] = useState(false);
   const [brush, setBrush] = useState<{
     index: number;
@@ -127,6 +145,7 @@ export default function StudioApp() {
         if (currentURL.current) URL.revokeObjectURL(currentURL.current);
         currentURL.current = temporary ? url : undefined;
         setBrush(undefined);
+        openTimeline(false);
         setFullSize(false);
         setImage(img);
         setActiveFile(file ?? null);
@@ -136,11 +155,12 @@ export default function StudioApp() {
         if (document) {
           dispatch({ type: 'reset', value: document });
           if (
-            url === '/examples/source.jpg' &&
+            url.startsWith('/examples/') &&
             getParams().get('sheet') !== 'study' &&
             document.recipe.mix
           ) {
             const tab = getParams().get('lab');
+            if (tab === 'timeline' && canUseTimeline(document.recipe)) openTimeline(true);
             const index = document.recipe.layers.findLastIndex(
               l => l.visible && l.opacity > 0 && hasSelection(l.mask)
             );
@@ -178,7 +198,12 @@ export default function StudioApp() {
             parseRecipe(raw),
             getLook(slug)?.name || getLook(slug.slice(5))?.name || title
           );
-          return show('/examples/source.jpg', 'Study photo', task, doc).then(ok => {
+          const frame = getParams().get('frame');
+          const photo =
+            frame && /^(0[1-9]|10)$/.test(frame)
+              ? '/examples/shoot/' + frame + '.jpg'
+              : '/examples/source.jpg';
+          return show(photo, 'Study photo', task, doc).then(ok => {
             if (ok) {
               setExample(true);
               if (
@@ -221,6 +246,7 @@ export default function StudioApp() {
           if (!loaded || task !== revision.current || selection !== recipeRevision.current) return;
           const next = parseRecipe(JSON.parse(text));
           setBrush(undefined);
+          openTimeline(false);
           set(initial(next, file.name.replace(/\.json$/i, '')));
           setNotice('');
           setFocus(false);
@@ -596,7 +622,7 @@ export default function StudioApp() {
                 ...edit,
                 name: layers.length ? 'Custom stack' : choice.title,
                 active: layers.length,
-                recipe: { ...recipe, layers: [...layers, ...choice.layers] },
+                recipe: { ...recipe, layers: [...layers, ...choice.layers.map(parseLayer)] },
               });
             }}
           />
@@ -641,6 +667,22 @@ export default function StudioApp() {
               />
               <output>{Math.round(recipe.mix * 100)}%</output>
             </div>
+            {!!tracks.length && (
+              <button
+                className="hx-open-timeline"
+                aria-label="Motion timeline"
+                aria-haspopup="dialog"
+                ref={timelineButton}
+                onClick={() => openTimeline(true)}
+                disabled={!image || !canUseTimeline(recipe)}
+              >
+                <ListVideo />
+                Timeline
+                <span>
+                  {tracks.length} {tracks.length === 1 ? 'mask' : 'masks'}
+                </span>
+              </button>
+            )}
           </div>
           <div className="hx-row hx-heading">
             <Layers />
@@ -798,8 +840,24 @@ export default function StudioApp() {
           name={edit.name}
           onClose={closeLab}
           onApply={(next, title) => {
-            apply({ ...edit, name: title, recipe: next, active: next.layers.length - 1 });
+            apply({
+              ...edit,
+              name: title,
+              recipe: preserveLayerKeys(recipe, next, recipe.layers.length),
+              active: next.layers.length - 1,
+            });
             closeLab();
+          }}
+        />
+      )}
+      {showTimeline && image && (
+        <TimelineDialog
+          image={image}
+          recipe={recipe}
+          close={closeTimeline}
+          apply={next => {
+            apply({ ...edit, name: 'Custom stack', recipe: next });
+            closeTimeline();
           }}
         />
       )}

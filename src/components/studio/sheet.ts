@@ -1,11 +1,62 @@
-import type { Recipe } from '@/lib/recipe';
+import type { Recipe, RecipeLayer } from '@/lib/recipe';
+import { type BrushMask, checkMaskUsage, maskUsage } from '@/lib/mask';
+import { layerKey } from './document';
 import { draw, renderPhoto } from './surface';
 import { withPhoto } from './sheetExport';
 
 export const MAX_PHOTOS = 30;
 export type Adjustment = { excluded?: boolean; mix?: number };
-export type Sheet = { files: File[]; settings: Map<File, Adjustment> };
-export const emptySheet = (): Sheet => ({ files: [], settings: new Map() });
+// Missing entries inherit the shared mask. Null removes it for this frame only.
+export type FrameMasks = Map<ReturnType<typeof layerKey>, BrushMask | null>;
+export type Sheet = {
+  files: File[];
+  settings: Map<File, Adjustment>;
+  masks: Map<File, FrameMasks>;
+};
+export const emptySheet = (): Sheet => ({ files: [], settings: new Map(), masks: new Map() });
+
+export function setFrameMask(
+  sheet: Sheet,
+  file: File,
+  layer: RecipeLayer,
+  mask: BrushMask | null | undefined
+) {
+  const overrides = new Map(sheet.masks.get(file));
+  const key = layerKey(layer);
+  if (mask === undefined) overrides.delete(key);
+  else overrides.set(key, mask);
+  const masks = new Map(sheet.masks);
+  if (overrides.size) masks.set(file, overrides);
+  else masks.delete(file);
+  return { ...sheet, masks };
+}
+
+export function frameLayers(layers: RecipeLayer[], overrides?: FrameMasks) {
+  if (!overrides) return layers;
+  return layers.map(layer => {
+    const mask = overrides.get(layerKey(layer));
+    return mask === undefined ? layer : { ...layer, mask: mask ?? undefined };
+  });
+}
+
+export function frameRecipe(sheet: Sheet, file: File, recipe: Recipe): Recipe {
+  return {
+    ...recipe,
+    layers: frameLayers(recipe.layers, sheet.masks.get(file)),
+    mix: sheet.settings.get(file)?.mix ?? recipe.mix,
+  };
+}
+
+// A later edit to the shared grade may consume space used by an existing photo mask.
+export function maskConflict(frames: ReturnType<typeof selectedFrames>) {
+  for (const frame of frames) {
+    try {
+      checkMaskUsage(maskUsage(frame.recipe.layers));
+    } catch {
+      return frame.number;
+    }
+  }
+}
 
 export function adjust(sheet: Sheet, file: File, change: Adjustment) {
   const settings = new Map(sheet.settings);
@@ -16,7 +67,9 @@ export function adjust(sheet: Sheet, file: File, change: Adjustment) {
 export function removePhoto(sheet: Sheet, file: File) {
   const settings = new Map(sheet.settings);
   settings.delete(file);
-  return { files: sheet.files.filter(item => item !== file), settings };
+  const masks = new Map(sheet.masks);
+  masks.delete(file);
+  return { files: sheet.files.filter(item => item !== file), settings, masks };
 }
 
 export function selectedFrames(sheet: Sheet, recipe: Recipe) {
@@ -25,7 +78,7 @@ export function selectedFrames(sheet: Sheet, recipe: Recipe) {
     .map(file => ({
       file,
       number: sheet.files.indexOf(file) + 1,
-      recipe: { ...recipe, mix: sheet.settings.get(file)?.mix ?? recipe.mix },
+      recipe: frameRecipe(sheet, file, recipe),
     }));
 }
 

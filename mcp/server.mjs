@@ -1,3 +1,4 @@
+import { selectSubject, closeSubjectModel } from '../scripts/local-subject.mjs';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
@@ -11,6 +12,9 @@ import {
   MAX_LAYERS,
   addSample,
   hasSelection,
+  moving,
+  timelineTracks,
+  timelineAt,
   DEFAULT_TOLERANCE,
   DEFAULT_SOFTNESS,
   PRESS_PREVIEW_EDGE,
@@ -173,12 +177,15 @@ tool(
 );
 
 const disconnected = new AbortController();
-process.stdin.once('end', () => disconnected.abort());
+process.stdin.once('end', () => {
+  disconnected.abort();
+  closeSubjectModel();
+});
 let rendering = false;
 async function render({ source, output, ...job }, { signal }) {
   checkFile(source, IMAGE_EXTENSIONS);
-  const extension = job.transition || job.maskMotion ? '.zip' : '.png';
-  const readOnly = job.point || job.press || job.pick;
+  const extension = job.transition || job.timeline || job.maskMotion ? '.zip' : '.png';
+  const readOnly = job.point || job.press || job.pick || job.subjectFrame;
   if (!readOnly) checkFile(output, [extension]);
   if (rendering) throw new Error('A render is in progress. Retry after it finishes.');
   signal.throwIfAborted();
@@ -211,6 +218,72 @@ async function render({ source, output, ...job }, { signal }) {
 
 const imageEdge = z.int().min(1).max(8192).optional();
 const duration = z.int().min(1).max(4).optional();
+
+tool(
+  'select_subject',
+  'Find a subject on the original local image using the offline SAM 3 model. Replaces only the selected layer’s subject shape, keeping strokes, colors, inversion and motion. Returns an editable recipe. Requires locally installed model weights.',
+  {
+    source: filename,
+    recipe: recipeInput,
+    index,
+    label: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .describe('A concise subject such as face, building, sky or car.'),
+  },
+  async ({ source, recipe, index, label }, extra) => {
+    const doc = await readRecipe(recipe);
+    const layer = doc.layers[index];
+    if (!layer) throw new Error('No layer at this index.');
+    if (layer.locked) throw new Error('Unlock this layer before changing it.');
+    const { width, height, rgba } = await render(
+      { source, maxEdge: 1008, subjectFrame: true },
+      extra
+    );
+    const subject = await selectSubject(
+      { width, height, label },
+      rgba,
+      AbortSignal.any([extra.signal, disconnected.signal])
+    );
+    if (subject.empty)
+      throw new Error('No matching subject in this photo. Try another description.');
+    const mask = {
+      inverted: false,
+      strokes: [],
+      ...layer.mask,
+      subject: { ...subject, feather: layer.mask?.subject?.feather },
+    };
+    return editRecipe({ recipe: doc, operations: [{ op: 'update', index, mask }] });
+  }
+);
+
+tool(
+  'timeline_frame',
+  'Scrub all visible animated masks together. Returns a recipe for that position without writing files.',
+  { recipe: recipeInput, at: amount },
+  async ({ recipe, at }) => ({ recipe: timelineAt(await readRecipe(recipe), at) })
+);
+
+tool(
+  'export_timeline',
+  'Render all visible animated masks with their independent timing into a single 21-frame Origami ZIP with editable recipes.',
+  {
+    source: filename,
+    recipe: recipeInput,
+    output: filename,
+    seconds: duration,
+    maxEdge: z.int().min(1).max(PRESS_PREVIEW_EDGE).optional(),
+  },
+  async ({ recipe, source, output, seconds = 2, maxEdge = PRESS_PREVIEW_EDGE }, extra) => {
+    const doc = await readRecipe(recipe);
+    if (!doc.mix || !timelineTracks(doc).some(track => moving(track.motion)))
+      throw new Error('Set a moving path on a visible mask and raise Mix above zero.');
+    return render({ recipe: doc, source, output, maxEdge, timeline: { seconds } }, extra);
+  },
+  true
+);
 
 tool(
   'sample_color_mask',

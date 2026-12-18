@@ -75,6 +75,7 @@ function composite(
   if (opacity <= 0) return;
   if (
     mask &&
+    !mask.subject &&
     !mask.color &&
     !mask.strokes.some(stroke => stroke.mode === 'paint' && stroke.opacity > 0)
   ) {

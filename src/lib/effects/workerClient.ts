@@ -1,6 +1,7 @@
 'use client';
 
 import type { SerializableLayer } from './renderStack';
+import type { PreviewEngine } from '../webgl/studioPreview';
 
 /** A blocked or unavailable worker falls back to the same main-thread stack. */
 export function workerEnabled(): boolean {
@@ -17,6 +18,7 @@ export interface RenderResult {
   width: number;
   height: number;
   recomputed: number;
+  engine?: PreviewEngine;
 }
 
 import type { PipelineImage } from '../performance/LayerPipeline';
@@ -25,7 +27,7 @@ type Request =
   | { type: 'trace'; frame: ImageData; recipe: Recipe }
   | { type: 'export'; frame: ImageData; recipe: Recipe }
   | { type: 'setSource'; width: number; height: number; buffer: ArrayBuffer }
-  | { type: 'render'; layers: SerializableLayer[] };
+  | { type: 'render'; layers: SerializableLayer[]; accelerate: boolean };
 
 type Reply =
   | { type: 'traced'; id: number; frames: PipelineImage[] }
@@ -38,6 +40,7 @@ type Reply =
       height: number;
       buffer: ArrayBuffer;
       recomputed: number;
+      engine?: PreviewEngine;
     }
   | { type: 'error'; id: number; error: string };
 
@@ -139,12 +142,12 @@ export class RenderWorkerClient {
     return ready;
   }
 
-  async render(layers: SerializableLayer[]): Promise<RenderResult> {
+  async render(layers: SerializableLayer[], accelerate = false): Promise<RenderResult> {
     const ready = this.sourceReady;
     if (!ready) throw new Error('Set a source before rendering');
     await ready;
     if (ready !== this.sourceReady) throw new DOMException('Source changed', 'AbortError');
-    const reply = await this.request({ type: 'render', layers });
+    const reply = await this.request({ type: 'render', layers, accelerate });
     if (ready !== this.sourceReady) throw new DOMException('Source changed', 'AbortError');
     if (reply.type !== 'rendered') throw new Error('Missing rendered pixels');
     return {
@@ -152,6 +155,7 @@ export class RenderWorkerClient {
       width: reply.width,
       height: reply.height,
       recomputed: reply.recomputed,
+      engine: reply.engine,
     };
   }
 

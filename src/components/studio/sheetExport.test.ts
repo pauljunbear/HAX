@@ -1,4 +1,4 @@
-import { proofPrint } from './sheet';
+import { proofPrint, emptySheet, selectedFrames, setFrameMask } from './sheet';
 import { Blob as NodeBlob } from 'node:buffer';
 import { createCanvas, Image, loadImage } from 'canvas';
 import { strFromU8, unzipSync } from 'fflate';
@@ -160,4 +160,26 @@ test('the proof sheet renders the selected recipes in order and stops between fr
     name: 'AbortError',
   });
   expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+test('a brush exception exports matching pixels and JSON without changing an identically named sibling', async () => {
+  const sibling = new File([], file.name, { type: file.type });
+  const sheet = setFrameMask({ ...emptySheet(), files: [file, sibling] }, file, recipe.layers[0], {
+    inverted: false,
+    strokes: [{ mode: 'paint', points: [[0.5, 0.5]], opacity: 1, radius: 0.25, softness: 0 }],
+  });
+  const frames = selectedFrames(sheet, recipe);
+  const blob = await exportSheet(frames, 'png', new AbortController().signal, jest.fn());
+  const entries = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+  for (const [index, stem] of ['01-photo', '02-photo'].entries()) {
+    const json = parseRecipe(JSON.parse(strFromU8(entries[stem + '.json'])));
+    expect(json).toEqual(frames[index].recipe);
+    expect(!!json.layers[0].mask).toBe(index === 0);
+    const image = await loadImage(Buffer.from(entries[stem + '.png']));
+    const ctx = createCanvas(image.width, image.height).getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const value = (x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+    expect(value(6, 4)).toEqual([235, 215, 195, 255]);
+    expect(value(0, 0)).toEqual(index === 0 ? [20, 40, 60, 255] : [235, 215, 195, 255]);
+  }
 });

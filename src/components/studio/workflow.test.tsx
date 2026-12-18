@@ -464,3 +464,130 @@ test('a middle selection samples its input and recomputes later effects, includi
   brushControl('Remove mask');
   await screen.findByLabelText('Paint mask on Invert');
 }, 10000);
+
+test('a frame brush updates one thumbnail, survives navigation and resets to its shared grade', async () => {
+  const files = [0, 1].map(() => new File([], 'same.png', { type: 'image/png' }));
+  const fixture = jest.spyOn(URL, 'createObjectURL').mockReturnValue(url);
+  try {
+    load(file(negative));
+    await pixels(inverted);
+    fireEvent.change(screen.getByTestId('file-input'), { target: { files } });
+    const sheet = within(await screen.findByRole('dialog', { name: 'Contact sheet' }));
+    const at = (image: HTMLCanvasElement) =>
+      Array.from(surface(image).getContext('2d').getImageData(12, 12, 1, 1).data);
+    const frame = (n: number) => button('Inspect frame ' + n).querySelector('canvas')!;
+    const detail = () => sheet.getByLabelText('Edited preview') as HTMLCanvasElement;
+    await waitFor(() => expect(at(frame(1))).toEqual(inverted));
+    click('Inspect frame 1');
+    await waitFor(() => expect(at(detail())).toEqual(inverted));
+    expect(button('Follow shared mask')).toBeDisabled();
+    click('Edit mask for this photo');
+    await maskedPixel(12, 12, original);
+    brushKey('ArrowRight');
+    brushKey('Enter');
+    await maskedPixel(24, 16, inverted);
+    brushControl('Apply mask');
+    await waitFor(() => expect(at(detail())).toEqual(original));
+    expect(button('Follow shared mask')).toBeEnabled();
+    expect(
+      sheet.getByLabelText('Mix for frame 1', { selector: '.hx-detail-view input' })
+    ).toBeInTheDocument();
+    click('Next frame');
+    await waitFor(() => expect(at(detail())).toEqual(inverted));
+    expect(button('Follow shared mask')).toBeDisabled();
+    click('Back to sheet');
+    await waitFor(() => expect(at(frame(1))).toEqual(original));
+    expect(at(frame(2))).toEqual(inverted);
+    expect(screen.getByLabelText('Custom mask on frame 1')).toBeVisible();
+    click('Inspect frame 1');
+    await waitFor(() => expect(at(detail())).toEqual(original));
+    click('Follow shared mask');
+    await waitFor(() => expect(at(detail())).toEqual(inverted));
+    click('Back to sheet');
+    await waitFor(() => expect(at(frame(1))).toEqual(inverted));
+    expect(screen.queryByLabelText('Custom mask on frame 1')).toBeNull();
+    click('Back to editor');
+    await pixels(inverted);
+    expect(button('Paint mask on Invert')).toBeEnabled();
+  } finally {
+    fixture.mockRestore();
+  }
+}, 10000);
+
+test('a shared timeline animates a still mask, exports, and commits one editable history step', async () => {
+  const brush = (x: number, y: number) => ({
+    inverted: false,
+    strokes: [{ mode: 'paint', radius: 0.18, softness: 0, opacity: 1, points: [[x, y]] }],
+  });
+  load(
+    file({
+      version: 1,
+      layers: [
+        {
+          effectId: 'invert',
+          mask: { ...brush(0.25, 0.375), motion: { x: 0.5, y: 0, scale: 1, progress: 0 } },
+        },
+        { effectId: 'grayscale', mask: brush(0.8, 0.8) },
+      ],
+    })
+  );
+  await pixels(inverted);
+  click('Motion timeline');
+  await screen.findByLabelText('Track start');
+  click('Add motion to 2 Grayscale');
+  change('Horizontal move', '-20');
+  click('Stagger');
+  expect(screen.getByLabelText('Track start')).toHaveValue('33.3');
+  click('Together');
+  expect(screen.getByLabelText('Track start')).toHaveValue('0');
+  click('Track 1 Invert');
+  change('Track end', '50');
+  click('Track 2 Grayscale');
+  change('Track start', '50');
+  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 3000 });
+  click('Play timeline');
+  click('Pause timeline');
+  change('Timeline progress', '75');
+  change('Timeline format', 'zip');
+  click('Download timeline');
+  await waitFor(() => expect(downloads).toContain('imhax-timeline.zip'));
+  expect(blobs.at(-1)?.type).toBe('application/zip');
+  click('Apply timeline');
+  await pixels(original);
+  click('Undo');
+  await pixels(inverted);
+  click('Redo');
+  await pixels(original);
+  click('Motion timeline');
+  expect(await screen.findByLabelText('Timeline progress')).toHaveValue('75');
+  expect(screen.getByLabelText('Track end')).toHaveValue('50');
+  click('Track 2 Grayscale');
+  expect(screen.getByLabelText('Track start')).toHaveValue('50');
+  expect(screen.getByLabelText('Horizontal move')).toHaveValue('-20');
+  click('Remove track motion');
+  expect(button('Add motion to 2 Grayscale')).toBeEnabled();
+  click('Reset timeline');
+  expect(screen.getByLabelText('Track start')).toHaveValue('50');
+  click('Close timeline');
+  const recipe = async () => {
+    click('Export');
+    click(/Editable recipe/);
+    return JSON.parse(await blobs.at(-1)!.text());
+  };
+  const { layers } = await recipe();
+  expect(layers[0].mask.motion).toMatchObject({ at: 0.75, progress: 1, end: 0.5 });
+  expect(layers[1].mask.motion).toMatchObject({ at: 0.75, progress: 0.5, start: 0.5 });
+  click('Grayscale');
+  click('Animate mask on Grayscale');
+  await screen.findByLabelText('Mask progress');
+  click('Grow');
+  change('Mask progress', '20');
+  await waitFor(() => expect(button('Apply motion')).toBeEnabled());
+  click('Apply motion');
+  const edited = (await recipe()).layers[1].mask.motion;
+  expect(edited).toMatchObject({ start: 0.5, scale: 1.5 });
+  expect(edited).not.toHaveProperty('at');
+  click('Motion timeline');
+  expect(await screen.findByLabelText('Timeline progress')).toHaveValue('60');
+  click('Close timeline');
+}, 15000);

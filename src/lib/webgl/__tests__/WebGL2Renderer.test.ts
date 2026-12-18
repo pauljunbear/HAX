@@ -31,6 +31,10 @@ function driver() {
   const gl = {
     TEXTURE0: 0,
     TEXTURE1: 1,
+    TEXTURE2: 2,
+    NO_ERROR: 0,
+    isContextLost: jest.fn(() => false),
+    getError: jest.fn(() => 0),
     FRAMEBUFFER_COMPLETE: 0x8cd5,
     FRAMEBUFFER: 0x8d40,
     VERTEX_SHADER: 0x8b31,
@@ -86,7 +90,7 @@ function driver() {
     drawArrays: jest.fn(() => {
       draws.push({ source: units.get(0), destination: output, lut: units.get(1) });
     }),
-    readPixels: jest.fn(() => {
+    readPixels: jest.fn((): void => {
       throw new DOMException('Readback unavailable', 'InvalidStateError');
     }),
   };
@@ -289,5 +293,25 @@ test.each(['input upload', 'LUT upload', 'shader compilation', 'program link'])(
     expect(shaders.live.size).toBe(0);
     // The LUT uploads only after the complete program is cached.
     expect(programs.live.size).toBe(failure === 'LUT upload' ? 1 : 0);
+  }
+);
+
+test.each(['context loss', 'GL error'])(
+  'masked pass rejects silent %s and releases both extra textures',
+  kind => {
+    const { gl, expectFrameReleased } = device;
+    gl.readPixels.mockReturnValueOnce(undefined);
+    if (kind === 'context loss') gl.isContextLost.mockReturnValueOnce(true);
+    else gl.getError.mockReturnValueOnce(0x0505);
+    const lut = new Uint8ClampedArray(512);
+    const coverage = new Uint8ClampedArray([0, 127]);
+    const original = source.data.slice();
+    expect(renderer.render(source, [{ ...brightness, lut, coverage }])).toBeNull();
+    expect(gl.readPixels).toHaveBeenCalledTimes(1);
+    expect(gl.uniform1i).toHaveBeenCalledWith('u_mask', 2);
+    expect(gl.texImage2D.mock.calls[2][8]).toBe(lut);
+    expect(gl.texImage2D.mock.calls[3][8]).toBe(coverage);
+    expectFrameReleased();
+    expect(source.data).toEqual(original);
   }
 );

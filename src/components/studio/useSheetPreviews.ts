@@ -4,16 +4,16 @@ import { renderFullFrame } from '@/lib/export/fullFrame';
 import type { Recipe } from '@/lib/recipe';
 import { withPhoto } from './sheetExport';
 import { raster } from './surface';
-import type { Preview } from './sheet';
+import { frameLayers, type FrameMasks, type Preview, type Sheet } from './sheet';
 
-type Result = { layers: Recipe['layers']; value: Preview | string };
-export function useSheetPreviews(files: File[], layers: Recipe['layers']) {
+type Result = { shared: Recipe['layers']; overrides?: FrameMasks; value: Preview | string };
+export function useSheetPreviews({ files, masks }: Sheet, shared: Recipe['layers']) {
   const cache = useRef(new WeakMap<File, Result>());
   const [results, setResults] = useState(new Map<File, Result>());
   useEffect(() => {
     let live = true;
     let worker = workerEnabled() ? new RenderWorkerClient() : null;
-    async function render(source: ImageData, key: string) {
+    async function render(source: ImageData, key: string, layers: Recipe['layers']) {
       if (!layers.length) return source.data;
       if (worker) {
         try {
@@ -34,41 +34,50 @@ export function useSheetPreviews(files: File[], layers: Recipe['layers']) {
       for (const [i, file] of files.entries()) {
         if (!live) return;
         const prior = cache.current.get(file);
+        const overrides = masks.get(file);
+        if (
+          prior &&
+          typeof prior.value !== 'string' &&
+          prior.shared === shared &&
+          prior.overrides === overrides
+        ) {
+          next.set(file, prior);
+          continue;
+        }
         let value: Result['value'];
         try {
-          if (prior && typeof prior.value !== 'string' && prior.layers === layers) {
-            value = prior.value;
-          } else {
-            const source =
-              prior && typeof prior.value !== 'string'
-                ? prior.value.source
-                : await withPhoto(file, async image => raster(image, 480));
-            if (!live) return;
-            value = { source, pixels: await render(source, String(i)) };
-          }
+          const source =
+            prior && typeof prior.value !== 'string'
+              ? prior.value.source
+              : await withPhoto(file, async image => raster(image, 480));
+          if (!live) return;
+          value = {
+            source,
+            pixels: await render(source, String(i), frameLayers(shared, overrides)),
+          };
         } catch (e) {
           value = e instanceof Error ? e.message : 'Could not preview image.';
         }
         if (!live) return;
-        const result = { layers, value };
+        const result = { shared, overrides, value };
         cache.current.set(file, result);
         next.set(file, result);
-        setResults(new Map(next));
+        setResults(previous => new Map(previous).set(file, result));
       }
-      if (live && !files.length) setResults(next);
+      if (live) setResults(next);
     }
     void run().finally(() => worker?.terminate());
     return () => {
       live = false;
       worker?.terminate();
     };
-  }, [files, layers]);
+  }, [files, shared, masks]);
   const first = files
     .map(file => results.get(file)?.value)
     .find(value => typeof value === 'object');
   const preview = (file: File) => {
     const item = results.get(file);
-    return item?.layers === layers ? item.value : undefined;
+    return item?.shared === shared && item.overrides === masks.get(file) ? item.value : undefined;
   };
   return { preview, source: first?.source };
 }

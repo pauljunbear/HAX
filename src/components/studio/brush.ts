@@ -50,7 +50,7 @@ export function withoutSample(mask: BrushMask, index: number): BrushMask {
   if (!mask.color) return mask;
   const samples = mask.color.samples.filter((_, i) => i !== index);
   if (!samples.length)
-    return mask.strokes.length ? { ...mask, color: undefined } : clearMarks(mask);
+    return mask.strokes.length || mask.subject ? { ...mask, color: undefined } : clearMarks(mask);
   return { ...mask, color: { ...mask.color, samples } };
 }
 

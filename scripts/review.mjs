@@ -4,6 +4,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import next from 'next';
+import { subjectRequest } from './local-subject.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const hostname = '127.0.0.1';
@@ -21,13 +22,12 @@ const handle = app.getRequestHandler();
 await app.prepare();
 createServer(async (req, res) => {
   const path = (req.url || '/').split('?')[0];
-  if (
-    ![hostname + ':' + port, 'localhost:' + port].includes(req.headers.host) ||
-    !['GET', 'HEAD'].includes(req.method)
-  ) {
+  if (![hostname + ':' + port, 'localhost:' + port].includes(req.headers.host)) {
     res.writeHead(403).end();
     return;
   }
+  if (path === '/api/local-subject') return subjectRequest(req, res);
+  if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(403).end();
   try {
     if (!path.startsWith('/examples/')) return await handle(req, res);
     const name = path.slice(10) || 'index.html';

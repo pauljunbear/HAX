@@ -1,0 +1,178 @@
+.hx-title .hx-open-timeline {
+  display: flex;
+  gap: 9px;
+  font-weight: 600;
+  background: #29282a;
+  color: var(--ink);
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 11px;
+}
+.hx-title .hx-open-timeline svg {
+  color: var(--hot);
+}
+.hx-open-timeline span {
+  margin-left: auto;
+  color: var(--dim);
+  font-weight: 400;
+}
+.hx-title .hx-open-timeline:hover {
+  background: #363438;
+}
+@media (max-width: 800px) {
+  .hx-title .hx-open-timeline {
+    width: auto;
+    margin: 0;
+    flex: none;
+    padding: 7px;
+  }
+  .hx-open-timeline span {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  .hx-title .hx-open-timeline {
+    font-size: 0;
+    gap: 0;
+  }
+  .hx-title:has(.hx-open-timeline) {
+    gap: 5px;
+  }
+  .hx-title:has(.hx-open-timeline) .hx-mix {
+    flex-basis: 35%;
+  }
+}
+.hx-mask-controls .hx-mask-tabs:has(button:nth-child(4)) button {
+  padding: 0 4px;
+  gap: 4px;
+}
+.hx-mask-controls .hx-mask-tabs:has(button:nth-child(4)) button svg {
+  display: none;
+}
+.hx-subject {
+  display: grid;
+  gap: 12px;
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.hx-subject-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.hx-subject-grid button,
+.hx-subject-status button {
+  background: #28282b;
+  color: var(--ink);
+  padding: 0 9px;
+  font-size: 13px;
+}
+.hx-subject-grid button {
+  justify-content: start;
+  gap: 8px;
+}
+.hx-subject-grid button[aria-pressed='true'] {
+  color: var(--hot);
+  background: #39251f;
+}
+.hx-subject svg {
+  height: 16px;
+  width: 16px;
+  flex-shrink: 0;
+}
+.hx-subject form,
+.hx-subject-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hx-subject form {
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 1px 3px 1px 10px;
+}
+.hx-subject form:focus-within {
+  border-color: var(--hot);
+}
+.hx-subject form input {
+  color: var(--ink);
+  background: transparent;
+  flex: 1;
+  border: 0;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  outline: 0;
+}
+.hx-subject form button,
+.hx-subject-status button {
+  flex: none;
+  min-height: 30px;
+}
+.hx-subject form button {
+  color: var(--hot);
+  padding: 4px 9px;
+}
+.hx-subject p,
+.hx-subject-status {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 0;
+}
+.hx-subject-status span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.hx-subject-status button svg {
+  height: 14px;
+  width: 14px;
+}
+.hx-mask .hx-subject label {
+  margin: 0;
+}
+@media (max-width: 860px) and (orientation: portrait), (max-width: 559px) and (min-height: 511px) {
+  .hx-subject {
+    gap: 5px;
+  }
+  .hx-subject-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .hx-subject-grid button {
+    font-size: 12px;
+    gap: 5px;
+    justify-content: center;
+    min-height: 28px;
+  }
+  .hx-subject form,
+  .hx-subject-status {
+    gap: 5px;
+  }
+  .hx-subject-status button,
+  .hx-subject form button {
+    min-height: 26px;
+    font-size: 12px;
+  }
+  .hx-subject form input {
+    font-size: 14px;
+  }
+  .hx-subject p {
+    font-size: 12px;
+    text-align: center;
+  }
+}
+@media (max-width: 370px),
+  (max-height: 510px) and (orientation: landscape),
+  (max-width: 760px) and (orientation: landscape) {
+  .hx-subject-grid button svg {
+    display: none;
+  }
+  .hx-mask-controls .hx-mask-tabs:has(button:nth-child(4)) button {
+    font-size: 12px;
+    padding: 0 3px;
+  }
+}

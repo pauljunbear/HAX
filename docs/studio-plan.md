@@ -132,6 +132,8 @@ Compare current slot-based Pairings with a short list informed by clipped highli
 
 First try one editable parameter over time. Use a bounded continuous field such as opacity. Keep randomness fixed and evaluate frames from the original at an absolute time, including scrubbing backwards. Treat discrete palette and algorithm changes as cuts. Compare a live parameter animation against the existing two-frame dissolve. Continue only if it creates visibly different intermediate detail worth the added render time. Keep the existing inexpensive dissolve available.
 
+**Implemented locally for multi-layer motion.** [Film Studio](film-studio.md) adds a common playhead, independent timing, per-photo corrections and local subject selection. The [verification recipe](../.agents/skills/verify-imhax/features/film-studio.md) covers hardware fallback and the full handoff. The public release decision in step 24 is still open.
+
 ### 29. Turn successful primitives into reusable tools
 
 Offer read-only color traces to Draw for ink attribution. Let Reel Studio hold selected shots through a reroll. Let Hand Sign Cam record the first frame where an effect drifts. For each project use its own native state and one representative failing example. Keep these as proposals until the receiving project is in scope. The current change touches imHAX only.

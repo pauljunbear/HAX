@@ -1,3 +1,4 @@
+import { parseSubject } from './subject';
 import { BLENDS, TONES, type Compositing, type BlendMode, type Tone } from './effects/blend';
 import { effectsConfig } from './effects';
 import {
@@ -80,24 +81,41 @@ function parseColor(input: unknown): ColorRange {
 }
 
 function parseMotion(input: unknown): MaskMotion {
-  const { x, y, scale, progress } = record(input, 'mask motion', ['x', 'y', 'scale', 'progress']);
+  const { x, y, scale, progress, start, end, at } = record(input, 'mask motion', [
+    'x',
+    'y',
+    'scale',
+    'progress',
+    'start',
+    'end',
+    'at',
+  ]);
+  const from = start === undefined ? 0 : bounded(start, 'Track start');
+  const to = end === undefined ? 1 : bounded(end, 'Track end');
+  if (from >= to) throw new Error('Track start must precede its end.');
   return {
     x: bounded(x, 'Horizontal mask travel', -1, 1),
     y: bounded(y, 'Vertical mask travel', -1, 1),
     scale: bounded(scale, 'Mask scale', MIN_MASK_SCALE, MAX_MASK_SCALE),
     progress: bounded(progress, 'Mask progress'),
+    ...(start === undefined ? {} : { start: from }),
+    ...(end === undefined ? {} : { end: to }),
+    ...(at === undefined ? {} : { at: bounded(at, 'Playhead') }),
   };
 }
 
 function parseMask(input: unknown, used: MaskUsage): BrushMask {
-  const { inverted, strokes, color, motion } = record(input, 'mask', [
+  const { inverted, strokes, color, motion, subject } = record(input, 'mask', [
     'inverted',
     'strokes',
     'color',
+    'subject',
     'motion',
   ]);
   if (typeof inverted !== 'boolean') throw new Error('Mask inverted must be true or false');
   if (!Array.isArray(strokes)) throw new Error('Expected a mask strokes array');
+  const shape = subject === undefined ? undefined : parseSubject(subject);
+  if (shape) used.subjectBytes = (used.subjectBytes ?? 0) + shape.alpha.length;
   used.strokes += strokes.length;
   checkMaskUsage(used);
   return {
@@ -129,6 +147,7 @@ function parseMask(input: unknown, used: MaskUsage): BrushMask {
         }),
       };
     }),
+    ...(shape ? { subject: shape } : {}),
     ...(color === undefined ? {} : { color: parseColor(color) }),
     ...(motion === undefined ? {} : { motion: parseMotion(motion) }),
   };

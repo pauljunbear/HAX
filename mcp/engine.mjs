@@ -62,3 +62,12 @@ export const { suggestPress, pressRecipe, PRESS_PREVIEW_EDGE, PRESS_PHASES } = l
   import.meta.url
 );
 export const { PRESS_STYLES } = load('../src/lib/effects/pressScreen.ts', import.meta.url);
+
+export const { MAX_SUBJECT_EDGE, MAX_SUBJECT_DATA, MAX_FEATHER } = load(
+  '../src/lib/subject.ts',
+  import.meta.url
+);
+export const { timelineAt, timelineTracks, moving } = load(
+  '../src/lib/timeline.ts',
+  import.meta.url
+);
