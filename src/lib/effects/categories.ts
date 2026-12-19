@@ -44,8 +44,9 @@ export const effectCategories: Record<string, EffectCategory> = {
       'unifiedWarp', // Pixelate, Swirl, Kaleidoscope, Fisheye, Spherize, Wave, Shatter
       'unifiedMono', // Grayscale, B&W, Duotone, Gradient Map
       'unifiedPrint', // Risograph, Newsprint, Linocut, Screen Print, Letterpress
+      'risoPrint', // Multi-plate subtractive Risograph press
       'unifiedFilm', // Portra 400, Cinestill 800T, Kodak Gold, Fuji Pro 400H, Ilford HP5, Kodachrome
-      'advancedDithering', // Floyd-Steinberg, Atkinson, Ordered, + Retro Palettes
+      'advancedDithering', // Floyd-Steinberg, Atkinson, Ordered, Blue Noise, Adaptive Photo Palettes
     ],
   },
 
@@ -96,6 +97,7 @@ export const effectCategories: Record<string, EffectCategory> = {
       'chromaticGrain',
       'overprint',
       'linocut',
+      'engraving',
       'pressScreen',
       'paperRelief',
       'weavePattern',
@@ -123,6 +125,7 @@ export const effectCategories: Record<string, EffectCategory> = {
       'inkBleed',
       'anaglyph',
       'asciiArt',
+      'pixelCascade',
       'circuitBoard',
       'iridescentSheen',
       'crystalFacet',

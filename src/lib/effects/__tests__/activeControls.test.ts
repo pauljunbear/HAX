@@ -56,6 +56,7 @@ const families: Family[] = [
   ['unifiedBlur', 'preset', ['focusX', 'focusY', 'focusSize', 'angle']],
   ['unifiedPrint', 'preset', ['colorCount', 'dotSize', 'registration', 'inkBleed']],
   ['advancedDithering', 'algorithm', ['patternScale']],
+  ['engraving', 'mode', ['angle']],
   ['atkinsonDithering', 'colorMode', ['levels', 'threshold']],
   ['orderedDithering', 'colorMode', ['levels']],
   ['blueNoiseDithering', 'colorMode', ['levels']],
@@ -110,6 +111,7 @@ const conditions: [string, string[], Values, Values][] = [
     { paperTexture: 0, registration: 0 },
     { paperTexture: 0, registration: 4 },
   ],
+  ['risoPrint', ['seed'], { misregistration: 0 }, { misregistration: 45 }],
   ['unifiedFilm', ['seed'], { grain: 0 }, { grain: 100 }],
 ];
 

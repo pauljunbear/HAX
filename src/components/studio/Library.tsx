@@ -37,6 +37,7 @@ const looks = LOOKS.map(l => ({
   layers: l.layers.map(parseLayer),
   replace: true,
 }));
+export const mixes: Choice[] = looks.filter(l => l.id.startsWith('mix-'));
 const film = effectsConfig.unifiedFilm.presetNames!.map((title, preset) => ({
   id: 'stock-' + preset,
   title,

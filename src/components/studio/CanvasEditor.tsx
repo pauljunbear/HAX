@@ -13,21 +13,28 @@ import {
   Grid2X2,
   Layers,
   LayoutGrid,
+  Lock,
   PanelsTopLeft,
   Plus,
   Redo2,
   Scan,
+  Shuffle,
+  Sparkles,
   Trash2,
   Undo2,
+  Unlock,
   X,
 } from 'lucide-react';
-import { MAX_LAYERS, parseLayer } from '@/lib/recipe';
+import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { hasSelection } from '@/lib/mask';
+import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
+import { MAX_LAYERS, parseLayer } from '@/lib/recipe';
 import { labelFor } from './Controls';
-import { moveLayer, removeLayer, replaceLayer, type Edit } from './document';
-import { effects, Tile, useThumbnails, type Choice } from './Library';
+import { moveLayer, pairings, removeLayer, replaceLayer, type Edit } from './document';
 import { EffectPicker } from './EffectPicker';
+import { effects, mixes, Tile, useThumbnails, type Choice } from './Library';
 import { QuickDial } from './QuickDial';
+import { QuickPills } from './QuickPills';
 import Stage, { type usePreviewSize } from './Stage';
 
 const featured = [
@@ -41,7 +48,22 @@ const featured = [
   'cutout',
   'unifiedWarp',
 ].map(id => effects.find(item => item.id === id)!);
-const catalog = [...featured, ...effects.filter(item => !featured.includes(item))];
+
+const graphicSpotlight = ['risoPrint', 'engraving', 'asciiArt', 'pixelCascade', 'overprint']
+  .map(id => effects.find(item => item.id === id))
+  .filter((item): item is Choice => !!item);
+
+const prioritized = [...featured, ...graphicSpotlight];
+const catalog = [...prioritized, ...effects.filter(item => !prioritized.includes(item))];
+
+const formatBlend = (mode: BlendMode) =>
+  mode
+    .split('-')
+    .map(part => part[0].toUpperCase() + part.slice(1))
+    .join(' ');
+
+const formatTone = (tone: Tone) =>
+  tone === 'all' ? 'All tones' : tone[0].toUpperCase() + tone.slice(1);
 
 type Props = {
   brand: React.ReactNode;
@@ -59,6 +81,8 @@ type Props = {
   select: (index: number) => void;
   undo?: () => void;
   redo?: () => void;
+  onRemix?: (mood?: string) => void;
+  onMood?: (mood: string) => void;
   open: () => void;
   studio: () => void;
   sheet: () => void;
@@ -167,7 +191,7 @@ function PhotoGesture({
   );
 }
 
-type Panel = 'more' | 'layers' | 'add' | 'replace';
+type Panel = 'more' | 'layers' | 'add' | 'replace' | 'mixes';
 
 export default function CanvasEditor({
   brand,
@@ -185,6 +209,8 @@ export default function CanvasEditor({
   select,
   undo,
   redo,
+  onRemix,
+  onMood,
   open,
   studio,
   sheet,
@@ -199,8 +225,17 @@ export default function CanvasEditor({
   const { layers } = edit.recipe;
   const current = layers[edit.active];
   const canAdd = layers.length < MAX_LAYERS;
+  const lockedCount = layers.filter(l => l.locked).length;
   const append = !current || !current.visible || !!current.animation || panel === 'add';
-  useEffect(() => {
+
+  const recommended = useMemo(() => {
+    if (!layers.length) return [];
+    return pairings(edit)
+      .map(id => effects.find(e => e.id === id))
+      .filter((e): e is Choice => !!e);
+  }, [edit, layers.length]);
+
+  useLayoutEffect(() => {
     if (panel !== 'more' && panel !== 'layers') return;
     const trigger = panel === 'more' ? more.current : stack.current;
     const outside = (e: Event) => {
@@ -225,6 +260,20 @@ export default function CanvasEditor({
 
   function choose(item: Choice) {
     show(undefined);
+    if (item.replace) {
+      const nextLayers = item.layers.map(parseLayer);
+      set({
+        ...edit,
+        name: item.title,
+        active: nextLayers.length ? nextLayers.length - 1 : -1,
+        recipe: {
+          version: 1,
+          mix: item.mix ?? 1,
+          layers: nextLayers,
+        },
+      });
+      return;
+    }
     if (append && !canAdd) return warn('Remove a layer before adding another effect.');
     const layer = parseLayer(item.layers[0]);
     const name = layers.length + Number(append) === 1 ? item.title : 'Custom stack';
@@ -297,6 +346,16 @@ export default function CanvasEditor({
     return () => window.clearTimeout(id);
   }, [taught, hasLayer, image]);
   const title = current ? labelFor(current.effectId) : 'Choose an effect';
+  const pickerMode = panel === 'add' || protect || !current ? 'add' : 'replace';
+  const pickerReplaceAt = panel === 'add' || protect || !current ? undefined : edit.active;
+  const pickerBase =
+    panel === 'add' && layers.length
+      ? edit.recipe
+      : protect
+        ? previewRecipe
+        : pickerMode === 'replace'
+          ? base
+          : undefined;
   return (
     <div
       className="q-editor"
@@ -323,6 +382,21 @@ export default function CanvasEditor({
         <button aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!redo} onClick={redo}>
           <Redo2 />
         </button>
+        {onRemix && (
+          <button
+            className="q-remix"
+            aria-label="Remix"
+            title={
+              lockedCount
+                ? `Remix unlocked layers (${lockedCount} locked)`
+                : `Remix (${MOODS[edit.mood]?.name ?? 'Graphic'})`
+            }
+            onClick={() => onRemix()}
+          >
+            <Shuffle />
+            <span>Remix</span>
+          </button>
+        )}
         <div className="q-menu">
           <button
             ref={stack}
@@ -367,6 +441,15 @@ export default function CanvasEditor({
                         {l.mask && hasSelection(l.mask) && <Brush />}
                       </button>
                       <button
+                        className={l.locked ? 'q-lock-on' : undefined}
+                        aria-label={(l.locked ? 'Unlock ' : 'Lock ') + name}
+                        aria-pressed={l.locked}
+                        title={l.locked ? 'Locked for remix' : 'Lock for remix'}
+                        onClick={() => set(replaceLayer(edit, i, { locked: !l.locked }))}
+                      >
+                        {l.locked ? <Lock /> : <Unlock />}
+                      </button>
+                      <button
                         title="Move earlier"
                         aria-label={'Move ' + name + ' earlier'}
                         disabled={!i}
@@ -393,6 +476,77 @@ export default function CanvasEditor({
                   );
                 })}
               </div>
+              {current && (
+                <div className="q-compose">
+                  <label>
+                    <span>Blend</span>
+                    <select
+                      aria-label="Blend mode"
+                      value={current.blend ?? 'normal'}
+                      onChange={e => {
+                        const blend = e.target.value as BlendMode;
+                        set(
+                          replaceLayer(edit, edit.active, {
+                            blend: blend === 'normal' ? undefined : blend,
+                          })
+                        );
+                      }}
+                    >
+                      {BLENDS.map(mode => (
+                        <option key={mode} value={mode}>
+                          {formatBlend(mode)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Tone</span>
+                    <select
+                      aria-label="Tone range"
+                      value={current.tone ?? 'all'}
+                      onChange={e => {
+                        const tone = e.target.value as Tone;
+                        set(
+                          replaceLayer(edit, edit.active, {
+                            tone: tone === 'all' ? undefined : tone,
+                          })
+                        );
+                      }}
+                    >
+                      {TONES.map(tone => (
+                        <option key={tone} value={tone}>
+                          {formatTone(tone)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              {onRemix && (
+                <div className="q-remix-box">
+                  {onMood && (
+                    <label>
+                      <span>Remix mood</span>
+                      <select
+                        aria-label="Remix mood"
+                        value={edit.mood}
+                        onChange={e => onMood(e.target.value)}
+                      >
+                        {MOOD_IDS.map(id => (
+                          <option key={id} value={id}>
+                            {MOODS[id].name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <small>
+                    {lockedCount
+                      ? `${lockedCount} locked for remix.`
+                      : 'Lock a layer to keep it when remixing.'}
+                  </small>
+                </div>
+              )}
               <button
                 disabled={!canAdd}
                 onClick={() => {
@@ -412,10 +566,6 @@ export default function CanvasEditor({
                   Paint mask
                 </button>
               )}
-              <button onClick={studio}>
-                <PanelsTopLeft />
-                Full studio
-              </button>
             </div>
           )}
         </div>
@@ -439,6 +589,15 @@ export default function CanvasEditor({
                   </small>
                 )}
               </div>
+              <button
+                onClick={() => {
+                  more.current?.focus();
+                  show('mixes');
+                }}
+              >
+                <Sparkles />
+                Graphic mixes
+              </button>
               <button onClick={studio}>
                 <PanelsTopLeft />
                 Full studio
@@ -513,12 +672,15 @@ export default function CanvasEditor({
               </button>
             ))}
         </div>
+        <div className="q-pills-slot">
+          <QuickPills edit={edit} set={set} />
+        </div>
         <div className="q-deck">
           <button
             className="q-edge"
             aria-label="All effects"
-            title="All effects"
-            onClick={() => show(append ? 'add' : 'replace')}
+            title="All effects and mixes"
+            onClick={() => show('replace')}
           >
             <LayoutGrid />
           </button>
@@ -588,14 +750,18 @@ export default function CanvasEditor({
           </button>
         </div>
       </div>
-      {(panel === 'replace' || panel === 'add') && (
+      {(panel === 'replace' || panel === 'add' || panel === 'mixes') && (
         <EffectPicker
-          mode={panel}
-          base={panel === 'add' && layers.length ? edit.recipe : base}
-          replaceAt={panel === 'add' ? undefined : edit.active}
+          mode={pickerMode}
+          initialTab={panel === 'mixes' ? 'mixes' : 'effects'}
+          base={pickerBase}
+          replaceAt={pickerReplaceAt}
           thumbs={thumbs}
           choices={catalog}
-          active={panel === 'replace' ? current?.effectId : undefined}
+          mixes={panel !== 'add' ? mixes : undefined}
+          recommended={pickerMode === 'add' ? recommended : undefined}
+          active={pickerMode === 'replace' ? current?.effectId : undefined}
+          activeMix={edit.name}
           close={() => show(undefined)}
           choose={choose}
         />

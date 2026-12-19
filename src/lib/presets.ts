@@ -1,4 +1,13 @@
 import { effectsConfig } from './effects';
+import { ASCII_CHARSET_NAMES, ASCII_COLOR_NAMES } from './effects/ascii';
+import { DITHER_ALGORITHM_NAMES, DITHER_PALETTE_NAMES } from './effects/dithering';
+import { ENGRAVING_MODE_NAMES, ENGRAVING_PALETTES } from './effects/engraving';
+import {
+  PIXEL_SORT_DIRECTION_NAMES,
+  PIXEL_SORT_KEY_NAMES,
+  PIXEL_SORT_ORDER_NAMES,
+} from './effects/pixelSort';
+import { RISO_PALETTES, RISO_SCREEN_NAMES } from './effects/risograph';
 
 type Settings = Record<string, number>;
 
@@ -22,8 +31,25 @@ export const modes: Record<string, Record<string, string[]>> = {
   unifiedMono: { tone: ['Gray', 'Sepia', 'Cyan', 'Cool', 'Warm'] },
   unifiedPattern: { pattern: ['Dots', 'Screen', 'Dither', 'Stipple'] },
   advancedDithering: {
-    algorithm: ['Floyd-Steinberg', 'Atkinson', 'Ordered', 'Stucki', 'Sierra', 'Gradient noise'],
-    palette: ['B&W', '4-color', '8-color', '16-color', 'Game Boy', 'CGA'],
+    algorithm: DITHER_ALGORITHM_NAMES,
+    palette: DITHER_PALETTE_NAMES,
+  },
+  risoPrint: {
+    palette: RISO_PALETTES.map(p => p.name),
+    screen: RISO_SCREEN_NAMES,
+  },
+  asciiArt: {
+    charset: ASCII_CHARSET_NAMES,
+    colorMode: ASCII_COLOR_NAMES,
+  },
+  pixelCascade: {
+    direction: PIXEL_SORT_DIRECTION_NAMES,
+    sortBy: PIXEL_SORT_KEY_NAMES,
+    reverse: PIXEL_SORT_ORDER_NAMES,
+  },
+  engraving: {
+    mode: ENGRAVING_MODE_NAMES,
+    palette: ENGRAVING_PALETTES.map(p => p.name),
   },
   heatmap: { gradientType: ['Rainbow', 'Inferno', 'Grayscale', 'Viridis'] },
   orton: { blendMode: ['Screen', 'Overlay', 'Soft Light'] },

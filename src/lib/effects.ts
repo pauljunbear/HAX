@@ -65,6 +65,11 @@ import {
   OVERPRINT_EFFECT,
 } from './effects/printmaking';
 import { createPressScreen, PRESS_EFFECT } from './effects/pressScreen';
+import { ADVANCED_DITHERING_EFFECT, createAdvancedDithering } from './effects/dithering';
+import { createRisoPrint, RISO_PRINT_EFFECT } from './effects/risograph';
+import { ASCII_ART_EFFECT, createAsciiArt } from './effects/ascii';
+import { createPixelCascade, PIXEL_CASCADE_EFFECT } from './effects/pixelSort';
+import { createEngraving, ENGRAVING_EFFECT } from './effects/engraving';
 import { applySurfaceBlur, SURFACEBLUR_EFFECT } from './effects/pro/surfaceBlur';
 
 // Ordered catalog of all emulated film stocks. The `preset` index of the
@@ -450,7 +455,7 @@ export const applyEffect = async (
       case 'colorQuantization':
         return [createColorQuantizationEffect(settings), {}];
       case 'asciiArt':
-        return [createAsciiArtEffect(settings), {}];
+        return [createAsciiArt(settings), {}];
       case 'edgeDetection':
         return [withOpacity(createEdgeDetectionEffect(settings), settings.opacity), {}];
       case 'swirl':
@@ -507,6 +512,12 @@ export const applyEffect = async (
         return [createOverprint(settings), {}];
       case 'linocut':
         return [createLinocut(settings), {}];
+      case 'risoPrint':
+        return [createRisoPrint(settings), {}];
+      case 'pixelCascade':
+        return [createPixelCascade(settings), {}];
+      case 'engraving':
+        return [createEngraving(settings), {}];
       case 'pressScreen':
         return [createPressScreen(settings), {}];
       case 'paperRelief':
@@ -554,7 +565,7 @@ export const applyEffect = async (
       case 'retroDithering':
         return [createRetroDitheringEffect(settings), {}];
       case 'advancedDithering':
-        return [createAdvancedDitheringEffect(settings), {}];
+        return [createAdvancedDithering(settings), {}];
       case 'atkinsonDithering':
         return [createAtkinsonDitheringEffect(settings), {}];
       case 'orderedDithering':
@@ -2353,180 +2364,6 @@ const createColorQuantizationEffect = (settings: Record<string, number>) => {
         data[i + 1] = Math.round(data[i + 1] / step) * step; // Green
         data[i + 2] = Math.round(data[i + 2] / step) * step; // Blue
         // Alpha channel remains unchanged
-      }
-    }
-  };
-};
-
-// 3. ASCII Art Implementation (Visual Approximation)
-const createAsciiArtEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    // Map scale 1-10 to actual cell sizes 3-40 for more dramatic range
-    const scaleInput = settings.scale ?? 5;
-    const cellSize = Math.max(3, Math.floor(3 + (scaleInput - 1) * 4.1)); // 3 to ~40 pixels
-
-    const tempData = new Uint8ClampedArray(data.length);
-    tempData.set(data);
-
-    // Dither patterns that simulate ASCII character density (from sparse to dense)
-    // Each pattern is an 8x8 matrix representing fill percentage
-    const patterns = [
-      // 0: Empty (space) - ~0% fill
-      [
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-      ],
-      // 1: Dot pattern (.) - ~6% fill
-      [
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-      ],
-      // 2: Colon pattern (:) - ~12% fill
-      [
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-      ],
-      // 3: Dash pattern (-) - ~18% fill
-      [
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 1, 1, 1, 1, 1, 1, 0],
-        [0, 1, 1, 1, 1, 1, 1, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-        [0, 0, 0, 0, 0, 0, 0, 0],
-      ],
-      // 4: Plus pattern (+) - ~28% fill
-      [
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-      ],
-      // 5: Asterisk pattern (*) - ~38% fill
-      [
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [1, 0, 0, 1, 1, 0, 0, 1],
-        [0, 1, 0, 1, 1, 0, 1, 0],
-        [0, 0, 1, 1, 1, 1, 0, 0],
-        [0, 0, 1, 1, 1, 1, 0, 0],
-        [0, 1, 0, 1, 1, 0, 1, 0],
-        [1, 0, 0, 1, 1, 0, 0, 1],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-      ],
-      // 6: Hash pattern (#) - ~50% fill
-      [
-        [0, 1, 1, 0, 0, 1, 1, 0],
-        [0, 1, 1, 0, 0, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [0, 1, 1, 0, 0, 1, 1, 0],
-        [0, 1, 1, 0, 0, 1, 1, 0],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [0, 1, 1, 0, 0, 1, 1, 0],
-        [0, 1, 1, 0, 0, 1, 1, 0],
-      ],
-      // 7: Percent pattern (%) - ~62% fill
-      [
-        [1, 1, 1, 0, 0, 0, 1, 1],
-        [1, 1, 1, 0, 0, 1, 1, 0],
-        [1, 1, 1, 0, 1, 1, 0, 0],
-        [0, 0, 0, 1, 1, 0, 0, 0],
-        [0, 0, 1, 1, 0, 0, 0, 0],
-        [0, 1, 1, 0, 1, 1, 1, 0],
-        [1, 1, 0, 0, 1, 1, 1, 0],
-        [1, 0, 0, 0, 1, 1, 1, 0],
-      ],
-      // 8: At pattern (@) - ~75% fill
-      [
-        [0, 1, 1, 1, 1, 1, 1, 0],
-        [1, 1, 0, 0, 0, 0, 1, 1],
-        [1, 0, 1, 1, 1, 0, 1, 1],
-        [1, 0, 1, 0, 1, 0, 1, 1],
-        [1, 0, 1, 1, 1, 1, 1, 1],
-        [1, 0, 1, 1, 1, 0, 0, 0],
-        [1, 1, 0, 0, 0, 1, 1, 0],
-        [0, 1, 1, 1, 1, 1, 0, 0],
-      ],
-      // 9: Block pattern (█) - ~95% fill
-      [
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 1, 1, 1, 1, 1],
-        [1, 1, 1, 0, 0, 1, 1, 1],
-      ],
-    ];
-    const numPatterns = patterns.length;
-
-    for (let y = 0; y < height; y += cellSize) {
-      for (let x = 0; x < width; x += cellSize) {
-        let sumBrightness = 0;
-        let count = 0;
-
-        // Calculate average brightness in the cell
-        for (let sy = 0; sy < cellSize && y + sy < height; sy++) {
-          for (let sx = 0; sx < cellSize && x + sx < width; sx++) {
-            const index = ((y + sy) * width + (x + sx)) * 4;
-            const brightness =
-              0.299 * tempData[index] + 0.587 * tempData[index + 1] + 0.114 * tempData[index + 2];
-            sumBrightness += brightness;
-            count++;
-          }
-        }
-
-        if (count > 0) {
-          const avgBrightness = sumBrightness / count / 255;
-          // Map brightness to pattern index (inverted: dark = more fill)
-          const patternIndex = Math.min(
-            numPatterns - 1,
-            Math.floor((1 - avgBrightness) * numPatterns)
-          );
-          const pattern = patterns[patternIndex];
-
-          // Apply pattern to each pixel in the cell
-          for (let sy = 0; sy < cellSize && y + sy < height; sy++) {
-            for (let sx = 0; sx < cellSize && x + sx < width; sx++) {
-              const index = ((y + sy) * width + (x + sx)) * 4;
-              // Map cell position to 8x8 pattern
-              const patternY = Math.floor((sy / cellSize) * 8) % 8;
-              const patternX = Math.floor((sx / cellSize) * 8) % 8;
-              const filled = pattern[patternY][patternX];
-
-              // Black on white for classic ASCII look
-              const pixelVal = filled ? 0 : 255;
-              data[index] = pixelVal;
-              data[index + 1] = pixelVal;
-              data[index + 2] = pixelVal;
-            }
-          }
-        }
       }
     }
   };
@@ -5720,6 +5557,9 @@ export const effectsConfig: Record<string, EffectConfig> = {
   silverPrint: SILVER_PRINT_EFFECT,
   overprint: OVERPRINT_EFFECT,
   linocut: LINOCUT_EFFECT,
+  risoPrint: RISO_PRINT_EFFECT,
+  pixelCascade: PIXEL_CASCADE_EFFECT,
+  engraving: ENGRAVING_EFFECT,
   pressScreen: PRESS_EFFECT,
   paperRelief: {
     label: 'Paper Relief',
@@ -7647,22 +7487,8 @@ export const effectsConfig: Record<string, EffectConfig> = {
     ],
   },
 
-  // 3. ASCII Art Conversion
-  asciiArt: {
-    label: 'ASCII Art',
-    category: 'Artistic',
-    settings: [
-      {
-        id: 'scale',
-        label: 'Cell Size',
-        min: 1,
-        max: 10,
-        defaultValue: 3,
-        step: 1,
-        description: 'Size of each ASCII character cell',
-      },
-    ],
-  },
+  // 3. ASCII Art Conversion (Typographic Glyph Matrix)
+  asciiArt: ASCII_ART_EFFECT,
 
   // 4. Edge Detection (Sobel)
   edgeDetection: {
@@ -8575,58 +8401,7 @@ export const effectsConfig: Record<string, EffectConfig> = {
       },
     ],
   },
-  advancedDithering: {
-    label: 'Dithering',
-    category: 'Artistic',
-    settings: [
-      {
-        id: 'algorithm',
-        label:
-          'Algorithm (0=Floyd-Steinberg, 1=Atkinson, 2=Ordered, 3=Stucki, 4=Sierra, 5=Gradient Noise)',
-        min: 0,
-        max: 5,
-        defaultValue: 1,
-        step: 1,
-        description: 'Dithering algorithm - each creates a different pixel distribution pattern',
-      },
-      {
-        id: 'palette',
-        label: 'Palette (0=B&W, 1=4-Color, 2=8-Color, 3=16-Color, 4=GameBoy, 5=CGA)',
-        min: 0,
-        max: 5,
-        defaultValue: 0,
-        step: 1,
-        description: 'Color palette to reduce the image to',
-      },
-      {
-        id: 'threshold',
-        label: 'Threshold',
-        min: 0,
-        max: 1,
-        defaultValue: 0.5,
-        step: 0.01,
-        description: 'Brightness threshold for color decisions',
-      },
-      {
-        id: 'patternScale',
-        label: 'Pattern Scale',
-        min: 1,
-        max: 8,
-        defaultValue: 2,
-        step: 1,
-        description: 'Size of the dither pattern (for ordered dithering)',
-      },
-      {
-        id: 'contrast',
-        label: 'Contrast Boost',
-        min: 0,
-        max: 2,
-        defaultValue: 1,
-        step: 0.05,
-        description: 'Enhance contrast before dithering for punchier results',
-      },
-    ],
-  },
+  advancedDithering: ADVANCED_DITHERING_EFFECT,
   atkinsonDithering: {
     label: 'Atkinson Dithering',
     category: 'Artistic',
@@ -11860,65 +11635,6 @@ const quantize = (value: number, levels: number): number => {
   return Math.round((value / 255) * (levels - 1)) * (255 / (levels - 1));
 };
 
-const DITHER_PALETTES = [
-  PALETTES.macintosh,
-  [PALETTES.nes[0], PALETTES.nes[6], PALETTES.nes[14], PALETTES.nes[1]],
-  Array.from({ length: 8 }, (_, i) => [i & 4 ? 255 : 0, i & 2 ? 255 : 0, i & 1 ? 255 : 0]),
-  PALETTES.ega,
-  PALETTES.gameboy,
-  PALETTES.cga,
-];
-
-const createAdvancedDitheringEffect = (settings: Record<string, number>): KonvaFilterFunction => {
-  const algorithm = Math.floor(settings.algorithm ?? 1);
-  const palette = DITHER_PALETTES[Math.floor(settings.palette ?? 0)] ?? PALETTES.macintosh;
-  const bias = (0.5 - (settings.threshold ?? 0.5)) * 255;
-  const scale = Math.max(1, Math.floor(settings.patternScale ?? 2));
-  const contrast = settings.contrast ?? 1;
-  const kernel = [FLOYD_STEINBERG_KERNEL, ATKINSON_KERNEL, null, STUCKI_KERNEL, SIERRA_KERNEL][
-    algorithm
-  ];
-
-  return ({ data, width, height }) => {
-    const mono = palette === PALETTES.macintosh;
-    for (let i = 0; i < data.length; i += 4) {
-      if (!data[i + 3]) continue;
-      if (mono) {
-        const luma = getLuminance(data[i], data[i + 1], data[i + 2]);
-        data[i] = data[i + 1] = data[i + 2] = (luma - 127.5) * contrast + 127.5 + bias;
-      } else if (contrast !== 1 || bias !== 0) {
-        for (let c = i; c < i + 3; c++) data[c] = (data[c] - 127.5) * contrast + 127.5 + bias;
-      }
-    }
-    if (kernel) {
-      applyErrorDiffusion(data, width, height, palette, kernel);
-      return;
-    }
-
-    const matrix = scale <= 2 ? BAYER_2x2 : scale <= 4 ? BAYER_4x4 : BAYER_8x8;
-    const n = matrix.length;
-    const spread = mono || palette.length === 8 ? 255 : 128;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
-        if (!data[i + 3]) continue;
-        const pattern =
-          algorithm === 2 ? (matrix[y % n][x % n] + 0.5) / (n * n) : gradientNoise(x, y, scale);
-        const delta = (pattern - 0.5) * spread;
-        const nearest = findNearestColor(
-          data[i] + delta,
-          data[i + 1] + delta,
-          data[i + 2] + delta,
-          palette
-        );
-        data[i] = nearest[0];
-        data[i + 1] = nearest[1];
-        data[i + 2] = nearest[2];
-      }
-    }
-  };
-};
-
 // Error-diffusion kernel descriptor: each tap is [dx, dy, weight].
 type DiffusionKernel = { taps: ReadonlyArray<readonly [number, number, number]>; divisor: number };
 
@@ -11988,15 +11704,6 @@ const applyErrorDiffusion = (
   }
 };
 
-const FLOYD_STEINBERG_KERNEL: DiffusionKernel = {
-  taps: [
-    [1, 0, 7],
-    [-1, 1, 3],
-    [0, 1, 5],
-    [1, 1, 1],
-  ],
-  divisor: 16,
-};
 const ATKINSON_KERNEL: DiffusionKernel = {
   // Atkinson distributes only 6/8 of the error (divisor 8, six unit taps).
   taps: [
@@ -12008,38 +11715,6 @@ const ATKINSON_KERNEL: DiffusionKernel = {
     [0, 2, 1],
   ],
   divisor: 8,
-};
-const STUCKI_KERNEL: DiffusionKernel = {
-  taps: [
-    [1, 0, 8],
-    [2, 0, 4],
-    [-2, 1, 2],
-    [-1, 1, 4],
-    [0, 1, 8],
-    [1, 1, 4],
-    [2, 1, 2],
-    [-2, 2, 1],
-    [-1, 2, 2],
-    [0, 2, 4],
-    [1, 2, 2],
-    [2, 2, 1],
-  ],
-  divisor: 42,
-};
-const SIERRA_KERNEL: DiffusionKernel = {
-  taps: [
-    [1, 0, 5],
-    [2, 0, 3],
-    [-2, 1, 2],
-    [-1, 1, 4],
-    [0, 1, 5],
-    [1, 1, 4],
-    [2, 1, 2],
-    [-1, 2, 2],
-    [0, 2, 3],
-    [1, 2, 2],
-  ],
-  divisor: 32,
 };
 
 // Atkinson dithering - Classic Mac look, only diffuses 6/8 of error

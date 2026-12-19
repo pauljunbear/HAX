@@ -70,12 +70,16 @@ function getParams() {
 }
 function defaultEdit(existing: string | null, simple: boolean) {
   const demo = getParams().get('demo');
-  if (existing || demo === 'blank' || getParams().has('example')) return initial();
+  if (existing || demo === 'blank' || getParams().has('example'))
+    return simple ? { ...initial(), mood: 'graphic' } : initial();
   if (simple && !demo)
-    return initial(
-      { version: 1, mix: 1, layers: [parseLayer({ effectId: 'advancedDithering' })] },
-      'Dithering'
-    );
+    return {
+      ...initial(
+        { version: 1, mix: 1, layers: [parseLayer({ effectId: 'advancedDithering' })] },
+        'Dithering'
+      ),
+      mood: 'graphic',
+    };
   return lookEdit(demo?.startsWith('look:') ? demo.slice(5) : 'kodachrome-summer');
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not complete this edit.');
@@ -244,10 +248,13 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
             .replace(/^(effect|film|look|mix|preset|legacy)-/, '')
             .replace(/-/g, ' ')
             .replace(/\b\w/g, c => c.toUpperCase());
-          const doc = initial(
-            parseRecipe(raw),
-            getLook(slug)?.name || getLook(slug.slice(5))?.name || title
-          );
+          const doc = {
+            ...initial(
+              parseRecipe(raw),
+              getLook(slug)?.name || getLook(slug.slice(5))?.name || title
+            ),
+            ...(startSimple ? { mood: 'graphic' } : {}),
+          };
           const frame = getParams().get('frame');
           const photo =
             frame && /^(0[1-9]|10)$/.test(frame)
@@ -282,7 +289,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       revision.current++;
       if (currentURL.current) URL.revokeObjectURL(currentURL.current);
     };
-  }, [existing, show]);
+  }, [existing, show, startSimple]);
 
   const open = useCallback(
     async (file: File) => {
@@ -298,7 +305,10 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           setBrush(undefined);
           openTimeline(false);
           explore(false);
-          set(initial(next, file.name.replace(/\.json$/i, '')));
+          set({
+            ...initial(next, file.name.replace(/\.json$/i, '')),
+            ...(simple ? { mood: 'graphic' } : {}),
+          });
           setNotice('');
           setFocus(false);
           return;
@@ -308,7 +318,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           URL.createObjectURL(file),
           file.name,
           ++revision.current,
-          initial(),
+          simple ? { ...initial(), mood: 'graphic' } : initial(),
           file
         );
         const pending = pendingPhoto.current;
@@ -319,7 +329,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         if (selection === recipeRevision.current) setNotice(message(e));
       }
     },
-    [show, set, setNotice]
+    [show, set, setNotice, simple]
   );
 
   function openFiles(list: FileList | null) {
@@ -637,6 +647,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           select={index => dispatch({ type: 'select', index })}
           undo={state.past.length ? () => dispatch({ type: 'undo' }) : undefined}
           redo={state.future.length ? () => dispatch({ type: 'redo' }) : undefined}
+          onRemix={mood => roll(mood ?? edit.mood)}
+          onMood={mood => set({ ...edit, mood })}
           open={() => fileInput.current?.click()}
           studio={() => switchMode(false)}
           mask={openMask}

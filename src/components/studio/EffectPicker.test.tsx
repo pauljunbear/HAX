@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EffectPicker } from './EffectPicker';
-import { effects } from './Library';
+import { effects, mixes } from './Library';
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -88,4 +88,29 @@ it('leaves the image untouched on an empty search result, then returns focus on 
   expect(choose).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(opener).toHaveFocus();
+});
+
+it('switches between Effects and Mixes tabs and finds mixes from unified search', async () => {
+  const user = userEvent.setup();
+  const choose = jest.fn();
+  render(
+    <EffectPicker
+      mode="replace"
+      active={dither.id}
+      thumbs={null}
+      choices={[dither]}
+      mixes={mixes}
+      choose={choose}
+      close={jest.fn()}
+    />
+  );
+
+  await user.click(screen.getByRole('tab', { name: 'Mixes' }));
+  expect(screen.getByRole('dialog', { name: 'Graphic mixes' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Zine riso' }));
+  expect(choose.mock.calls[0][0]).toMatchObject({ id: 'mix-zine-riso', replace: true });
+
+  await user.click(screen.getByRole('tab', { name: 'Effects' }));
+  await user.type(search(), 'Signal red{Enter}');
+  expect(choose.mock.calls[1][0]).toMatchObject({ id: 'mix-signal-red', replace: true });
 });

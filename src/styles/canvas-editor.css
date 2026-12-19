@@ -60,6 +60,11 @@
 .hx .q-head .q-open {
   padding-inline: 12px;
 }
+.hx .q-head .q-remix {
+  padding-inline: 11px;
+  gap: 6px;
+  font-size: 14px;
+}
 .q-spacer {
   flex: 1;
 }
@@ -180,6 +185,54 @@
   border-radius: 50%;
   flex-shrink: 0;
 }
+.hx .q-row .q-lock-on,
+.hx .q-row .q-lock-on:hover:not(:disabled) {
+  color: var(--q-accent);
+  background: #f34b1b18;
+}
+.hx .q-compose {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 6px 8px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #20180b16;
+}
+.hx .q-compose label,
+.hx .q-remix-box label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--q-sub);
+}
+.hx .q-compose select,
+.hx .q-remix-box select {
+  width: 100%;
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 9px;
+  border: 1px solid #20180b1f;
+  background: var(--q-bg);
+  color: var(--q-ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.hx .q-remix-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 8px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid #20180b16;
+}
+.hx .q-remix-box small {
+  font-family: var(--font-hanken), sans-serif;
+  font-size: 12.5px;
+  color: #54544f;
+  line-height: 1.35;
+}
 .hx .q-editor .hx-viewport {
   margin: clamp(5px, 1.4dvh, 20px) 3vw 0;
   overflow: visible;
@@ -244,8 +297,8 @@
   flex-direction: column;
   align-items: center;
   flex-shrink: 0;
-  padding: clamp(14px, 2.2dvh, 25px) 0 calc(clamp(24px, 3.6dvh, 44px) + env(safe-area-inset-bottom));
-  gap: clamp(18px, 2.45dvh, 28px);
+  padding: clamp(10px, 1.8dvh, 20px) 0 calc(clamp(20px, 3dvh, 38px) + env(safe-area-inset-bottom));
+  gap: clamp(12px, 1.75dvh, 20px);
 }
 .hx .q-controls {
   display: flex;
@@ -415,6 +468,7 @@
   }
   .hx .q-head .hx-primary svg,
   .hx .q-open span,
+  .hx .q-remix span,
   .hx .q-layers span {
     display: none;
   }
@@ -467,11 +521,16 @@
     display: none;
   }
   .hx .q-head h1 {
+    font-size: 16px;
     margin-right: 2px;
   }
   .hx .q-head button {
-    min-width: 34px;
-    padding-inline: 5px;
+    min-width: 31px;
+    padding-inline: 4px;
+  }
+  .hx .q-head .hx-primary {
+    padding-inline: 10px;
+    font-size: 12px;
   }
   .hx .q-editor {
     --card: 16vw;
@@ -576,18 +635,19 @@
 }
 @media (max-width: 620px) and (min-height: 481px) {
   .hx .q-editor {
-    --spare: max(0px, 100dvh - 276px - (100vw - 24px) / var(--photo-aspect));
+    --spare: max(0px, 100dvh - 314px - (100vw - 24px) / var(--photo-aspect));
   }
   .hx .q-editor .hx-mat {
     top: calc(0.08 * var(--spare));
     position: relative;
   }
-  .hx .q-controls {
+  .hx .q-controls,
+  .hx .q-pills-slot {
     position: relative;
-    bottom: calc(0.25 * var(--spare));
+    bottom: calc(0.22 * var(--spare));
   }
   .hx .q-editor .q-hint {
-    margin-bottom: calc(0.29 * var(--spare));
+    margin-bottom: calc(0.26 * var(--spare));
     font-size: 12px;
   }
 }

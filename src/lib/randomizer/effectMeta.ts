@@ -207,14 +207,68 @@ export const EFFECT_META: Record<string, EffectMeta> = {
   },
   advancedDithering: {
     slot: 'stylize',
-    weight: 0.7,
+    weight: 0.9,
     settings: (t, _P, rng) => ({
-      algorithm: Math.floor(rng() * 6),
-      palette: 0,
+      algorithm: Math.floor(rng() * 8),
+      palette: Math.floor(rng() * 12),
+      pixelSize: 1 + Math.floor(rng() * 3),
       threshold: 0.5,
       patternScale: 2,
-      contrast: r2(0.8 + t * 0.6),
+      contrast: r2(0.9 + t * 0.5),
     }),
+  },
+  risoPrint: {
+    slot: 'stylize',
+    weight: 0.9,
+    settings: (t, _P, rng) => ({
+      palette: Math.floor(rng() * 6),
+      screen: Math.floor(rng() * 3),
+      dotSize: Math.round(3 + t * 6),
+      misregistration: Math.round(14 + t * 44),
+      paperGrain: Math.round(18 + t * 35),
+      contrast: r2(1.0 + t * 0.4),
+      seed: Math.max(1, Math.floor(rng() * 9998) + 1),
+    }),
+  },
+  engraving: {
+    slot: 'stylize',
+    weight: 0.75,
+    settings: (t, _P, rng) => ({
+      mode: Math.floor(rng() * 3),
+      palette: Math.floor(rng() * 4),
+      density: Math.round(48 + t * 68),
+      angle: Math.round(-45 + rng() * 90),
+      contrast: r2(1.0 + t * 0.5),
+      paperGrain: Math.round(12 + t * 28),
+    }),
+  },
+  asciiArt: {
+    slot: 'stylize',
+    weight: 0.65,
+    settings: (t, _P, rng) => ({
+      scale: Math.round(2 + t * 3),
+      charset: Math.floor(rng() * 5),
+      colorMode: Math.floor(rng() * 6),
+      contrast: r2(1.0 + t * 0.6),
+      edgeBoost: Math.round(t * 45),
+    }),
+  },
+  pixelCascade: {
+    slot: 'glitch',
+    weight: 0.8,
+    settings: (t, _P, rng) => {
+      const low = r2(0.15 + rng() * 0.25);
+      const high = r2(Math.min(0.95, low + 0.35 + t * 0.35));
+      return {
+        direction: Math.floor(rng() * 4),
+        sortBy: Math.floor(rng() * 4),
+        lowThreshold: low,
+        highThreshold: high,
+        spanLimit: Math.round(28 + t * 55),
+        edgeBreak: Math.round(15 + (1 - t) * 45),
+        reverse: rng() > 0.5 ? 1 : 0,
+      };
+    },
   },
   crosshatch: {
     slot: 'stylize',
@@ -584,6 +638,26 @@ export const MOODS: Record<string, Mood> = {
       contrast: 1.5,
       crosshatch: 1,
       noise: 1,
+    },
+  },
+  // Bold graphic art: dithering, risograph, engraving, ASCII, pixel sorting and high-impact color.
+  graphic: {
+    name: 'Graphic',
+    hue: [5, 225],
+    scheme: 'complementary',
+    mean: 0.64,
+    sigma: 0.16,
+    prefer: {
+      advancedDithering: 3.5,
+      risoPrint: 3.5,
+      engraving: 2.8,
+      pixelCascade: 2.5,
+      asciiArt: 2.2,
+      gradientMap: 2.5,
+      unifiedPrint: 2,
+      contrast: 2,
+      clarity: 1.8,
+      halftone: 2,
     },
   },
   // True black & white: channel-mixer mono conversion + clarity + grit.

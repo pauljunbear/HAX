@@ -50,7 +50,8 @@ const modeRules: Record<string, ModeRule> = {
     selector: 'preset',
     active: { colorCount: [0, 3], dotSize: [0, 1, 2], registration: [0], inkBleed: [0] },
   },
-  advancedDithering: { selector: 'algorithm', active: { patternScale: [2, 5] } },
+  advancedDithering: { selector: 'algorithm', active: { patternScale: [2, 5, 6] } },
+  engraving: { selector: 'mode', active: { angle: [1, 2] } },
   atkinsonDithering: { selector: 'colorMode', active: { levels: [1, 2], threshold: [0, 1] } },
   orderedDithering: { selector: 'colorMode', active: { levels: [1, 2] } },
   blueNoiseDithering: { selector: 'colorMode', active: { levels: [1, 2] } },
@@ -110,6 +111,9 @@ export function inactiveReason(
         !(read('preset') === 0 && read('registration') > 0)
       )
         return 'Increase Paper Texture.';
+      break;
+    case 'risoPrint':
+      if (property === 'seed' && read('misregistration') === 0) return 'Increase Misregistration.';
       break;
     case 'darkroom':
       if (property === 'seed' && read('silver') === 0) return 'Increase Silver grain.';

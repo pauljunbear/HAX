@@ -301,3 +301,51 @@ test('a swipe chooses one neighboring effect but ignores vertical touches', () =
   click('Undo');
   expect(button('Browse effects, Dithering')).toBeVisible();
 });
+
+test('locking a layer preserves it during Remix and Blend/Tone update in the Layers popover', async () => {
+  const user = userEvent.setup();
+  render(<StudioApp startSimple />);
+
+  // Pin Dithering and change its blend + tone inside Layers.
+  await user.click(button('Layers'));
+  await user.click(button('Lock Dithering'));
+  expect(button('Unlock Dithering')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText(/1 locked for remix/i)).toBeVisible();
+
+  await user.selectOptions(screen.getByLabelText('Blend mode'), 'multiply');
+  await user.selectOptions(screen.getByLabelText('Tone range'), 'highlights');
+  await user.selectOptions(screen.getByLabelText('Remix mood'), 'graphic');
+  await user.click(button('Close layers'));
+
+  // Trigger Remix from the top bar and confirm Dithering survived with its settings.
+  await user.click(button('Remix'));
+  expect(Number(button('Layers').textContent)).toBeGreaterThanOrEqual(2);
+  await user.click(button('Layers'));
+  const stackHeading = screen.getByRole('heading', { name: 'Layers' });
+  const layersPopup = stackHeading.closest('.q-stack') as HTMLElement;
+  expect(within(layersPopup).getByRole('button', { name: 'Unlock Dithering' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await user.click(within(layersPopup).getByRole('button', { name: 'Dithering' }));
+  await user.click(button('Layers'));
+  expect(screen.getByLabelText('Blend mode')).toHaveValue('multiply');
+  expect(screen.getByLabelText('Tone range')).toHaveValue('highlights');
+});
+
+test('Graphic mixes replace the stack as one undoable step from the picker', async () => {
+  const user = userEvent.setup();
+  render(<StudioApp startSimple />);
+
+  await user.click(button('More options'));
+  await user.click(button('Graphic mixes'));
+  const dialog = screen.getByRole('dialog', { name: 'Graphic mixes' });
+  await user.click(within(dialog).getByRole('button', { name: 'Zine riso' }));
+
+  expect(button('Layers')).toHaveTextContent('2');
+  expect(button('Browse effects, Risograph')).toBeVisible();
+
+  await user.click(button('Undo'));
+  expect(button('Layers')).toHaveTextContent('1');
+  expect(button('Browse effects, Dithering')).toBeVisible();
+});

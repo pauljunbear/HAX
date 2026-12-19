@@ -24,6 +24,7 @@ const spatial = new Set([
   'mosaic',
   'voronoi',
   'pixelExplosion',
+  'pixelCascade',
   'fisheyeWarp',
   'liquidMetal',
   'kaleidoscopeFracture',

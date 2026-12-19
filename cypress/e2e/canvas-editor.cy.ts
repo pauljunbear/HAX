@@ -59,4 +59,29 @@ describe('Still photo editor', () => {
     press('Undo');
     cy.get(strength).should('have.value', '0.42');
   });
+
+  it('flips palettes in one tap, opens graphic mixes, locks a layer and remixes safely', () => {
+    visitStudio('/');
+    cy.get('input[type="range"]').should('have.length', 1);
+    cy.contains('.q-pills-switch [role="tab"]', 'Palette').click();
+    cy.contains('.q-pills-rail button', 'Riso Ink')
+      .click()
+      .should('have.attr', 'aria-pressed', 'true');
+    press('More options');
+    cy.contains('button', 'Graphic mixes').click();
+    cy.contains('.q-picker-grid button', 'Zine riso').click();
+    cy.get('.q-effect').should('contain', 'Risograph');
+    cy.get('.q-layers').should('have.text', '2');
+    press('Layers');
+    cy.get('button[aria-label="Lock Risograph"]')
+      .click()
+      .should('have.attr', 'aria-pressed', 'true');
+    cy.get('select[aria-label="Blend mode"]').select('multiply');
+    press('Close layers');
+    press('Remix');
+    press('Layers');
+    cy.get('button[aria-label="Unlock Risograph"]').should('have.attr', 'aria-pressed', 'true');
+    press('Close layers');
+    cy.get(preview).should('have.attr', 'aria-busy', 'false');
+  });
 });

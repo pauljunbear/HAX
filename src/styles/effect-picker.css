@@ -28,11 +28,40 @@
   align-items: center;
   padding: 20px var(--picker-pad) 16px;
 }
+.hx .q-editor .q-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
 .hx .q-editor .q-picker-bar h2 {
   font:
     600 24px/1.2 var(--font-hanken),
     sans-serif;
   letter-spacing: -0.035em;
+}
+.hx .q-editor .q-picker-tabs {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--q-bg);
+  gap: 2px;
+}
+.hx .q-editor .q-picker-tabs button {
+  min-height: 30px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--q-sub);
+}
+.hx .q-editor .q-picker-tabs button[aria-selected='true'],
+.hx .q-editor .q-picker-tabs button[aria-selected='true']:hover {
+  background: var(--q-panel);
+  color: var(--q-ink);
+  box-shadow: 0 1px 4px #20180b1c;
 }
 .hx .q-editor .q-picker-search {
   display: flex;
@@ -43,9 +72,11 @@
   color: var(--q-sub);
   border-radius: 12px;
   padding-inline: 14px;
+  box-shadow: inset 0 0 0 1px #20180b18;
+  transition: box-shadow 0.14s ease-out;
 }
 .hx .q-editor .q-picker-search:focus-within {
-  box-shadow: inset 0 0 0 1.5px var(--q-ink);
+  box-shadow: inset 0 0 0 1.5px #20180b52;
 }
 html.theme-hax .hx .q-editor .q-picker-search input {
   background: transparent;
@@ -83,10 +114,12 @@ html.theme-hax .hx .q-editor .q-picker-search input {
   gap: 24px 16px;
   align-content: start;
   align-items: start;
-  padding: 6px var(--picker-pad) var(--picker-pad);
+  padding: 6px var(--picker-pad) calc(var(--picker-pad) + 20px);
   overflow-y: auto;
   overscroll-behavior: contain;
   scroll-padding-block: 12px;
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent 100%);
 }
 .hx .q-editor .q-picker-grid .hx-tile,
 .hx .q-editor .q-picker-grid .hx-tile:is(:hover, :active, [aria-pressed='true']) {

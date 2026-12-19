@@ -145,3 +145,14 @@ export function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/** Clamp a floating-point value to [0, 1], treating NaN as 0. */
+export function clamp01(value: number): number {
+  if (!(value > 0)) return 0;
+  return value >= 1 ? 1 : value;
+}
+
+/** Return value if finite, otherwise fallback. Guards direct callers against NaN/Infinity. */
+export function finite(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}

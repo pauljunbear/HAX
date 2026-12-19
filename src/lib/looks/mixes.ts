@@ -162,4 +162,73 @@ export const MIXES: Look[] = [
       tone: 'highlights',
     }
   ),
+  mix(
+    'Zine riso',
+    'Fluorescent pink and federal blue soy drums with crisp halftone rosettes and paper tooth.',
+    layer('clarity', { amount: 34 }),
+    layer('risoPrint', {
+      palette: 0,
+      screen: 0,
+      dotSize: 5,
+      misregistration: 34,
+      paperGrain: 34,
+      contrast: 1.2,
+      seed: 19,
+    })
+  ),
+  mix(
+    'Photo dither',
+    'Adaptive eight-color palette extracted straight from the photo through crisp blue-noise dither.',
+    layer('contrast', { value: 16 }),
+    layer('advancedDithering', {
+      algorithm: 6,
+      palette: 7,
+      pixelSize: 2,
+      patternScale: 1,
+      contrast: 1.15,
+    })
+  ),
+  mix(
+    'Typewriter',
+    'High-contrast editorial glyph portrait colored directly from the photograph.',
+    layer('clarity', { amount: 28 }),
+    layer('asciiArt', {
+      scale: 2,
+      charset: 1,
+      colorMode: 3,
+      contrast: 1.25,
+      edgeBoost: 24,
+    })
+  ),
+  mix(
+    'Pixel melt',
+    'Edge-protected vertical pixel cascades with subtle chromatic separation.',
+    layer('pixelCascade', {
+      direction: 0,
+      sortBy: 0,
+      lowThreshold: 0.34,
+      highThreshold: 0.78,
+      spanLimit: 24,
+      edgeBreak: 42,
+      reverse: 1,
+    }),
+    {
+      ...layer('unifiedGlitch', { preset: 0, intensity: 0.55, amount: 7 }, 0.32),
+      blend: 'screen',
+      tone: 'highlights',
+    }
+  ),
+  mix(
+    'Currency print',
+    'Flow-bent banknote line engraving over deep archival shadow contrast.',
+    layer('clarity', { amount: 40 }),
+    layer('engraving', {
+      mode: 1,
+      palette: 0,
+      density: 84,
+      angle: 20,
+      contrast: 1.3,
+      paperGrain: 26,
+    })
+  ),
 ];
