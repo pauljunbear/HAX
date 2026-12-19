@@ -179,8 +179,8 @@ export default function Stage({
     };
   }, []);
   useEffect(() => {
-    if (useGpu && (stackUsesGpu || settled !== '')) void import('@/lib/webgl/GpuStage');
-  }, [useGpu, stackUsesGpu, settled]);
+    if (useGpu) void import('@/lib/webgl/GpuStage');
+  }, [useGpu]);
   const enqueue = useRef<((req: Request & { mix: number }) => void) | null>(null);
   useEffect(() => {
     if (!image) return;
