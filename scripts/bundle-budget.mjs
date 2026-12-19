@@ -11,20 +11,26 @@
  *   node scripts/bundle-budget.mjs --next-dir /path/to/.next --report-only
  *   node scripts/bundle-budget.mjs --json
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 
-const FORBIDDEN_COLD_TOKENS = [
-  'createGeometricAbstraction',
-  'applyRisographEffect',
-  'createCircuitBoardEffect',
-  'createCellularAutomataEffect',
-  'exportRecipeToSvg',
-  'buildInkPlatesZip',
-  'fingerprintImage',
-  'renderMockupToCanvas',
-  'renderBatchContactSheet',
+// Unmangleable runtime string literals that MUST exist in lazy chunks (never minified away)
+// and MUST remain absent from cold `/` entry chunks.
+const FORBIDDEN_COLD_MARKERS = [
+  { id: 'cpuRuntime', marker: 'Unknown effect or no Konva filter' },
+  {
+    id: 'svgExport',
+    marker: 'Add Plotter Flow, Stipple Field, Kinetic Type, or Thread Loom to export SVG.',
+  },
+  {
+    id: 'plateExport',
+    marker: 'Add Risograph, Overprint, Alt Darkroom, or Turing Print to export ink plates.',
+  },
+  { id: 'MockupStageModal', marker: 'Mockup Stage' },
+  { id: 'BatchShootDialog', marker: 'Contact Sheet' },
+  { id: 'ReferenceMatchDialog', marker: 'Match Reference' },
+  { id: 'StockLibrary', marker: 'Film stocks' },
 ];
 
 function parseNumericFlag(value, fallback, name) {
@@ -120,6 +126,16 @@ function publicAsset({ url, rawBytes, gzipBytes, brotliBytes, rawKB, gzipKB, bro
   return { url, rawBytes, gzipBytes, brotliBytes, rawKB, gzipKB, brotliKB };
 }
 
+function collectChunkFiles(dir, acc = []) {
+  if (!existsSync(dir)) return acc;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) collectChunkFiles(full, acc);
+    else if (entry.name.endsWith('.js')) acc.push(full);
+  }
+  return acc;
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const htmlPath = join(opts.nextDir, 'server', 'app', 'index.html');
@@ -135,10 +151,24 @@ function main() {
   const jsTotal = sumAssets(jsAssets);
   const cssTotal = sumAssets(cssAssets);
 
-  const forbiddenHits = FORBIDDEN_COLD_TOKENS.map(token => ({
-    token,
-    chunks: jsAssets.filter(a => a.content !== null && a.content.includes(token)).map(a => a.url),
-  }));
+  const entryPaths = new Set(jsUrls.map(u => join(opts.nextDir, u.replace(/^\/_next\//, ''))));
+  const lazyContents = collectChunkFiles(join(opts.nextDir, 'static', 'chunks'))
+    .filter(p => !entryPaths.has(p))
+    .map(p => ({ path: p, content: readFileSync(p, 'utf8') }));
+
+  const forbiddenHits = FORBIDDEN_COLD_MARKERS.map(({ id, marker }) => {
+    const chunks = jsAssets
+      .filter(a => a.content !== null && a.content.includes(marker))
+      .map(a => a.url);
+    const lazyMatches = lazyContents.filter(c => c.content.includes(marker)).length;
+    return {
+      token: id,
+      marker,
+      chunks,
+      lazyMatches,
+      detectorValid: chunks.length > 0 || lazyMatches > 0,
+    };
+  });
 
   const checks = [
     {
@@ -162,10 +192,11 @@ function main() {
       actual: hit.chunks.length,
       limit: 0,
       unit: 'chunks',
-      pass: hit.chunks.length === 0,
-      detail:
-        hit.chunks.length === 0
-          ? 'absent from cold / JS chunks'
+      pass: hit.detectorValid && hit.chunks.length === 0,
+      detail: !hit.detectorValid
+        ? `BROKEN DETECTOR (marker not found in any .next chunk)`
+        : hit.chunks.length === 0
+          ? `absent from cold / JS (verified in ${hit.lazyMatches} lazy chunk${hit.lazyMatches === 1 ? '' : 's'})`
           : `found in ${hit.chunks.join(', ')}`,
     })),
   ];
@@ -178,7 +209,7 @@ function main() {
     thresholds: {
       maxJsBrKB: opts.maxJsBrKB,
       maxCssBrKB: opts.maxCssBrKB,
-      forbiddenTokens: FORBIDDEN_COLD_TOKENS,
+      forbiddenTokens: FORBIDDEN_COLD_MARKERS.map(m => m.id),
     },
     totals: {
       js: jsTotal,

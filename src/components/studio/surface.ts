@@ -177,13 +177,15 @@ export async function encodePhoto(
   image: HTMLImageElement,
   recipe: Recipe,
   format: ExportPhotoFormat,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { colorSpace?: 'srgb' | 'display-p3' }
 ) {
-  const source = await renderPhoto(image, recipe, signal);
+  const source = await renderPhoto(image, recipe, signal, options);
   const { detectDisplayP3Support, injectPngDpiBlob } = await import('@/lib/export/imageMetadata');
+  const useDisplayP3 = options?.colorSpace === 'display-p3' && detectDisplayP3Support();
   const canvas = document.createElement('canvas');
   try {
-    if (detectDisplayP3Support()) {
+    if (useDisplayP3) {
       canvas.width = source.width;
       canvas.height = source.height;
       const ctx = canvas.getContext('2d', { colorSpace: 'display-p3' }) ?? canvas.getContext('2d');
@@ -196,8 +198,7 @@ export async function encodePhoto(
     const quality = format === 'webp' ? 0.92 : 0.95;
     const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mime, quality));
     signal?.throwIfAborted();
-    if (!blob?.size || blob.type !== mime)
-      throw new Error('Export failed. Try a smaller source.');
+    if (!blob?.size || blob.type !== mime) throw new Error('Export failed. Try a smaller source.');
     if (format === 'png') {
       const tagged = await injectPngDpiBlob(blob, 300);
       signal?.throwIfAborted();
@@ -209,7 +210,12 @@ export async function encodePhoto(
   }
 }
 
-export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signal?: AbortSignal) {
+export async function renderPhoto(
+  image: HTMLImageElement,
+  recipe: Recipe,
+  signal?: AbortSignal,
+  options?: { colorSpace?: 'srgb' | 'display-p3' }
+) {
   signal?.throwIfAborted();
   let source = raster(image, Infinity);
   const active = recipe.layers.filter(l => l.visible && l.opacity > 0);
@@ -227,12 +233,17 @@ export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signa
 
   if (canGpuExport) {
     const hasAnyMask = active.some(l => Boolean(l.mask));
-    const [{ detectDisplayP3Support }, maskModule] = await Promise.all([
-      import('@/lib/export/imageMetadata'),
+    const [metaModule, maskModule] = await Promise.all([
+      options?.colorSpace === 'display-p3'
+        ? import('@/lib/export/imageMetadata')
+        : Promise.resolve(null),
       hasAnyMask ? import('@/lib/effects/maskRaster') : Promise.resolve(null),
     ]);
     signal?.throwIfAborted();
-    const colorSpace = detectDisplayP3Support() ? 'display-p3' : 'srgb';
+    const colorSpace =
+      options?.colorSpace === 'display-p3' && metaModule?.detectDisplayP3Support()
+        ? 'display-p3'
+        : 'srgb';
     const gpuLayers: GpuLayerSpec[] = active.map((l, idx) => {
       let maskBytes: Uint8ClampedArray | undefined;
       if (l.mask && maskModule) {

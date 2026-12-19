@@ -5,17 +5,9 @@ import { mixLayerStrength as pipelineMix } from '@/lib/performance/LayerPipeline
 import { parseLayer, type Recipe } from '@/lib/recipe';
 import type { GpuLayerSpec } from '@/lib/webgl/GpuStage';
 import { isGpuShaderEffect } from '@/lib/webgl/gpuEffectIds';
-import {
-  gpuExportWorkerSupported,
-  renderPhotoOnGpuWorker,
-} from '@/lib/webgl/gpuExportClient';
+import { gpuExportWorkerSupported, renderPhotoOnGpuWorker } from '@/lib/webgl/gpuExportClient';
 import { exportPlatesFrame, exportSvgFrame } from '../exportPro';
-import {
-  encodePhoto,
-  exportFrame,
-  maskNeedsBeforePixels,
-  renderPhoto,
-} from '../surface';
+import { encodePhoto, exportFrame, maskNeedsBeforePixels, renderPhoto } from '../surface';
 
 const mockRenderTiledExport = jest.fn();
 const mockDispose = jest.fn();
@@ -94,7 +86,9 @@ describe('Wave 4B export pipeline and mask routing', () => {
         return;
       }
       if (type === 'image/webp') {
-        const fakeWebp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+        const fakeWebp = new Uint8Array([
+          0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+        ]);
         callback(new Blob([fakeWebp], { type: 'image/webp' }));
         return;
       }
@@ -321,6 +315,48 @@ describe('Wave 4B export pipeline and mask routing', () => {
     expect(downloadedNames).toEqual(['editorial-print.webp']);
   });
 
+  test('encodePhoto defaults to sRGB on P3 displays and only uses display-p3 when explicitly opted in', async () => {
+    const img = await makeImage(16, 12);
+    const recipe: Recipe = {
+      version: 1,
+      mix: 1,
+      layers: [parseLayer({ effectId: 'invert' })],
+    };
+    const origMatchMedia = window.matchMedia;
+    const contextOptions: Array<unknown> = [];
+    const origCtx = HTMLCanvasElement.prototype.getContext;
+    window.matchMedia = jest.fn(() => ({ matches: true }) as unknown as MediaQueryList);
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: function (this: HTMLCanvasElement, type: string, opts?: unknown) {
+        contextOptions.push(opts);
+        return origCtx.call(this, type as '2d');
+      },
+    });
+    try {
+      await encodePhoto(img, recipe, 'png');
+      expect(
+        contextOptions.some(
+          o => (o as { colorSpace?: string } | undefined)?.colorSpace === 'display-p3'
+        )
+      ).toBe(false);
+
+      contextOptions.length = 0;
+      await encodePhoto(img, recipe, 'png', undefined, { colorSpace: 'display-p3' });
+      expect(
+        contextOptions.some(
+          o => (o as { colorSpace?: string } | undefined)?.colorSpace === 'display-p3'
+        )
+      ).toBe(true);
+    } finally {
+      window.matchMedia = origMatchMedia;
+      Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+        configurable: true,
+        value: origCtx,
+      });
+    }
+  });
+
   test('gpuExportClient returns null safely when OffscreenCanvas is absent', async () => {
     expect(gpuExportWorkerSupported()).toBe(false);
     const source = new ImageData(new Uint8ClampedArray(16 * 16 * 4), 16, 16);
@@ -504,9 +540,8 @@ describe('Wave 4B export pipeline and mask routing', () => {
       jest.isolateModules(() => {
         require('../../../worker/gpuExportWorker');
       });
-      const handler = (
-        globalThis as unknown as { onmessage?: (e: MessageEvent) => Promise<void> }
-      ).onmessage;
+      const handler = (globalThis as unknown as { onmessage?: (e: MessageEvent) => Promise<void> })
+        .onmessage;
       expect(typeof handler).toBe('function');
 
       const baseReq = {
@@ -534,24 +569,32 @@ describe('Wave 4B export pipeline and mask routing', () => {
       }
       (globalThis as { OffscreenCanvas?: unknown }).OffscreenCanvas = StubOffscreen;
       mockIsSupported.mockReturnValue(false);
-      await handler!({ data: { ...baseReq, id: 2, buffer: new Uint8ClampedArray(64).buffer } } as MessageEvent);
+      await handler!({
+        data: { ...baseReq, id: 2, buffer: new Uint8ClampedArray(64).buffer },
+      } as MessageEvent);
       expect(posted.at(-1)?.msg).toMatchObject({ type: 'error', id: 2 });
 
       // Null render result -> error reply.
       mockIsSupported.mockReturnValue(true);
       mockRenderTiledExport.mockResolvedValueOnce(null);
-      await handler!({ data: { ...baseReq, id: 3, buffer: new Uint8ClampedArray(64).buffer } } as MessageEvent);
+      await handler!({
+        data: { ...baseReq, id: 3, buffer: new Uint8ClampedArray(64).buffer },
+      } as MessageEvent);
       expect(posted.at(-1)?.msg).toMatchObject({ type: 'error', id: 3 });
 
       // Thrown error -> error reply.
       mockRenderTiledExport.mockRejectedValueOnce(new Error('GPU OOM'));
-      await handler!({ data: { ...baseReq, id: 4, buffer: new Uint8ClampedArray(64).buffer } } as MessageEvent);
+      await handler!({
+        data: { ...baseReq, id: 4, buffer: new Uint8ClampedArray(64).buffer },
+      } as MessageEvent);
       expect(posted.at(-1)?.msg).toMatchObject({ type: 'error', id: 4, error: 'GPU OOM' });
 
       // Successful render -> exported reply with transferred buffer.
       const out = new ImageData(new Uint8ClampedArray(64).fill(88), 4, 4);
       mockRenderTiledExport.mockResolvedValueOnce(out);
-      await handler!({ data: { ...baseReq, id: 5, buffer: new Uint8ClampedArray(64).buffer } } as MessageEvent);
+      await handler!({
+        data: { ...baseReq, id: 5, buffer: new Uint8ClampedArray(64).buffer },
+      } as MessageEvent);
       expect(posted.at(-1)?.msg).toMatchObject({
         type: 'exported',
         id: 5,

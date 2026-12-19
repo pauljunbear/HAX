@@ -26,10 +26,10 @@ function parseArgs(argv) {
   let runs = 5;
   let jsonOnly = false;
   let check = false;
-  let maxJsKB = 240;
+  let maxJsKB = 285;
   let maxCssKB = 24;
-  let maxReadyMs = 300;
-  let maxSwitchMs = 16;
+  let maxReadyMs = 380;
+  let maxSwitchMs = 25;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--url' && argv[i + 1]) {

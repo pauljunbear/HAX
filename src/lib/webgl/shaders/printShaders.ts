@@ -317,34 +317,59 @@ void main() {
 
 const UNIFIED_PATTERN_FRAG = `${HEADER}
 ${GLSL_COLOR_UTILS}
-uniform sampler2D u_blueNoiseTex;
 uniform int u_pattern;
 uniform float u_size;
 uniform float u_density;
 uniform float u_angle;
 uniform int u_colorMode;
 uniform float u_opacity;
+float bayer4Value(int x, int y) {
+  int idx = (y & 3) * 4 + (x & 3);
+  int m[16] = int[16](
+     0,  8,  2, 10,
+    12,  4, 14,  6,
+     3, 11,  1,  9,
+    15,  7, 13,  5
+  );
+  return (float(m[idx]) + 0.5) / 16.0;
+}
 void main() {
   vec4 src = texture(u_tex, v_uv);
   if (src.a <= 0.001 || u_opacity <= 0.0) { outColor = src; return; }
-  vec2 px = v_uv * u_resolution;
+  vec2 px = floor(v_uv * u_resolution);
+  float sz = max(2.0, u_size);
   float rad = radians(u_angle);
   float cs = cos(rad), sn = sin(rad);
-  vec2 rot = vec2(px.x * cs + px.y * sn, px.y * cs - px.x * sn) / max(2.0, u_size);
-  float darkness = clamp((1.0 - luma601(src.rgb)) * (0.5 + u_density), 0.0, 1.0);
-  float mark = 0.0;
+  float rx = px.x * cs + px.y * sn;
+  float ry = -px.x * sn + px.y * cs;
+  float brightness = luma601(src.rgb);
+  float darkness = (1.0 - brightness) * u_density;
+  bool draw = false;
   if (u_pattern == 0) {
-    vec2 g = fract(rot) - 0.5;
-    float radius = sqrt(darkness) * 0.52;
-    mark = 1.0 - smoothstep(radius - 0.08, radius + 0.08, length(g));
+    vec2 cell = floor(vec2(rx, ry) / sz);
+    vec2 center = (cell + 0.5) * sz;
+    float dist = length(vec2(rx, ry) - center);
+    float maxRadius = (sz * 0.5) * darkness;
+    draw = dist < maxRadius;
   } else if (u_pattern == 1) {
-    float lineDist = abs(fract(rot.y + 0.5) - 0.5) * 2.0;
-    mark = 1.0 - smoothstep(darkness - 0.12, darkness + 0.12, lineDist);
+    float sx = rx / sz - floor(rx / sz);
+    float sy = ry / sz - floor(ry / sz);
+    draw = (sx + sy) < (2.0 - brightness * 2.0) * u_density;
+  } else if (u_pattern == 2) {
+    int dx = int(floor((rx * 4.0) / sz));
+    int dy = int(floor((ry * 4.0) / sz));
+    draw = darkness > bayer4Value(dx, dy);
   } else {
-    float bn = texture(u_blueNoiseTex, fract(px / max(1.0, u_size * 0.25) / 32.0)).r;
-    mark = smoothstep(bn - 0.08, bn + 0.08, darkness);
+    float rv = sin(px.x * 12.9898 + px.y * 78.233) * 43758.5453;
+    float r = rv - floor(rv);
+    draw = r < darkness;
   }
-  vec3 outRgb = u_colorMode == 1 ? mix(vec3(1.0), src.rgb, mark) : vec3(1.0 - mark);
+  vec3 outRgb;
+  if (draw) {
+    outRgb = u_colorMode == 0 ? vec3(0.0) : src.rgb * 0.2;
+  } else {
+    outRgb = u_colorMode == 0 ? vec3(1.0) : src.rgb;
+  }
   outColor = vec4(clamp(mix(src.rgb, outRgb, u_opacity), 0.0, 1.0), src.a);
 }`;
 
@@ -775,7 +800,7 @@ export function buildPrintEffectPlan(
         ],
         usesAtlas: false,
         usesFiber: false,
-        usesBlueNoise: true,
+        usesBlueNoise: false,
       };
 
     case 'unifiedPrint': {

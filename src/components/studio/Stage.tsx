@@ -1,10 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, Eye, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
-import {
-  buildSpecs,
-  type EffectResolver,
-  type LayerSpec,
-} from '@/lib/effects/renderStackMeta';
+import { buildSpecs, type EffectResolver, type LayerSpec } from '@/lib/effects/renderStackMeta';
 import type { BrushMask } from '@/lib/mask';
 import type { GpuLayerSpec, GpuStage } from '@/lib/webgl/GpuStage';
 import { isGpuShaderEffect } from '@/lib/webgl/gpuEffectIds';
@@ -183,8 +179,8 @@ export default function Stage({
     };
   }, []);
   useEffect(() => {
-    if (useGpu) void import('@/lib/webgl/GpuStage');
-  }, [useGpu]);
+    if (useGpu && (stackUsesGpu || settled !== '')) void import('@/lib/webgl/GpuStage');
+  }, [useGpu, stackUsesGpu, settled]);
   const enqueue = useRef<((req: Request & { mix: number }) => void) | null>(null);
   useEffect(() => {
     if (!image) return;
