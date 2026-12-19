@@ -9,7 +9,7 @@ import {
   ChevronsUp,
 } from 'lucide-react';
 import { changes, variantNames } from '@/lib/presets';
-import { effectsConfig } from '@/lib/effects';
+import { effectsConfig } from '@/lib/effects/registry';
 import { effectCategories, getAllEffects } from '@/lib/effects/categories';
 import { LOOKS } from '@/lib/looks/looks';
 import { parseLayer, type RecipeLayer, type Recipe } from '@/lib/recipe';

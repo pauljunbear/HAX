@@ -1,13 +1,17 @@
-import { effectsConfig } from './effects';
-import { ASCII_CHARSET_NAMES, ASCII_COLOR_NAMES } from './effects/ascii';
-import { DITHER_ALGORITHM_NAMES, DITHER_PALETTE_NAMES } from './effects/dithering';
-import { ENGRAVING_MODE_NAMES, ENGRAVING_PALETTES } from './effects/engraving';
+import { effectsConfig } from './effects/registry';
 import {
+  ASCII_CHARSET_NAMES,
+  ASCII_COLOR_NAMES,
+  DITHER_ALGORITHM_NAMES,
+  DITHER_PALETTE_NAMES,
+  ENGRAVING_MODE_NAMES,
+  ENGRAVING_PALETTES,
   PIXEL_SORT_DIRECTION_NAMES,
   PIXEL_SORT_KEY_NAMES,
   PIXEL_SORT_ORDER_NAMES,
-} from './effects/pixelSort';
-import { RISO_PALETTES, RISO_SCREEN_NAMES } from './effects/risograph';
+  RISO_PALETTES,
+  RISO_SCREEN_NAMES,
+} from './effects/config/palettes';
 
 type Settings = Record<string, number>;
 

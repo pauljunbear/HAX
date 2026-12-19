@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import type { Recipe } from '@/lib/recipe';
 import { Thumbnails } from './Library';
-import { effectsConfig } from '@/lib/effects';
+import { effectsConfig } from '@/lib/effects/registry';
 import {
   setPrint,
   finishSettings,

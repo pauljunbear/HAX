@@ -10,7 +10,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
-import { effectsConfig } from '@/lib/effects';
+import { effectsConfig } from '@/lib/effects/registry';
 import { MAX_LAYERS, type Recipe, stringifyRecipe } from '@/lib/recipe';
 import { STARTER_STOCKS, type FilmStock } from '@/lib/personalStocks';
 import { type Edit } from './document';

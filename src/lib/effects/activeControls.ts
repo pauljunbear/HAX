@@ -1,4 +1,5 @@
-import { effectsConfig, FILM_STOCKS } from '../effects';
+import { effectsConfig } from './registry';
+import { FILM_STOCKS } from './filmStocksData';
 import { variantNames } from '../presets';
 
 interface ModeRule {

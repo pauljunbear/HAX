@@ -1,6 +1,6 @@
 import type { Compositing } from '@/lib/effects/blend';
 import { useState, useCallback } from 'react';
-import { effectsConfig } from '@/lib/effects';
+import { effectsConfig } from '@/lib/effects/registry';
 
 // Canonical effect-layer shape. Lives with the hook that owns layer state
 // (moved here from the now-deleted EffectLayers component).

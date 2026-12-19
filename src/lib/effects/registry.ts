@@ -1,0 +1,216 @@
+import type {
+  EffectCategory,
+  EffectConfig,
+  EffectSetting,
+  FilterParams,
+  KonvaFilterFunction,
+  KonvaImageData,
+  LegacyEffectAlias,
+} from './types';
+import {
+  effectCategories,
+  getAllEffects,
+  getEffectCategory,
+  getEffectsForCategory,
+} from './categories';
+import {
+  hiddenLegacyEffects,
+  isLegacyEffect,
+  legacyEffectAliases,
+  getUnifiedEffect,
+  shouldHideFromUI,
+} from './legacy';
+import { adjustColorConfig } from './config/adjustColor';
+import { studiosConfig } from './config/studios';
+import { printStudiosConfig } from './config/printStudios';
+import { proEffectsConfig } from './config/proEffects';
+import { artisticConfig } from './config/artistic';
+import { textureConfig } from './config/texture';
+import { opticsConfig } from './config/optics';
+import { specialFxConfig } from './config/specialFx';
+import { distortionConfig } from './config/distortion';
+
+const ALL_EFFECT_CONFIGS: Record<string, EffectConfig> = {
+  ...adjustColorConfig,
+  ...studiosConfig,
+  ...printStudiosConfig,
+  ...proEffectsConfig,
+  ...artisticConfig,
+  ...textureConfig,
+  ...opticsConfig,
+  ...specialFxConfig,
+  ...distortionConfig,
+};
+
+const CANONICAL_EFFECT_ORDER: readonly string[] = [
+  'brightness',
+  'contrast',
+  'saturation',
+  'hue',
+  'dehaze',
+  'relight',
+  'grayscale',
+  'blackAndWhite',
+  'sepia',
+  'unifiedMono',
+  'invert',
+  'duotone',
+  'gradientMap',
+  'toneCurve',
+  'cinematicLut',
+  'blur',
+  'sharpen',
+  'bokeh',
+  'depthBlur',
+  'pixelate',
+  'chromaticGrain',
+  'darkroom',
+  'dyeTransfer',
+  'crossScreen',
+  'silverPrint',
+  'overprint',
+  'linocut',
+  'risoPrint',
+  'pixelCascade',
+  'engraving',
+  'turingPrint',
+  'plotterFlow',
+  'stippleField',
+  'kineticType',
+  'threadLoom',
+  'refractiveGlass',
+  'thinFilm',
+  'dctSculptor',
+  'blindDeboss',
+  'altDarkroom',
+  'pressScreen',
+  'paperRelief',
+  'iridescentSheen',
+  'noise',
+  'threshold',
+  'posterize',
+  'pencilSketch',
+  'unifiedSketch',
+  'halftone',
+  'unifiedPattern',
+  'bloom',
+  'unifiedGlow',
+  'unifiedGlitch',
+  'unifiedVintage',
+  'unifiedWarp',
+  'unifiedBlur',
+  'unifiedPrint',
+  'unifiedFilm',
+  'clarity',
+  'exposure',
+  'colorBalance',
+  'splitTone',
+  'hslSecondary',
+  'channelMixer',
+  'proMist',
+  'gradND',
+  'bleachBypass',
+  'surfaceBlur',
+  'y2kChrome',
+  'brokenGlass',
+  'frostedGlass',
+  'oilPainting',
+  'watercolor',
+  'toon',
+  'posterEdges',
+  'cutout',
+  'stainedGlass',
+  'crystalFacet',
+  'doubleExposure',
+  'vignette',
+  'chromaticAberration',
+  'scanLines',
+  'geometric',
+  'stippling',
+  'cellular',
+  'crosshatch',
+  'dotScreen',
+  'oldPhoto',
+  'pixelSort',
+  'rgbShift',
+  'glitchArt',
+  'colorQuantization',
+  'asciiArt',
+  'edgeDetection',
+  'swirl',
+  'lensFlare',
+  'colorTemperature',
+  'mosaic',
+  'selectiveColor',
+  'fractalNoise',
+  'thermalPalette',
+  'voronoi',
+  'kaleidoscope',
+  'inkBleed',
+  'heatmap',
+  'anaglyph',
+  'scratchedFilm',
+  'circuitBoard',
+  'pixelExplosion',
+  'fisheyeWarp',
+  'chromaticGlitch',
+  'liquidMetal',
+  'temporalEcho',
+  'kaleidoscopeFracture',
+  'neuralDream',
+  'holographicInterference',
+  'magneticField',
+  'databending',
+  'paperCutArt',
+  'tiltShiftMiniature',
+  'neonGlowEdges',
+  'dispersionShatter',
+  'retroDithering',
+  'advancedDithering',
+  'atkinsonDithering',
+  'orderedDithering',
+  'blueNoiseDithering',
+  'halftonePattern',
+  'retroPalette',
+  'topographicContours',
+  'weavePattern',
+  'bioluminescence',
+  'orton',
+];
+
+export const effectsConfig: Record<string, EffectConfig> = Object.fromEntries(
+  CANONICAL_EFFECT_ORDER.map(id => [id, ALL_EFFECT_CONFIGS[id]])
+);
+
+export const ensureKonvaInitialized = () => Promise.resolve();
+
+export const getFilterConfig = () => effectsConfig;
+
+export const getEffectSettings = (effectId: string | null): EffectSetting[] => {
+  if (!effectId || !effectsConfig[effectId]) {
+    return [];
+  }
+  return effectsConfig[effectId].settings || [];
+};
+
+export {
+  effectCategories,
+  getAllEffects,
+  getEffectCategory,
+  getEffectsForCategory,
+  hiddenLegacyEffects,
+  isLegacyEffect,
+  legacyEffectAliases,
+  getUnifiedEffect,
+  shouldHideFromUI,
+};
+
+export type {
+  EffectCategory,
+  EffectConfig,
+  EffectSetting,
+  FilterParams,
+  KonvaFilterFunction,
+  KonvaImageData,
+  LegacyEffectAlias,
+};

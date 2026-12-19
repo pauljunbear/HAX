@@ -2,7 +2,7 @@
 
 import React, { useRef, useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { effectsConfig, getEffectCategory } from '@/lib/effects';
+import { effectsConfig, getEffectCategory } from '@/lib/effects/registry';
 import {
   Layers,
   FileImage,

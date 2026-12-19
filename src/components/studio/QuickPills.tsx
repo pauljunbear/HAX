@@ -1,16 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { effectsConfig } from '@/lib/effects';
-import { DITHER_FIXED_PALETTES } from '@/lib/effects/dithering';
-import { ENGRAVING_PALETTES } from '@/lib/effects/engraving';
-import { RISO_PALETTES } from '@/lib/effects/risograph';
-import { TURING_PALETTES } from '@/lib/effects/turingPrint';
-import { PLOTTER_PALETTES } from '@/lib/effects/plotterFlow';
-import { STIPPLE_PALETTES } from '@/lib/effects/stippleField';
-import { KINETIC_PALETTES } from '@/lib/effects/kineticType';
-import { THREAD_PALETTES } from '@/lib/effects/threadLoom';
-import { THIN_FILM_SWATCHES } from '@/lib/effects/thinFilm';
-import { BLIND_DEBOSS_SWATCHES } from '@/lib/effects/blindDeboss';
-import { ALT_DARKROOM_SWATCHES } from '@/lib/effects/altDarkroom';
+import { effectsConfig } from '@/lib/effects/registry';
+import {
+  ALT_DARKROOM_SWATCHES,
+  BLIND_DEBOSS_SWATCHES,
+  DITHER_FIXED_PALETTES,
+  ENGRAVING_PALETTES,
+  KINETIC_PALETTES,
+  PLOTTER_PALETTES,
+  RISO_PALETTES,
+  STIPPLE_PALETTES,
+  THIN_FILM_SWATCHES,
+  THREAD_PALETTES,
+  TURING_PALETTES,
+} from '@/lib/effects/config/palettes';
 import { variantNames } from '@/lib/presets';
 import { type Edit, layerKey, replaceLayer } from './document';
 

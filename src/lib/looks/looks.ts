@@ -1,6 +1,6 @@
 import type { Compositing } from '../effects/blend';
 import { MIXES } from './mixes';
-import { FILM_STOCKS } from '../effects';
+import { FILM_STOCKS } from '../effects/filmStocksData';
 /**
  * Curated "Looks" library — named, one-click, fully-editable recipes.
  *

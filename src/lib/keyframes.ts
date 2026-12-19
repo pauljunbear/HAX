@@ -1,4 +1,4 @@
-import { getEffectSettings } from './effects';
+import { getEffectSettings } from './effects/registry';
 import type { EffectSetting } from './effects/types';
 import { variantNames } from './presets';
 import type { RecipeLayer } from './recipe';

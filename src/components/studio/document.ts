@@ -2,7 +2,7 @@ import { recordChanges, checkAnimationBudget } from '@/lib/keyframes';
 import { parseLayer, type Recipe, type RecipeLayer } from '@/lib/recipe';
 import { compose } from '@/lib/randomizer/compose';
 import { EFFECT_META, MOODS, RANDOMIZER_EFFECT_IDS } from '@/lib/randomizer/effectMeta';
-import { hiddenLegacyEffects } from '@/lib/effects';
+import { hiddenLegacyEffects } from '@/lib/effects/registry';
 
 export type Edit = {
   recipe: Recipe;

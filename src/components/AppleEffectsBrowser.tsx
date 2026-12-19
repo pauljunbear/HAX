@@ -3,7 +3,7 @@
 import React, { useState, useMemo, useCallback, memo, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence } from 'framer-motion';
-import { effectsConfig, effectCategories, hiddenLegacyEffects } from '@/lib/effects';
+import { effectsConfig, effectCategories, hiddenLegacyEffects } from '@/lib/effects/registry';
 import { ChevronRight, Plus, Search, Star, Clock, Check } from 'lucide-react';
 import { useEffectFavorites } from '@/hooks/useEffectFavorites';
 import { getEffectPreviewCache } from '@/lib/performance/EffectPreviewCache';

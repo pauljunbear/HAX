@@ -10,7 +10,7 @@ import {
 } from './keyframes';
 import { parseSubject } from './subject';
 import { BLENDS, TONES, type Compositing, type BlendMode, type Tone } from './effects/blend';
-import { effectsConfig } from './effects';
+import { effectsConfig } from './effects/registry';
 import {
   MAX_BRUSH_RADIUS,
   MAX_COLOR_SAMPLES,

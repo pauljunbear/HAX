@@ -17,7 +17,7 @@ import { menuNames } from '@/lib/keyframes';
 import { inactiveReason } from '@/lib/effects/activeControls';
 import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { variantNames } from '@/lib/presets';
-import { effectsConfig, getEffectSettings } from '@/lib/effects';
+import { effectsConfig, getEffectSettings } from '@/lib/effects/registry';
 import { hasSelection } from '@/lib/mask';
 import { type Edit, moveLayer, removeLayer, replaceLayer } from './document';
 

@@ -1,4 +1,4 @@
-import { FILM_STOCKS } from './effects';
+import { FILM_STOCKS } from './effects/filmStocksData';
 import { parseRecipe, type Recipe } from './recipe';
 
 export type FilmStock = {
