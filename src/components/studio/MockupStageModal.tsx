@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BookmarkPlus, Download, Layers, Trash2, X } from 'lucide-react';
 import '../../styles/mockup-stage.css';
 import type { Recipe } from '@/lib/recipe';
+import { injectPngDpiBlob } from '@/lib/export/imageMetadata';
 import {
   buildInkKitRecipe,
   deleteCustomInkKit,
@@ -306,14 +307,32 @@ function MockupStageContent({
 
       if (typeof exportCanvas.toBlob === 'function') {
         exportCanvas.toBlob(blob => {
-          try {
-            if (blob && typeof URL.createObjectURL === 'function') {
+          if (blob && typeof URL.createObjectURL === 'function') {
+            if (typeof blob.arrayBuffer === 'function') {
+              void injectPngDpiBlob(blob, 300)
+                .catch(() => blob)
+                .then(taggedBlob => {
+                  triggerDownload(URL.createObjectURL(taggedBlob), true);
+                  setStatusMessage(`Exported ${filename}.`);
+                })
+                .finally(() => {
+                  releaseExportCanvas();
+                  setExporting(false);
+                });
+              return;
+            }
+            try {
               triggerDownload(URL.createObjectURL(blob), true);
               setStatusMessage(`Exported ${filename}.`);
-            } else {
-              triggerDownload(exportCanvas.toDataURL('image/png'), false);
-              setStatusMessage(`Exported ${filename}.`);
+            } finally {
+              releaseExportCanvas();
+              setExporting(false);
             }
+            return;
+          }
+          try {
+            triggerDownload(exportCanvas.toDataURL('image/png'), false);
+            setStatusMessage(`Exported ${filename}.`);
           } finally {
             releaseExportCanvas();
             setExporting(false);
