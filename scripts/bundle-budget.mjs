@@ -16,11 +16,15 @@ import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 
 const FORBIDDEN_COLD_TOKENS = [
-  'plotterFlow',
-  'stippleField',
-  'MockupStageModal',
-  'BatchShootDialog',
-  'ReferenceMatchDialog',
+  'createGeometricAbstraction',
+  'applyRisographEffect',
+  'createCircuitBoardEffect',
+  'createCellularAutomataEffect',
+  'exportRecipeToSvg',
+  'buildInkPlatesZip',
+  'fingerprintImage',
+  'renderMockupToCanvas',
+  'renderBatchContactSheet',
 ];
 
 function parseNumericFlag(value, fallback, name) {

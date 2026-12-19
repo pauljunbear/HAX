@@ -1,10 +1,16 @@
-import { renderFullFrame } from '@/lib/export/fullFrame';
-import { renderStackInto } from '@/lib/effects/renderStack';
-import { PrefixRenderCache, mixLayerStrength } from '@/lib/performance/LayerPipeline';
+import type { BrushMask } from '@/lib/mask';
+import { mixLayerStrength } from '@/lib/performance/blendMath';
+import type { PrefixRenderCache } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
-import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
-import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
+import type { GpuLayerSpec } from '@/lib/webgl/GpuStage';
+import { isGpuShaderEffect } from '@/lib/webgl/gpuEffectIds';
 import type { RenderWorkerClient } from '@/lib/effects/workerClient';
+
+export type ExportPhotoFormat = 'jpeg' | 'png' | 'webp';
+
+export function maskNeedsBeforePixels(mask: BrushMask): boolean {
+  return Boolean(mask.color || mask.luma || mask.strokes.some(s => Boolean(s.edge)));
+}
 
 export function isPhoto(file: File) {
   return /^image\/(jpeg|png|webp|gif|avif|bmp)$/i.test(file.type);
@@ -66,6 +72,31 @@ function accelerationEnabled(source: ImageData) {
   }
 }
 
+let cpuStackPromise: Promise<{
+  renderStackInto: typeof import('@/lib/effects/renderStack').renderStackInto;
+  PrefixRenderCache: typeof import('@/lib/performance/LayerPipeline').PrefixRenderCache;
+}> | null = null;
+let cpuStackResolved: {
+  renderStackInto: typeof import('@/lib/effects/renderStack').renderStackInto;
+  PrefixRenderCache: typeof import('@/lib/performance/LayerPipeline').PrefixRenderCache;
+} | null = null;
+
+function loadCpuStack() {
+  if (!cpuStackPromise) {
+    cpuStackPromise = Promise.all([
+      import('@/lib/effects/renderStack'),
+      import('@/lib/performance/LayerPipeline'),
+    ]).then(([stack, pipeline]) => {
+      cpuStackResolved = {
+        renderStackInto: stack.renderStackInto,
+        PrefixRenderCache: pipeline.PrefixRenderCache,
+      };
+      return cpuStackResolved;
+    });
+  }
+  return cpuStackPromise;
+}
+
 // Each session owns one immutable raster. A replacement image never sees its cache.
 export class Session {
   private client?: RenderWorkerClient;
@@ -78,7 +109,7 @@ export class Session {
   async render(layers: Recipe['layers']) {
     const active = layers.filter(l => l.visible && l.opacity > 0);
     if (!active.length) return { data: this.source.data, recomputed: 0, path: 'Source' };
-    if (!this.fallback) {
+    if (!this.fallback && typeof Worker !== 'undefined') {
       try {
         const { workerEnabled, RenderWorkerClient } = await import('@/lib/effects/workerClient');
         if (!this.closed && workerEnabled()) {
@@ -96,6 +127,8 @@ export class Session {
     if (this.closed) throw new Error('Session closed');
     const data = this.source.data.slice();
     const frame = { width: this.source.width, height: this.source.height, data };
+    const { renderStackInto, PrefixRenderCache } = cpuStackResolved ?? (await loadCpuStack());
+    if (this.closed) throw new Error('Session closed');
     const cache = (this.fallback ??= new PrefixRenderCache(
       Math.max(1, Math.min(8, Math.floor(48000000 / data.length)))
     ));
@@ -133,96 +166,43 @@ export function download(blob: Blob, name: string) {
 export async function exportFrame(
   image: HTMLImageElement,
   recipe: Recipe,
-  format: 'jpeg' | 'png',
+  format: ExportPhotoFormat,
   name: string
 ) {
   const blob = await encodePhoto(image, recipe, format);
   download(blob, name + '.' + (format === 'jpeg' ? 'jpg' : format));
 }
 
-export async function exportSvgFrame(image: HTMLImageElement, recipe: Recipe, name: string) {
-  // Rasterize at a crisp vector-sampling edge (up to 1600px) so SVG paths stay
-  // responsive and lightweight for Figma, Illustrator, and AxiDraw plotters.
-  const source = raster(image, 1600);
-  // Render all layers strictly BEFORE the active vector layer so tones/grades feed the plotter!
-  const activeIdx = [...recipe.layers]
-    .reverse()
-    .findIndex(
-      l =>
-        l.visible !== false &&
-        (l.opacity ?? 1) > 0 &&
-        ['plotterFlow', 'stippleField', 'kineticType', 'threadLoom'].includes(l.effectId)
-    );
-  const idx = activeIdx === -1 ? -1 : recipe.layers.length - 1 - activeIdx;
-  if (idx > 0) {
-    const preLayers = recipe.layers.slice(0, idx);
-    await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
-  }
-  const { exportRecipeToSvg } = await import('@/lib/export/svgExport');
-  const svg = exportRecipeToSvg(source, recipe.layers, {
-    optimizePlotter: true,
-    mix: recipe.mix,
-  });
-  if (!svg)
-    throw new Error('Add Plotter Flow, Stipple Field, Kinetic Type, or Thread Loom to export SVG.');
-  download(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');
-}
-
-export async function exportPlatesFrame(image: HTMLImageElement, recipe: Recipe, name: string) {
-  const source = raster(image, 4096);
-  const activeIdx = [...recipe.layers]
-    .reverse()
-    .findIndex(
-      l =>
-        l.visible !== false &&
-        (l.opacity ?? 1) > 0 &&
-        ['risoPrint', 'overprint', 'altDarkroom', 'turingPrint'].includes(l.effectId)
-    );
-  const idx = activeIdx === -1 ? -1 : recipe.layers.length - 1 - activeIdx;
-  if (idx > 0) {
-    const preLayers = recipe.layers.slice(0, idx);
-    await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
-  }
-  const encodePng = async (plate: { width: number; height: number; data: Uint8ClampedArray }) => {
-    const canvas = document.createElement('canvas');
-    try {
-      const frame = new ImageData(new Uint8ClampedArray(plate.data), plate.width, plate.height);
-      draw(canvas, frame);
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('Could not encode ink plate PNG.');
-      return new Uint8Array(await blob.arrayBuffer());
-    } finally {
-      canvas.width = 0;
-    }
-  };
-  const { buildInkPlatesZip } = await import('@/lib/export/plateExport');
-  const zipBytes = await buildInkPlatesZip(source, recipe.layers, encodePng);
-  if (!zipBytes) {
-    throw new Error(
-      'Add Risograph, Overprint, Alt Darkroom, or Turing Print to export ink plates.'
-    );
-  }
-  const copy = new Uint8Array(zipBytes.byteLength);
-  copy.set(zipBytes);
-  download(new Blob([copy.buffer], { type: 'application/zip' }), name + '-ink-plates.zip');
-}
-
 export async function encodePhoto(
   image: HTMLImageElement,
   recipe: Recipe,
-  format: 'jpeg' | 'png',
+  format: ExportPhotoFormat,
   signal?: AbortSignal
 ) {
   const source = await renderPhoto(image, recipe, signal);
+  const { detectDisplayP3Support, injectPngDpiBlob } = await import('@/lib/export/imageMetadata');
   const canvas = document.createElement('canvas');
   try {
-    draw(canvas, source);
-    const blob = await new Promise<Blob | null>(resolve =>
-      canvas.toBlob(resolve, 'image/' + format, 0.95)
-    );
+    if (detectDisplayP3Support()) {
+      canvas.width = source.width;
+      canvas.height = source.height;
+      const ctx = canvas.getContext('2d', { colorSpace: 'display-p3' }) ?? canvas.getContext('2d');
+      if (!ctx) throw new Error('Could not draw this photo.');
+      ctx.putImageData(source, 0, 0);
+    } else {
+      draw(canvas, source);
+    }
+    const mime = 'image/' + format;
+    const quality = format === 'webp' ? 0.92 : 0.95;
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, mime, quality));
     signal?.throwIfAborted();
-    if (!blob?.size || blob.type !== 'image/' + format)
+    if (!blob?.size || blob.type !== mime)
       throw new Error('Export failed. Try a smaller source.');
+    if (format === 'png') {
+      const tagged = await injectPngDpiBlob(blob, 300);
+      signal?.throwIfAborted();
+      return tagged;
+    }
     return blob;
   } finally {
     canvas.width = 0;
@@ -233,38 +213,89 @@ export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signa
   signal?.throwIfAborted();
   let source = raster(image, Infinity);
   const active = recipe.layers.filter(l => l.visible && l.opacity > 0);
+  const hasBlockedMask = active.some((l, idx) =>
+    Boolean(l.mask && idx > 0 && maskNeedsBeforePixels(l.mask))
+  );
   const canGpuExport =
     typeof document !== 'undefined' &&
     active.length > 0 &&
     recipe.mix > 0 &&
     source.width * source.height <= 24_000_000 &&
     accelerationEnabled(source) &&
-    !active.some(l => Boolean(l.mask)) &&
+    !hasBlockedMask &&
     active.every(l => isGpuShaderEffect(l.effectId, l.settings));
 
   if (canGpuExport) {
+    const hasAnyMask = active.some(l => Boolean(l.mask));
+    const [{ detectDisplayP3Support }, maskModule] = await Promise.all([
+      import('@/lib/export/imageMetadata'),
+      hasAnyMask ? import('@/lib/effects/maskRaster') : Promise.resolve(null),
+    ]);
+    signal?.throwIfAborted();
+    const colorSpace = detectDisplayP3Support() ? 'display-p3' : 'srgb';
+    const gpuLayers: GpuLayerSpec[] = active.map((l, idx) => {
+      let maskBytes: Uint8ClampedArray | undefined;
+      if (l.mask && maskModule) {
+        const needsBefore = maskNeedsBeforePixels(l.mask);
+        maskBytes = maskModule.rasterMask(
+          l.mask,
+          source.width,
+          source.height,
+          needsBefore ? source.data : undefined
+        );
+      }
+      return {
+        sig: `exp${idx}`,
+        effectId: l.effectId,
+        settings: l.settings,
+        text: l.text,
+        visible: l.visible,
+        opacity: l.opacity,
+        blend: l.blend,
+        tone: l.tone,
+        ...(maskBytes
+          ? {
+              mask: maskBytes,
+              maskWidth: source.width,
+              maskHeight: source.height,
+              maskKey: idx + 1,
+            }
+          : {}),
+      };
+    });
+
+    if (typeof OffscreenCanvas !== 'undefined' && typeof Worker !== 'undefined') {
+      try {
+        const { renderPhotoOnGpuWorker } = await import('@/lib/webgl/gpuExportClient');
+        const workerRendered = await renderPhotoOnGpuWorker(source, gpuLayers, {
+          mix: recipe.mix,
+          colorSpace,
+          signal,
+        });
+        signal?.throwIfAborted();
+        if (workerRendered) return workerRendered;
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof DOMException && error.name === 'AbortError') throw error;
+      }
+    }
+
     const gpuCanvas = document.createElement('canvas');
-    const stage = new GpuStage(gpuCanvas);
+    let stage: import('@/lib/webgl/GpuStage').GpuStage | undefined;
     try {
+      const { GpuStage } = await import('@/lib/webgl/GpuStage');
+      signal?.throwIfAborted();
+      stage = new GpuStage(gpuCanvas, { colorSpace });
       if (stage.isSupported()) {
-        const gpuLayers: GpuLayerSpec[] = active.map((l, idx) => ({
-          sig: `exp${idx}`,
-          effectId: l.effectId,
-          settings: l.settings,
-          text: l.text,
-          visible: l.visible,
-          opacity: l.opacity,
-          blend: l.blend,
-          tone: l.tone,
-        }));
         const tiled = await stage.renderTiledExport(source, gpuLayers, { mix: recipe.mix });
         signal?.throwIfAborted();
         if (tiled) return tiled;
       }
     } catch {
+      signal?.throwIfAborted();
       // Fall through cleanly to deterministic Worker/CPU export
     } finally {
-      stage.dispose();
+      stage?.dispose();
       gpuCanvas.width = 0;
     }
   }
@@ -286,12 +317,16 @@ export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signa
       signal?.throwIfAborted();
       if (!worker.isBroken() && source.data.byteLength === 0) throw error;
       source = raster(image, Infinity);
+      const { renderFullFrame } = await import('@/lib/export/fullFrame');
       await renderFullFrame(source, recipe);
     } finally {
       signal?.removeEventListener('abort', abort);
       worker.terminate();
     }
-  } else await renderFullFrame(source, recipe);
+  } else {
+    const { renderFullFrame } = await import('@/lib/export/fullFrame');
+    await renderFullFrame(source, recipe);
+  }
   signal?.throwIfAborted();
   return source;
 }

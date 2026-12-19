@@ -1,12 +1,14 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, Eye, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
-import { buildSpecs } from '@/lib/effects/renderStack';
-import { rasterMask } from '@/lib/effects/maskRaster';
+import {
+  buildSpecs,
+  type EffectResolver,
+  type LayerSpec,
+} from '@/lib/effects/renderStackMeta';
 import type { BrushMask } from '@/lib/mask';
-import { applyLayer } from '@/lib/performance/LayerPipeline';
-import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
-import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
-import { blend, draw, raster, Session } from './surface';
+import type { GpuLayerSpec, GpuStage } from '@/lib/webgl/GpuStage';
+import { isGpuShaderEffect } from '@/lib/webgl/gpuEffectIds';
+import { blend, draw, maskNeedsBeforePixels, raster, Session } from './surface';
 import type { Recipe } from '@/lib/recipe';
 
 const maskIds = new WeakMap<BrushMask, number>();
@@ -21,12 +23,33 @@ function maskId(mask?: BrushMask): number {
   return id;
 }
 
-function maskNeedsBeforePixels(mask: BrushMask): boolean {
-  return Boolean(mask.color || mask.luma || mask.strokes.some(s => Boolean(s.edge)));
+let stageCpuRuntimePromise: Promise<{
+  applyEffect: EffectResolver;
+  applyLayer: typeof import('@/lib/performance/LayerPipeline').applyLayer;
+}> | null = null;
+let stageCpuRuntimeResolved: {
+  applyEffect: EffectResolver;
+  applyLayer: typeof import('@/lib/performance/LayerPipeline').applyLayer;
+} | null = null;
+
+function loadStageCpuRuntime() {
+  if (!stageCpuRuntimePromise) {
+    stageCpuRuntimePromise = Promise.all([
+      import('@/lib/effects/cpuRuntime'),
+      import('@/lib/performance/LayerPipeline'),
+    ]).then(([runtime, pipeline]) => {
+      stageCpuRuntimeResolved = {
+        applyEffect: runtime.applyEffect as unknown as EffectResolver,
+        applyLayer: pipeline.applyLayer,
+      };
+      return stageCpuRuntimeResolved;
+    });
+  }
+  return stageCpuRuntimePromise;
 }
 
 function gpuPreferenceEnabled(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || typeof WebGL2RenderingContext === 'undefined') return false;
   try {
     return window.localStorage.getItem('hax:gpu') !== '0';
   } catch {
@@ -159,6 +182,9 @@ export default function Stage({
       window.removeEventListener('pointercancel', up, true);
     };
   }, []);
+  useEffect(() => {
+    if (useGpu) void import('@/lib/webgl/GpuStage');
+  }, [useGpu]);
   const enqueue = useRef<((req: Request & { mix: number }) => void) | null>(null);
   useEffect(() => {
     if (!image) return;
@@ -175,7 +201,7 @@ export default function Stage({
     let source: ImageData;
     let proxySource: ImageData | null = null;
     let proxySession: Session | null = null;
-    const cpuFallbackCache = new Map<string, Awaited<ReturnType<typeof buildSpecs>>[number]>();
+    const cpuFallbackCache = new Map<string, LayerSpec>();
     const maskCache = new WeakMap<BrushMask, { key: string; bytes: Uint8ClampedArray }>();
     let settleTimer: number | null = null;
 
@@ -200,12 +226,14 @@ export default function Stage({
       img: { width: number; height: number; data: Uint8ClampedArray },
       layer: GpuLayerSpec
     ) => {
+      const { applyEffect, applyLayer } = stageCpuRuntimeResolved ?? (await loadStageCpuRuntime());
       const cacheKey = `${layer.effectId}:${JSON.stringify(layer.settings)}:${layer.text ?? ''}`;
       let spec = cpuFallbackCache.get(cacheKey);
       if (!spec) {
-        const specs = await buildSpecs([
-          { effectId: layer.effectId, settings: layer.settings, text: layer.text },
-        ]);
+        const specs = await buildSpecs(
+          [{ effectId: layer.effectId, settings: layer.settings, text: layer.text }],
+          applyEffect
+        );
         spec = specs[0];
         if (spec) {
           cpuFallbackCache.set(cacheKey, spec);
@@ -215,8 +243,6 @@ export default function Stage({
           }
         }
       }
-      // Route through applyLayer (with opacity=1, unblended — GpuStage composites)
-      // so Konva `this`-bound filters (`blur`, `pixelate`) receive filterThis(spec.params)!
       if (spec) {
         applyLayer(img, {
           ...spec,
@@ -244,6 +270,8 @@ export default function Stage({
             isGpuShaderEffect(l.effectId, (l.settings || {}) as Record<string, number>)
           );
           if (!gpu && useGpu && hasGpuLayer && canvas.current) {
+            const { GpuStage: GpuStageCtor } = await import('@/lib/webgl/GpuStage');
+            if (!alive) break;
             gpuCanvas = document.createElement('canvas');
             gpuCanvas.width = source.width;
             gpuCanvas.height = source.height;
@@ -252,7 +280,7 @@ export default function Stage({
               if (alive) setGpuFailed(true);
             };
             gpuCanvas.addEventListener('webglcontextlost', onContextLost, false);
-            const candidate = new GpuStage(gpuCanvas);
+            const candidate = new GpuStageCtor(gpuCanvas);
             if (candidate.isSupported() && candidate.setSource(source)) {
               gpu = candidate;
               session?.close();
@@ -272,6 +300,9 @@ export default function Stage({
           if (gpu) {
             let activeIdx = 0;
             const gpuLayers: GpuLayerSpec[] = [];
+            const hasActiveMask = currentActive.some(l => Boolean(l.mask));
+            const maskModule = hasActiveMask ? await import('@/lib/effects/maskRaster') : null;
+            if (!alive) break;
             for (let idx = 0; idx < current.layers.length; idx++) {
               const l = current.layers[idx];
               if (!l.visible || l.opacity <= 0) {
@@ -289,7 +320,7 @@ export default function Stage({
               }
               let maskBytes: Uint8ClampedArray | undefined;
               let mSig: string | undefined;
-              if (l.mask) {
+              if (l.mask && maskModule) {
                 const needsBefore = maskNeedsBeforePixels(l.mask);
                 if (needsBefore && activeIdx > 0) {
                   setGpuFailed(true);
@@ -300,7 +331,7 @@ export default function Stage({
                 if (cached && cached.key === cacheKey) {
                   maskBytes = cached.bytes;
                 } else {
-                  maskBytes = rasterMask(
+                  maskBytes = maskModule.rasterMask(
                     l.mask,
                     source.width,
                     source.height,

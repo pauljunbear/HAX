@@ -33,10 +33,10 @@ import { hasSelection } from '@/lib/mask';
 import type { Subject } from '@/lib/subject';
 import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { MAX_LAYERS, parseLayer } from '@/lib/recipe';
-import { labelFor } from './Controls';
+import { effects, labelFor, mixes, type Choice } from './catalogChoices';
 import { moveLayer, pairings, removeLayer, replaceLayer, type Edit } from './document';
 import { EffectPicker } from './EffectPicker';
-import { effects, mixes, Tile, useThumbnails, type Choice } from './Library';
+import { Tile, useThumbnails } from './useThumbnails';
 import { CanvasHandles, CustomTextBar, supportsCustomText } from './CanvasHandles';
 import { QuietBrushOverlay, QuietMaskBar, type QuietBrushState } from './QuietMaskBar';
 import { QuickDial } from './QuickDial';
@@ -48,6 +48,7 @@ import {
   warmBrushDialog,
   warmContactSheet,
   warmDirectionsWall,
+  warmFullStudioWorkspace,
   warmMockupStage,
   warmMyLooks,
   warmQuickSubject,
@@ -757,7 +758,11 @@ export default function CanvasEditor({
                 <Sparkles />
                 Graphic mixes
               </button>
-              <button onClick={studio}>
+              <button
+                onPointerEnter={warmFullStudioWorkspace}
+                onFocus={warmFullStudioWorkspace}
+                onClick={studio}
+              >
                 <PanelsTopLeft />
                 Full studio
               </button>

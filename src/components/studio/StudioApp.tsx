@@ -1,37 +1,10 @@
 'use client';
 
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import {
-  Play,
-  ListVideo,
-  Aperture,
-  Film,
-  GalleryHorizontalEnd,
-  Fingerprint,
-  Grid2X2,
-  FolderHeart,
-  ArrowDownToLine,
-  ChevronDown,
-  FileJson,
-  FolderOpen,
-  Layers,
-  PanelRightClose,
-  PanelRightOpen,
-  Redo2,
-  Shuffle,
-  Undo2,
-  X,
-  Bookmark,
-  Undo,
-  BookOpen,
-  Wand2,
-  Images,
-  Frame,
-} from 'lucide-react';
+import { ArrowDownToLine, ChevronDown, FileJson, FolderOpen, X } from 'lucide-react';
+import { effectsConfig } from '@/lib/effects/registry';
 import { useAppStore } from '@/lib/store';
-import { getLook } from '@/lib/looks/looks';
 import { parseLayer, parseRecipe, stringifyRecipe, MAX_LAYERS } from '@/lib/recipe';
-import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { randSeed } from '@/lib/randomizer/seed';
 import {
   timeline,
@@ -42,30 +15,19 @@ import {
   replaceLayer,
   type Edit,
 } from './document';
-import {
-  loadImage,
-  isPhoto,
-  download,
-  exportFrame,
-  exportSvgFrame,
-  exportPlatesFrame,
-} from './surface';
+import { loadImage, isPhoto, download, exportFrame } from './surface';
 import type { DirectionPreset } from './DirectionsWall';
-import { CanvasHandles } from './CanvasHandles';
 import CanvasEditor from './CanvasEditor';
-import Library from './Library';
 import { useSavedLooks } from './savedLooks';
 import { emptySheet, MAX_PHOTOS } from './sheet';
-import Controls, { Range } from './Controls';
-import Stage, { usePreviewSize } from './Stage';
+import { usePreviewSize } from './Stage';
 import { hasSelection } from '@/lib/mask';
-import { blockedPress } from './pressProof';
-import { canUseTimeline, timelineTracks, effectTracks } from '@/lib/timeline';
 import {
   LazyBatchShootDialog,
   LazyBrushDialog,
   LazyContactSheet,
   LazyDirectionsWall,
+  LazyFullStudioWorkspace,
   LazyInspectDialog,
   LazyMaskMotionDialog,
   LazyMockupStageModal,
@@ -77,19 +39,6 @@ import {
   LazyTextureLab,
   LazyTimelineDialog,
   LazyTransitionDialog,
-  warmBatchShoot,
-  warmContactSheet,
-  warmDirectionsWall,
-  warmInspectDialog,
-  warmMockupStage,
-  warmMyLooks,
-  warmPrintRoom,
-  warmRecipeExplorer,
-  warmReferenceMatch,
-  warmStockLibrary,
-  warmTextureLab,
-  warmTimelineDialog,
-  warmTransitionDialog,
 } from './lazyDialogs';
 
 const SVG_EFFECT_IDS = new Set(['plotterFlow', 'stippleField', 'kineticType', 'threadLoom']);
@@ -103,9 +52,37 @@ const canExportPlatesFast = (
 ) =>
   layers.some(l => l.visible !== false && (l.opacity ?? 1) > 0 && PLATE_EFFECT_IDS.has(l.effectId));
 
-function lookEdit(id: string) {
-  const look = getLook(id);
-  return look ? initial(parseRecipe({ version: 1, layers: look.layers }), look.name) : initial();
+function defaultKodachromeEdit() {
+  const preset = Math.max(
+    0,
+    effectsConfig.unifiedFilm.presetNames?.indexOf('Kodachrome 64') ?? 6
+  );
+  return initial(
+    parseRecipe({
+      version: 1,
+      layers: [
+        {
+          effectId: 'unifiedFilm',
+          settings: {
+            preset,
+            strength: 90,
+            grain: 90,
+            halation: 80,
+            exposure: 0,
+            fade: 0,
+            seed: 64,
+          },
+          opacity: 1,
+        },
+        {
+          effectId: 'clarity',
+          settings: { amount: 25, radius: 60, protectTones: 60 },
+          opacity: 1,
+        },
+      ],
+    }),
+    'Kodachrome Summer'
+  );
 }
 function getParams() {
   return new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
@@ -122,7 +99,8 @@ function defaultEdit(existing: string | null, simple: boolean) {
       ),
       mood: 'graphic',
     };
-  return lookEdit(demo?.startsWith('look:') ? demo.slice(5) : 'kodachrome-summer');
+  if (demo?.startsWith('look:') && demo.slice(5) !== 'kodachrome-summer') return initial();
+  return defaultKodachromeEdit();
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not complete this edit.');
 const isEditor = (target: EventTarget | null) =>
@@ -158,7 +136,6 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
   const [transition, setTransition] = useState(false);
   const [showTimeline, openTimeline] = useState(false);
   const timelineButton = useRef<HTMLButtonElement>(null);
-  const trackCount = timelineTracks(recipe).length + effectTracks(recipe).length;
   const closeTimeline = () => {
     openTimeline(false);
     requestAnimationFrame(() => timelineButton.current?.focus());
@@ -228,7 +205,6 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
   const revision = useRef(0);
   const recipeRevision = useRef(0);
   const pendingPhoto = useRef<Promise<boolean>>(Promise.resolve(true));
-  const stack = useRef<HTMLDivElement>(null);
   const pins = layers.filter(l => l.locked).length;
   const set = useCallback((value: Edit) => dispatch({ type: 'set', value }), []);
   const apply = (next: Edit) => {
@@ -269,7 +245,12 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           ) {
             const tab = getParams().get('lab');
             if (tab === 'print') openPrint(getParams().get('print') ?? '');
-            if (tab === 'timeline' && canUseTimeline(document.recipe)) openTimeline(true);
+            if (tab === 'timeline') {
+              const { canUseTimeline } = await import('@/lib/timeline');
+              if (task === revision.current && canUseTimeline(document.recipe)) {
+                openTimeline(true);
+              }
+            }
             const index = document.recipe.layers.findLastIndex(
               l => l.visible && l.opacity > 0 && hasSelection(l.mask)
             );
@@ -289,6 +270,28 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
   );
 
   useEffect(() => {
+    const demo = getParams().get('demo');
+    if (existing || getParams().has('example')) return;
+    if (!demo?.startsWith('look:')) return;
+    const lookId = demo.slice(5);
+    if (lookId === 'kodachrome-summer') return;
+    let cancelled = false;
+    void import('@/lib/looks/looks').then(({ getLook }) => {
+      if (cancelled) return;
+      const look = getLook(lookId);
+      if (look) {
+        dispatch({
+          type: 'reset',
+          value: initial(parseRecipe({ version: 1, layers: look.layers }), look.name),
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [existing]);
+
+  useEffect(() => {
     const task = ++revision.current;
     const slug = getParams().get('example');
     if (slug && /^[a-z0-9-]{1,100}$/.test(slug)) {
@@ -297,7 +300,9 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           if (!r.ok) throw new Error('Example unavailable');
           return r.json();
         })
-        .then(raw => {
+        .then(async raw => {
+          if (task !== revision.current) return false;
+          const { getLook } = await import('@/lib/looks/looks');
           if (task !== revision.current) return false;
           const title = slug
             .replace(/^(effect|film|look|mix|preset|legacy)-/, '')
@@ -315,18 +320,15 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
             frame && /^(0[1-9]|10)$/.test(frame)
               ? '/examples/shoot/' + frame + '.jpg'
               : '/examples/source.jpg';
-          return show(photo, 'Study photo', task, doc).then(ok => {
-            if (ok) {
-              setExample(true);
-              if (
-                getParams().get('lab') === 'texture' &&
-                getParams().get('sheet') !== 'study' &&
-                !blockedPress(doc.recipe)
-              )
-                openLab(true);
+          const ok = await show(photo, 'Study photo', task, doc);
+          if (ok && task === revision.current) {
+            setExample(true);
+            if (getParams().get('lab') === 'texture' && getParams().get('sheet') !== 'study') {
+              const { blockedPress } = await import('./pressProof');
+              if (task === revision.current && !blockedPress(doc.recipe)) openLab(true);
             }
-            return ok;
-          });
+          }
+          return ok;
         })
         .catch(() => {
           if (task === revision.current) {
@@ -535,17 +537,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       window.removeEventListener('pointerdown', dismiss);
     };
   }, [open]);
-  useEffect(() => {
-    const el = stack.current?.querySelector<HTMLElement>('.selected');
-    const container = stack.current;
-    if (!container || !el) return;
-    const top = el.offsetTop;
-    const first = el.querySelector<HTMLElement>('.hx-property');
-    const bottom = first ? first.offsetTop + first.offsetHeight : top + el.offsetHeight;
-    if (top < container.scrollTop || bottom > container.scrollTop + container.clientHeight)
-      container.scrollTop = Math.max(top, bottom - container.clientHeight + 4);
-  }, [edit.active, layers.length, focus]);
-  const save = async (format: 'png' | 'jpeg' | 'svg' | 'plates' | 'json') => {
+  const save = async (format: 'png' | 'jpeg' | 'webp' | 'svg' | 'plates' | 'json') => {
     setMenu(false);
     exportButton.current?.focus();
     if (format === 'json') {
@@ -560,8 +552,10 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
     try {
       await new Promise(resolve => setTimeout(resolve, 25));
       if (format === 'svg') {
+        const { exportSvgFrame } = await import('./exportPro');
         await exportSvgFrame(image, recipe, name.replace(/[/]/g, '-'));
       } else if (format === 'plates') {
+        const { exportPlatesFrame } = await import('./exportPro');
         await exportPlatesFrame(image, recipe, name.replace(/[/]/g, '-'));
       } else {
         await exportFrame(image, recipe, format, name.replace(/[/]/g, '-'));
@@ -641,11 +635,19 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       </button>
       {menu && (
         <div className="hx-options">
-          {(['png', 'jpeg', 'json'] as const).map(t => (
+          {(['png', 'jpeg', 'webp', 'json'] as const).map(t => (
             <button key={t} onClick={() => void save(t)}>
               {t === 'json' ? <FileJson /> : <ArrowDownToLine />}
-              {t === 'json' ? 'Editable recipe' : t.toUpperCase()}
-              <small>{t === 'json' ? 'JSON' : t === 'png' ? 'Lossless' : '95%'}</small>
+              {t === 'json' ? 'Editable recipe' : t === 'webp' ? 'WebP' : t.toUpperCase()}
+              <small>
+                {t === 'json'
+                  ? 'JSON'
+                  : t === 'png'
+                    ? 'Lossless'
+                    : t === 'webp'
+                      ? '92%'
+                      : '95%'}
+              </small>
             </button>
           ))}
           {canExportSvgFast(recipe.layers) && (
@@ -753,375 +755,60 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           }}
         />
       ) : (
-        <>
-          <header className="hx-header">
-            {brand}
-            <button
-              className="hx-simple"
-              aria-label="Simple"
-              title="Return to the simple editor"
-              onClick={() => switchMode(true)}
-            >
-              Simple
-            </button>
-            <button
-              title="Open a photo or JSON recipe"
-              aria-label="Open photo or recipe"
-              onClick={() => fileInput.current?.click()}
-            >
-              <FolderOpen />
-              <span>Open</span>
-            </button>
-            <button
-              title="Explore 16 live directions of this photo"
-              aria-label="Directions Wall"
-              disabled={!image}
-              onPointerEnter={warmDirectionsWall}
-              onFocus={warmDirectionsWall}
-              onClick={() => setWallOpen(true)}
-            >
-              <Grid2X2 />
-              <span>Directions</span>
-            </button>
-            <button
-              title="Contact sheet"
-              aria-label="Contact sheet"
-              className="hx-sheet-open"
-              onPointerEnter={warmContactSheet}
-              onFocus={warmContactSheet}
-              onClick={() => {
-                setSheetError('');
-                openSheet(true);
-              }}
-            >
-              <Grid2X2 />
-              <span>Sheet</span>
-              {!!sheet.files.length && <small>{sheet.files.length}</small>}
-            </button>
-            {example && (
-              <a href="/examples/" title="All photo studies" aria-label="All photo studies">
-                <BookOpen />
-                <span>Studies</span>
-              </a>
-            )}
-            <div className="hx-name">
-              <span>{filename}</span>
-              {image && (
-                <small>
-                  {image.naturalWidth} × {image.naturalHeight}
-                </small>
-              )}
-            </div>
-            <button
-              title="Undo (⌘Z)"
-              aria-label="Undo"
-              disabled={!state.past.length}
-              onClick={() => dispatch({ type: 'undo' })}
-            >
-              <Undo2 />
-            </button>
-            <button
-              title="Redo (⇧⌘Z)"
-              aria-label="Redo"
-              disabled={!state.future.length}
-              onClick={() => dispatch({ type: 'redo' })}
-            >
-              <Redo2 />
-            </button>
-            <button
-              title={focus ? 'Show controls' : 'Focus on photo'}
-              aria-label="Focus on photo"
-              aria-pressed={focus}
-              onClick={() => setFocus(!focus)}
-            >
-              {focus ? <PanelRightOpen /> : <PanelRightClose />}
-            </button>
-            <button
-              ref={transitionButton}
-              title="Loop between the original or a bookmark and this edit"
-              aria-label="Transition"
-              onPointerEnter={warmTransitionDialog}
-              onFocus={warmTransitionDialog}
-              onClick={() => setTransition(true)}
-              disabled={!image || (!layers.length && !checkpoint)}
-            >
-              <Play />
-              <span className="hx-transition-label">Loop</span>
-            </button>
-            {exportMenu}
-          </header>
-          <div className="hx-desk" tabIndex={-1} id="editor">
-            <div className="hx-work">
-              <Stage
-                resolution={resolution}
-                key={image?.src}
-                image={image}
-                recipe={recipe}
-                held={held}
-                setHeld={setHeld}
-                onError={setNotice}
-              >
-                <CanvasHandles
-                  layer={layers[edit.active]}
-                  onBeginDrag={() => dispatch({ type: 'start' })}
-                  onUpdateSettings={patch => {
-                    const activeLayer = layers[edit.active];
-                    if (!activeLayer) return;
-                    set(
-                      replaceLayer(edit, edit.active, {
-                        settings: { ...activeLayer.settings, ...patch },
-                      })
-                    );
-                  }}
-                />
-              </Stage>
-              <Library
-                key={example ? 'study' : 'editor'}
-                image={image}
-                edit={edit}
-                saved={library.looks}
-                manage={() => manage(true)}
-                startEffects={!!existing && getParams().get('tab') !== 'looks'}
-                apply={choice => {
-                  if (choice.replace) {
-                    apply(
-                      initial(
-                        { version: 1, layers: choice.layers, mix: choice.mix ?? 1 },
-                        choice.title
-                      )
-                    );
-                    return;
-                  }
-                  if (layers.length >= MAX_LAYERS) {
-                    setNotice('Remove a layer to stay within the 64-layer limit.');
-                    return;
-                  }
-                  apply({
-                    ...edit,
-                    name: layers.length ? 'Custom stack' : choice.title,
-                    active: layers.length,
-                    recipe: { ...recipe, layers: [...layers, ...choice.layers.map(parseLayer)] },
-                  });
-                }}
-              />
-            </div>
-            <aside className="hx-inspector" aria-label="Recipe">
-              <div className="hx-title">
-                <div className="hx-row">
-                  <h2 title={edit.name}>{edit.name}</h2>
-                  <button
-                    title="Save or manage looks (⌘S)"
-                    aria-label="Save to My looks"
-                    onPointerEnter={warmMyLooks}
-                    onFocus={warmMyLooks}
-                    onClick={() => manage(true)}
-                  >
-                    <FolderHeart />
-                    <span>Save</span>
-                  </button>
-                  <button
-                    title="Remember this version until you change photos"
-                    aria-label="Bookmark version"
-                    aria-pressed={!!checkpoint}
-                    onClick={() => dispatch({ type: 'bookmark' })}
-                  >
-                    <Bookmark />
-                  </button>
-                  {checkpoint && (
-                    <button
-                      title="Swap the current and bookmarked versions"
-                      aria-label="Swap versions"
-                      onClick={() => dispatch({ type: 'swap' })}
-                    >
-                      <Undo />
-                      Swap
-                    </button>
-                  )}
-                </div>
-                <div className="hx-row hx-mix">
-                  <span>Mix</span>
-                  <Range
-                    label="Overall mix"
-                    value={recipe.mix}
-                    change={mix => set({ ...edit, recipe: { ...recipe, mix } })}
-                  />
-                  <output>{Math.round(recipe.mix * 100)}%</output>
-                </div>
-                <div className="hx-print-tools">
-                  <button
-                    ref={printButton}
-                    aria-label="Print room"
-                    aria-haspopup="dialog"
-                    disabled={!image}
-                    onPointerEnter={warmPrintRoom}
-                    onFocus={warmPrintRoom}
-                    onClick={() => openPrint('')}
-                  >
-                    <Aperture />
-                    Print room
-                  </button>
-                  <button
-                    className="hx-stocks-open"
-                    title="Film stocks and blind comparisons"
-                    aria-label="Film stocks"
-                    aria-haspopup="dialog"
-                    ref={stockButton}
-                    disabled={!image}
-                    onPointerEnter={warmStockLibrary}
-                    onFocus={warmStockLibrary}
-                    onClick={() => openStocks('library')}
-                  >
-                    <Film />
-                    <span>Stocks</span>
-                  </button>
-                  <button
-                    className="hx-stages-open"
-                    aria-label="Explore recipe"
-                    title="Explore stages and compare versions"
-                    aria-haspopup="dialog"
-                    ref={explorerButton}
-                    disabled={!image || !layers.length}
-                    onPointerEnter={warmRecipeExplorer}
-                    onFocus={warmRecipeExplorer}
-                    onClick={() => explore(true)}
-                  >
-                    <GalleryHorizontalEnd />
-                    <span>Stages</span>
-                  </button>
-                  <button
-                    aria-label="Match Reference"
-                    title="Drop any reference image to extract 3 editable recipes"
-                    aria-haspopup="dialog"
-                    disabled={!image}
-                    onPointerEnter={warmReferenceMatch}
-                    onFocus={warmReferenceMatch}
-                    onClick={() => setMatchOpen(true)}
-                  >
-                    <Wand2 />
-                    <span>Match</span>
-                  </button>
-                  <button
-                    aria-label="GPU Batch Shoot"
-                    title="Apply this recipe to a whole shoot on GPU and publish a contact sheet or zine"
-                    aria-haspopup="dialog"
-                    disabled={!image}
-                    onPointerEnter={warmBatchShoot}
-                    onFocus={warmBatchShoot}
-                    onClick={() => setBatchOpen(true)}
-                  >
-                    <Images />
-                    <span>Batch</span>
-                  </button>
-                  <button
-                    aria-label="Ink Kit and Mockup Stage"
-                    title="Custom ink & paper kits and real-world physical mockups"
-                    aria-haspopup="dialog"
-                    disabled={!image}
-                    onPointerEnter={warmMockupStage}
-                    onFocus={warmMockupStage}
-                    onClick={openMockup}
-                  >
-                    <Frame />
-                    <span>Mockup</span>
-                  </button>
-                  {!!layers.length && (
-                    <button
-                      aria-label="Motion timeline"
-                      title={trackCount ? 'Timeline / ' + trackCount + ' tracks' : 'Timeline'}
-                      aria-haspopup="dialog"
-                      ref={timelineButton}
-                      onPointerEnter={warmTimelineDialog}
-                      onFocus={warmTimelineDialog}
-                      onClick={() => openTimeline(true)}
-                      disabled={!image || !canUseTimeline(recipe)}
-                    >
-                      <ListVideo />
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="hx-row hx-heading">
-                <Layers />
-                <h3>Layers</h3>
-                <small>{layers.length}</small>
-                <button
-                  ref={labButton}
-                  className="hx-lab-open"
-                  disabled={!image}
-                  onPointerEnter={warmTextureLab}
-                  onFocus={warmTextureLab}
-                  onClick={() => {
-                    const reason = blockedPress(recipe);
-                    if (reason) setNotice(reason);
-                    else {
-                      setNotice('');
-                      openLab(true);
-                    }
-                  }}
-                >
-                  <Fingerprint />
-                  Texture lab
-                </button>
-                <button
-                  disabled={!image || !layers.length}
-                  title="See what each layer changes at any point in the photo"
-                  onPointerEnter={warmInspectDialog}
-                  onFocus={warmInspectDialog}
-                  onClick={() => setInspect(true)}
-                >
-                  Inspect
-                </button>
-                <button disabled={!layers.length} onClick={() => apply(initial())}>
-                  Clear all
-                </button>
-              </div>
-              <div className="hx-scroll" ref={stack}>
-                <Controls
-                  edit={edit}
-                  set={set}
-                  select={index => dispatch({ type: 'select', index })}
-                  warn={setNotice}
-                  openMask={openMask}
-                />
-                {!layers.length && (
-                  <p className="hx-empty">Choose a look below or add your first effect.</p>
-                )}
-              </div>
-              <div className="hx-remix">
-                <div className="hx-row">
-                  <select
-                    aria-label="Remix mood"
-                    value={edit.mood}
-                    onChange={e => roll(e.target.value)}
-                  >
-                    {MOOD_IDS.map(id => (
-                      <option key={id} value={id}>
-                        {MOODS[id].name}
-                      </option>
-                    ))}
-                  </select>
-                  <button className="hx-remix-button" onClick={() => roll()}>
-                    <Shuffle />
-                    Remix
-                  </button>
-                </div>
-                <div className="hx-row hx-wild">
-                  <span>Subtle</span>
-                  <Range
-                    label="Wildness"
-                    value={edit.wildness}
-                    change={v => roll(edit.mood, v, edit.seed || randSeed())}
-                  />
-                  <span>Wild</span>
-                </div>
-                <div className="hx-locks">
-                  {pins ? pins + ' locked for remix' : 'Lock a layer to keep it when remixing.'}
-                  {edit.seed && <small>{edit.seed}</small>}
-                </div>
-              </div>
-            </aside>
-          </div>
-        </>
+        <LazyFullStudioWorkspace
+          brand={brand}
+          exportMenu={exportMenu}
+          edit={edit}
+          image={image}
+          resolution={resolution}
+          filename={filename}
+          example={example}
+          existing={existing}
+          focus={focus}
+          held={held}
+          canUndo={state.past.length > 0}
+          canRedo={state.future.length > 0}
+          checkpoint={checkpoint}
+          sheetCount={sheet.files.length}
+          savedLooks={library.looks}
+          transitionButton={transitionButton}
+          printButton={printButton}
+          stockButton={stockButton}
+          explorerButton={explorerButton}
+          timelineButton={timelineButton}
+          labButton={labButton}
+          setHeld={setHeld}
+          setFocus={setFocus}
+          setNotice={setNotice}
+          set={set}
+          apply={apply}
+          roll={roll}
+          switchToSimple={() => switchMode(true)}
+          openFilesDialog={() => fileInput.current?.click()}
+          openDirections={() => setWallOpen(true)}
+          openSheet={() => {
+            setSheetError('');
+            openSheet(true);
+          }}
+          onUndo={() => dispatch({ type: 'undo' })}
+          onRedo={() => dispatch({ type: 'redo' })}
+          onStartDrag={() => dispatch({ type: 'start' })}
+          onSelectLayer={index => dispatch({ type: 'select', index })}
+          onBookmark={() => dispatch({ type: 'bookmark' })}
+          onSwap={() => dispatch({ type: 'swap' })}
+          openTransition={() => setTransition(true)}
+          openMyLooks={() => manage(true)}
+          openPrint={() => openPrint('')}
+          openStocks={() => openStocks('library')}
+          openExplorer={() => explore(true)}
+          openMatch={() => setMatchOpen(true)}
+          openBatch={() => setBatchOpen(true)}
+          openMockup={openMockup}
+          openTimeline={() => openTimeline(true)}
+          openLab={() => openLab(true)}
+          openInspect={() => setInspect(true)}
+          openMask={openMask}
+        />
       )}
       {exploring && image && (
         <LazyRecipeExplorer

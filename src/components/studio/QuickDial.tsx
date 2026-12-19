@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, RotateCcw } from 'lucide-react';
 import { inactiveReason } from '@/lib/effects/activeControls';
 import { keyValue, OPACITY, parameters, type Parameter } from '@/lib/keyframes';
-import { stepFor } from './Controls';
+import { stepFor } from './catalogChoices';
 import { type Edit, layerKey, replaceLayer } from './document';
 
 function labelFor(p: Parameter) {

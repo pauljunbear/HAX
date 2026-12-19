@@ -1,11 +1,16 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useAppStore } from '@/lib/store';
+import { warmFullStudioWorkspace } from './lazyDialogs';
 import StudioApp from './StudioApp';
 
 // This test exercises the actual layer controls and state. The raster output is
 // checked separately in a browser with the shipped image and Canvas renderer.
 describe('Studio property reset', () => {
+  beforeAll(async () => {
+    await warmFullStudioWorkspace();
+  });
+
   beforeEach(() => {
     useAppStore.setState({ selectedImage: '/studio-sample.jpg' });
   });

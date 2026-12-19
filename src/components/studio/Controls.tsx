@@ -17,19 +17,14 @@ import { menuNames } from '@/lib/keyframes';
 import { inactiveReason } from '@/lib/effects/activeControls';
 import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { variantNames } from '@/lib/presets';
-import { effectsConfig, getEffectSettings } from '@/lib/effects/registry';
+import { getEffectSettings } from '@/lib/effects/registry';
 import { hasSelection } from '@/lib/mask';
+import { labelFor, stepFor } from './catalogChoices';
 import { type Edit, moveLayer, removeLayer, replaceLayer } from './document';
 
-type Property = ReturnType<typeof getEffectSettings>[number];
-export const labelFor = (id: string) => effectsConfig[id].label;
+export { labelFor, stepFor };
 
-// Recipes and remixes can be finer than the original UI's five-unit detents.
-export function stepFor(value: number, min: number, step: number) {
-  const increment = step >= 1 ? 1 : Math.min(step, 0.01);
-  const ticks = (value - min) / increment;
-  return Math.abs(ticks - Math.round(ticks)) < 1e-8 ? increment : 'any';
-}
+type Property = ReturnType<typeof getEffectSettings>[number];
 
 export function Range({
   label,

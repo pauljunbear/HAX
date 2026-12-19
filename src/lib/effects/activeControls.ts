@@ -1,6 +1,7 @@
 import { effectsConfig } from './registry';
-import { FILM_STOCKS } from './filmStocksData';
 import { variantNames } from '../presets';
+
+const FILM_PRESETS_WITH_HALATION = new Set([0, 1, 2, 3, 4, 10, 11, 16, 17, 18, 19]);
 
 interface ModeRule {
   selector: string;
@@ -120,8 +121,9 @@ export function inactiveReason(
       if (property === 'seed' && read('silver') === 0) return 'Increase Silver grain.';
       break;
     case 'unifiedFilm': {
-      const stock = FILM_STOCKS[read('preset')] ?? FILM_STOCKS[0];
-      if (property === 'halation' && !stock.halation?.intensity)
+      const preset = read('preset');
+      const resolved = preset >= 0 && preset < 28 ? preset : 0;
+      if (property === 'halation' && !FILM_PRESETS_WITH_HALATION.has(resolved))
         return 'Try Portra 400 or Cinestill 800T.';
       if (property === 'seed' && read('grain') === 0) return 'Increase Film Grain.';
       break;

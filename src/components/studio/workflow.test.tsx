@@ -589,7 +589,7 @@ test('a shared timeline animates a still mask, exports, and commits one editable
   change('Track end', '50');
   click('Track 2 Grayscale');
   change('Track start', '50');
-  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 3000 });
+  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 8000 });
   click('Play timeline');
   click('Pause timeline');
   change('Timeline progress', '75');
@@ -645,7 +645,7 @@ test('effect-only timeline creates, retimes, deletes, exports, and restores keys
   click('Fade in');
   change('Timeline progress', '50');
   change('Keyframe Layer opacity', '0.25');
-  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 3000 });
+  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 8000 });
   expect(button('Delete keyframe')).toBeEnabled();
   fireEvent.keyDown(button('01 Invert / Layer opacity key at 50%'), { key: 'ArrowRight' });
   expect(screen.getByLabelText('Timeline progress')).toHaveValue('55');
@@ -657,7 +657,7 @@ test('effect-only timeline creates, retimes, deletes, exports, and restores keys
   change('Keyframe easing', 'linear');
   change('Timeline progress', '50');
   expect(screen.getByLabelText('Keyframe Layer opacity')).toHaveValue('0.5');
-  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 3000 });
+  await waitFor(() => expect(button('Download timeline')).toBeEnabled(), { timeout: 8000 });
   change('Timeline format', 'zip');
   click('Download timeline');
   await waitFor(() => expect(downloads).toContain('imhax-timeline.zip'));

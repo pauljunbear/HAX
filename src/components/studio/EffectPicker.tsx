@@ -2,7 +2,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Search, X } from 'lucide-react';
 import { variantNames } from '@/lib/presets';
 import { parseLayer, type Recipe } from '@/lib/recipe';
-import { Tile, type Choice, type Thumbnails } from './Library';
+import type { Choice } from './catalogChoices';
+import { Tile, type Thumbnails } from './useThumbnails';
 
 type PickerTab = 'effects' | 'mixes';
 

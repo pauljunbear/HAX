@@ -16,7 +16,10 @@
 import { blendAdjustment, type Compositing } from '../effects/blend';
 import { hasBaseSelection } from '../mask';
 import { mixMask, rasterMask } from '../effects/maskRaster';
+import { mixLayerStrength } from './blendMath';
 import { getBufferPool } from './BufferPool';
+
+export { mixLayerStrength };
 
 export interface PipelineImage {
   data: Uint8ClampedArray;
@@ -64,19 +67,6 @@ export function withOpacity(filter: PipelineFilter, opacity = 1): PipelineFilter
   return function (this: unknown, img) {
     composite(img, filter, this, opacity);
   };
-}
-
-// Share the operation order with interactive previews, including half-byte rounding and alpha.
-export function mixLayerStrength(
-  before: Uint8ClampedArray,
-  filtered: Uint8ClampedArray,
-  opacity: number,
-  target = filtered
-) {
-  const inv = 1 - opacity;
-  for (let i = 0; i < before.length; i++) {
-    target[i] = filtered[i] * opacity + before[i] * inv;
-  }
 }
 
 function composite(

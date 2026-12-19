@@ -157,6 +157,9 @@ const timelineDialog = createLazyDialog(async () => {
 const transitionDialog = createLazyDialog(async () => (await import('./TransitionDialog')).default);
 const inspectDialog = createLazyDialog(async () => (await import('./InspectDialog')).default);
 const myLooks = createLazyDialog(async () => (await import('./MyLooks')).default);
+const fullStudioWorkspace = createLazyDialog(
+  async () => (await import('./FullStudioWorkspace')).default
+);
 
 export const LazyDirectionsWall = directionsWall.Component;
 export const LazyReferenceMatchDialog = referenceMatch.Component;
@@ -173,6 +176,7 @@ export const LazyTimelineDialog = timelineDialog.Component;
 export const LazyTransitionDialog = transitionDialog.Component;
 export const LazyInspectDialog = inspectDialog.Component;
 export const LazyMyLooks = myLooks.Component;
+export const LazyFullStudioWorkspace = fullStudioWorkspace.Component;
 
 export const warmDirectionsWall = () => void directionsWall.warm();
 export const warmReferenceMatch = () => void referenceMatch.warm();
@@ -188,10 +192,12 @@ export const warmTimelineDialog = () => void timelineDialog.warm();
 export const warmTransitionDialog = () => void transitionDialog.warm();
 export const warmInspectDialog = () => void inspectDialog.warm();
 export const warmMyLooks = () => void myLooks.warm();
+export const warmFullStudioWorkspace = () => void fullStudioWorkspace.warm();
 export const warmQuickSubject = () => void import('@/lib/effects/quickSubject');
 
 export async function warmAllStudioDialogs(): Promise<void> {
   await Promise.all([
+    fullStudioWorkspace.warm(),
     directionsWall.warm(),
     referenceMatch.warm(),
     batchShoot.warm(),
