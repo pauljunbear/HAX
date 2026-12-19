@@ -39,7 +39,8 @@ import {
   replaceLayer,
   type Edit,
 } from './document';
-import { loadImage, isPhoto, download, exportFrame } from './surface';
+import { loadImage, isPhoto, download, exportFrame, exportSvgFrame } from './surface';
+import { canExportSvg } from '@/lib/export/svgExport';
 import CanvasEditor from './CanvasEditor';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
@@ -490,7 +491,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
     if (top < container.scrollTop || bottom > container.scrollTop + container.clientHeight)
       container.scrollTop = Math.max(top, bottom - container.clientHeight + 4);
   }, [edit.active, layers.length, focus]);
-  const save = async (format: 'png' | 'jpeg' | 'json') => {
+  const save = async (format: 'png' | 'jpeg' | 'svg' | 'json') => {
     setMenu(false);
     exportButton.current?.focus();
     if (format === 'json') {
@@ -504,7 +505,11 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
     setSaving(true);
     try {
       await new Promise(resolve => setTimeout(resolve, 25));
-      await exportFrame(image, recipe, format, name.replace(/[/]/g, '-'));
+      if (format === 'svg') {
+        await exportSvgFrame(image, recipe, name.replace(/[/]/g, '-'));
+      } else {
+        await exportFrame(image, recipe, format, name.replace(/[/]/g, '-'));
+      }
     } catch (e) {
       setNotice(message(e));
     } finally {
@@ -573,6 +578,13 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
               <small>{t === 'json' ? 'JSON' : t === 'png' ? 'Lossless' : '95%'}</small>
             </button>
           ))}
+          {canExportSvg(recipe.layers) && (
+            <button onClick={() => void save('svg')}>
+              <ArrowDownToLine />
+              SVG vector
+              <small>Plotter</small>
+            </button>
+          )}
           <button
             onClick={() => {
               setMenu(false);

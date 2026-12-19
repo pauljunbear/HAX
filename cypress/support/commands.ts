@@ -5,7 +5,7 @@ export function visitStudio(path = '/studio') {
   cy.get(preview, { timeout: 45000 }).should('be.visible').and('have.attr', 'aria-busy', 'false');
   cy.get(preview)
     .should('have.attr', 'data-render')
-    .and('match', /^(Worker|CPU) \/ /);
+    .and('match', /^(Worker|CPU|GPU(?: \+ CPU)?|Hybrid CPU) \/ /);
 }
 
 export function openRecipe(recipe: unknown) {

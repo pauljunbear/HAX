@@ -1,4 +1,5 @@
 import { applyEffect } from '../../effects';
+import { linearToSrgbByte } from '../color-space';
 async function requireFilter(id: string, settings: Record<string, number>) {
   const [fn] = await applyEffect(id, settings);
   if (!fn) throw new Error('Missing effect ' + id);
@@ -82,13 +83,15 @@ describe('effect correctness fixes (live dispatch path)', () => {
       contrast: 1,
     });
     fn(img);
-    let sum = 0;
+    let linSum = 0;
     let n = 0;
     for (let i = 0; i < data.length; i += 4) {
-      sum += data[i];
+      linSum += SRGB_TO_LINEAR[data[i]];
       n++;
     }
-    expect(Math.abs(sum / n - val)).toBeLessThan(8);
+    // Linear-light error diffusion conserves physical optical radiance (so a flat
+    // sRGB patch averages back to the exact same perceived display brightness).
+    expect(Math.abs(linearToSrgbByte(linSum / n) - val)).toBeLessThan(8);
     // and it actually dithered to two levels (not left flat)
     const distinct = new Set<number>();
     for (let i = 0; i < data.length; i += 4) distinct.add(data[i]);

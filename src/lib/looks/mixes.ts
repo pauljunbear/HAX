@@ -231,4 +231,103 @@ export const MIXES: Look[] = [
       paperGrain: 26,
     })
   ),
+  mix(
+    'Fluted daylight',
+    'Architectural reeded glass with optical prism dispersion and soft mist.',
+    layer('refractiveGlass', {
+      mode: 0,
+      pitch: 24,
+      refraction: 58,
+      dispersion: 46,
+      angle: 0,
+      frost: 14,
+    }),
+    { ...layer('proMist', { strength: 28, size: 22 }, 0.45), blend: 'screen', tone: 'highlights' }
+  ),
+  mix(
+    'Coral etch',
+    'Photo-guided Gray-Scott reaction-diffusion labyrinths printed in Prussian rag ink.',
+    layer('clarity', { amount: 30 }),
+    layer('turingPrint', {
+      style: 0,
+      palette: 1,
+      scale: 2,
+      iterations: 95,
+      influence: 74,
+      seed: 42,
+    })
+  ),
+  mix(
+    'Plotter study',
+    'Contour-following AxiDraw pen streamlines ready for lossless PNG or SVG vector export.',
+    layer('clarity', { amount: 26 }),
+    layer('plotterFlow', {
+      mode: 0,
+      palette: 0,
+      density: 64,
+      lineWeight: 1.2,
+      smoothness: 68,
+      seed: 17,
+    })
+  ),
+  mix(
+    'Gold letterpress',
+    'Multi-scale sculptural relief stamped in raking hot gold foil.',
+    layer('blindDeboss', {
+      material: 1,
+      depth: 72,
+      lightAngle: 36,
+      elevation: 38,
+      detail: 64,
+      paperTooth: 32,
+    })
+  ),
+  mix(
+    'Prussian rag',
+    '19th-century UV cyanotype contact print with hand-brushed cotton borders.',
+    layer('altDarkroom', {
+      process: 0,
+      exposure: 4,
+      contrast: 1.25,
+      border: 42,
+      grain: 34,
+      seed: 31,
+    })
+  ),
+  mix(
+    'Oil prism',
+    'Physical Airy thin-film soap-bubble iridescence modulated by photo surface relief.',
+    layer('thinFilm', {
+      mode: 0,
+      thickness: 410,
+      relief: 62,
+      iridescence: 82,
+      metallic: 64,
+      opacity: 0.92,
+    })
+  ),
+  mix(
+    'Swiss truchet',
+    'Connected orientation-aware Truchet tiles thickening along shadow contours.',
+    layer('clarity', { amount: 24 }),
+    layer('kineticType', {
+      mode: 1,
+      palette: 0,
+      cellSize: 16,
+      stroke: 54,
+      contrast: 1.25,
+      seed: 19,
+    })
+  ),
+  mix(
+    'DCT brutal',
+    'Authentic 8x8 JPEG frequency carving with chroma smear and harmonic ringing.',
+    layer('dctSculptor', {
+      mode: 0,
+      strength: 68,
+      freqCutoff: 5,
+      chromaCrush: 54,
+      ringing: 44,
+    })
+  ),
 ];

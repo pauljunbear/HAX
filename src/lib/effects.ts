@@ -41,7 +41,7 @@ import { FUJI_STOCKS } from './effects/film/stocks/fuji';
 import { CINEMA_STOCKS } from './effects/film/stocks/cinema';
 import { BW_STOCKS } from './effects/film/stocks/bw';
 // New pro-grade effect modules (separate files, each adversarially verified + unit-tested).
-import { applyClarity, CLARITY_EFFECT } from './effects/pro/clarity';
+import { CLARITY_EFFECT } from './effects/pro/clarity';
 import { applyColorBalance, COLORBALANCE_EFFECT } from './effects/pro/colorBalance';
 import { applySplitTone, SPLITTONE_EFFECT } from './effects/pro/splitTone';
 import { applyProMist, PROMIST_EFFECT } from './effects/pro/proMist';
@@ -71,6 +71,23 @@ import { ASCII_ART_EFFECT, createAsciiArt } from './effects/ascii';
 import { createPixelCascade, PIXEL_CASCADE_EFFECT } from './effects/pixelSort';
 import { createEngraving, ENGRAVING_EFFECT } from './effects/engraving';
 import { applySurfaceBlur, SURFACEBLUR_EFFECT } from './effects/pro/surfaceBlur';
+import {
+  createRemasteredClarity,
+  createRemasteredOilPainting,
+  createRemasteredStainedGlass,
+  createRemasteredVoronoi,
+  createRemasteredWatercolor,
+} from './effects/remaster';
+import { createTuringPrint, TURING_PRINT_EFFECT } from './effects/turingPrint';
+import { createPlotterFlow, PLOTTER_FLOW_EFFECT } from './effects/plotterFlow';
+import { createStippleField, STIPPLE_FIELD_EFFECT } from './effects/stippleField';
+import { createKineticType, KINETIC_TYPE_EFFECT } from './effects/kineticType';
+import { createThreadLoom, THREAD_LOOM_EFFECT } from './effects/threadLoom';
+import { createRefractiveGlass, REFRACTIVE_GLASS_EFFECT } from './effects/refractiveGlass';
+import { createThinFilm, THIN_FILM_EFFECT } from './effects/thinFilm';
+import { createDctSculptor, DCT_SCULPTOR_EFFECT } from './effects/dctSculptor';
+import { createBlindDeboss, BLIND_DEBOSS_EFFECT } from './effects/blindDeboss';
+import { createAltDarkroom, ALT_DARKROOM_EFFECT } from './effects/altDarkroom';
 
 // Ordered catalog of all emulated film stocks. The `preset` index of the
 // unifiedFilm effect indexes into this array; presetNames is derived from it.
@@ -422,8 +439,8 @@ export const applyEffect = async (
         return [withOpacity(createBloomEffect(settings), settings.opacity), {}];
       case 'unifiedGlow':
         return [createUnifiedGlowEffect(settings), {}];
-      case 'oilPainting': // Kuwahara
-        return [createKuwaharaEffect(settings), {}];
+      case 'oilPainting': // Anisotropic Kuwahara (structure-tensor remaster)
+        return [createRemasteredOilPainting(settings), {}];
       case 'geometric':
         return [withOpacity(createGeometricAbstraction(settings), settings.opacity), {}];
       case 'stippling':
@@ -474,7 +491,7 @@ export const applyEffect = async (
 
       // --- Add cases for MORE UNIQUE effects ---
       case 'voronoi':
-        return [createVoronoiEffect(settings), {}];
+        return [createRemasteredVoronoi(settings), {}];
 
       case 'kaleidoscope':
         return [createKaleidoscopeEffect(settings), {}];
@@ -518,6 +535,26 @@ export const applyEffect = async (
         return [createPixelCascade(settings), {}];
       case 'engraving':
         return [createEngraving(settings), {}];
+      case 'turingPrint':
+        return [createTuringPrint(settings), {}];
+      case 'plotterFlow':
+        return [createPlotterFlow(settings), {}];
+      case 'stippleField':
+        return [createStippleField(settings), {}];
+      case 'kineticType':
+        return [createKineticType(settings), {}];
+      case 'threadLoom':
+        return [createThreadLoom(settings), {}];
+      case 'refractiveGlass':
+        return [createRefractiveGlass(settings), {}];
+      case 'thinFilm':
+        return [createThinFilm(settings), {}];
+      case 'dctSculptor':
+        return [createDctSculptor(settings), {}];
+      case 'blindDeboss':
+        return [createBlindDeboss(settings), {}];
+      case 'altDarkroom':
+        return [createAltDarkroom(settings), {}];
       case 'pressScreen':
         return [createPressScreen(settings), {}];
       case 'paperRelief':
@@ -595,11 +632,11 @@ export const applyEffect = async (
 
       // --- NEW POPULAR EFFECTS ---
       case 'watercolor':
-        return [createWatercolorEffect(settings), {}];
+        return [createRemasteredWatercolor(settings), {}];
       case 'cutout':
         return [withOpacity(createCutoutEffect(settings), settings.opacity), {}];
       case 'stainedGlass':
-        return [createStainedGlassEffect(settings), {}];
+        return [createRemasteredStainedGlass(settings), {}];
       case 'posterEdges':
         return [withOpacity(createPosterEdgesEffect(settings), settings.opacity), {}];
       case 'toon':
@@ -641,7 +678,7 @@ export const applyEffect = async (
 
       // --- PRO-GRADE EFFECTS (separate verified modules in effects/pro/) ---
       case 'clarity':
-        return [runPro(applyClarity, settings), {}];
+        return [createRemasteredClarity(settings), {}];
       case 'colorBalance':
         return [runPro(applyColorBalance, settings), {}];
       case 'splitTone':
@@ -1665,86 +1702,7 @@ const createUnifiedGlowEffect = (settings: Record<string, number>) => {
   };
 };
 
-// Summed-area tables make a Kuwahara quadrant a constant-time lookup. Only
-// 2r+2 cumulative rows are needed: the top and bottom of the current window
-// and the prefix row just before its top edge.
-const createKuwaharaEffect = (settings: Record<string, number>): KonvaFilterFunction => {
-  const radius = clamp(Math.round(settings.radius ?? 4), 1, 10);
-  const intensity = settings.intensity ?? 1;
-  const opacity = settings.opacity ?? 1;
-
-  return ({ data, width, height }) => {
-    if (opacity === 0) return;
-    const stride = (width + 1) * 6;
-    const rows = radius * 2 + 2;
-    const sums = new Float64Array(stride * rows);
-    const totals = new Float64Array(6);
-    let next = 0;
-
-    for (let y = 0; y < height; y++) {
-      const bottom = Math.min(y + radius + 1, height);
-      while (next < bottom) {
-        const previous = (next % rows) * stride;
-        const current = ((next + 1) % rows) * stride;
-        totals.fill(0);
-        for (let x = 0; x < width; x++) {
-          const i = (next * width + x) * 4;
-          const k = (x + 1) * 6;
-          for (let c = 0; c < 3; c++) {
-            const v = data[i + c];
-            totals[c] += v;
-            totals[3 + c] += v * v;
-          }
-          for (let c = 0; c < 6; c++) sums[current + k + c] = totals[c] + sums[previous + k + c];
-        }
-        next++;
-      }
-      for (let x = 0; x < width; x++) {
-        let best = Infinity,
-          r = 0,
-          g = 0,
-          b = 0;
-        for (let q = 0; q < 4; q++) {
-          const x0 = q & 1 ? x : Math.max(0, x - radius);
-          const x1 = q & 1 ? Math.min(width, x + radius + 1) : x + 1;
-          const y0 = q < 2 ? Math.max(0, y - radius) : y;
-          const y1 = q < 2 ? y + 1 : bottom;
-          const topRow = (y0 % rows) * stride;
-          const bottomRow = (y1 % rows) * stride;
-          const left = x0 * 6,
-            right = x1 * 6;
-          const inv = 1 / ((x1 - x0) * (y1 - y0));
-          for (let c = 0; c < 6; c++) {
-            totals[c] =
-              (sums[bottomRow + right + c] -
-                sums[topRow + right + c] -
-                sums[bottomRow + left + c] +
-                sums[topRow + left + c]) *
-              inv;
-          }
-          const vr = totals[3] - totals[0] * totals[0];
-          const vg = totals[4] - totals[1] * totals[1];
-          const vb = totals[5] - totals[2] * totals[2];
-          const variance = vr + vg + vb;
-          if (variance < best) {
-            best = variance;
-            r = totals[0];
-            g = totals[1];
-            b = totals[2];
-          }
-        }
-        const i = (y * width + x) * 4;
-        data[i] = clampByte(lerp(data[i], clampByte(lerp(data[i], r, intensity)), opacity));
-        data[i + 1] = clampByte(
-          lerp(data[i + 1], clampByte(lerp(data[i + 1], g, intensity)), opacity)
-        );
-        data[i + 2] = clampByte(
-          lerp(data[i + 2], clampByte(lerp(data[i + 2], b, intensity)), opacity)
-        );
-      }
-    }
-  };
-};
+// Legacy Kuwahara replaced by remaster.ts Anisotropic Kuwahara.
 
 // Add improved Vignette effect function
 const createVignetteEffect = (settings: Record<string, number>) => {
@@ -5560,6 +5518,16 @@ export const effectsConfig: Record<string, EffectConfig> = {
   risoPrint: RISO_PRINT_EFFECT,
   pixelCascade: PIXEL_CASCADE_EFFECT,
   engraving: ENGRAVING_EFFECT,
+  turingPrint: TURING_PRINT_EFFECT,
+  plotterFlow: PLOTTER_FLOW_EFFECT,
+  stippleField: STIPPLE_FIELD_EFFECT,
+  kineticType: KINETIC_TYPE_EFFECT,
+  threadLoom: THREAD_LOOM_EFFECT,
+  refractiveGlass: REFRACTIVE_GLASS_EFFECT,
+  thinFilm: THIN_FILM_EFFECT,
+  dctSculptor: DCT_SCULPTOR_EFFECT,
+  blindDeboss: BLIND_DEBOSS_EFFECT,
+  altDarkroom: ALT_DARKROOM_EFFECT,
   pressScreen: PRESS_EFFECT,
   paperRelief: {
     label: 'Paper Relief',
@@ -8889,92 +8857,7 @@ const createCircuitBoardEffect = (settings: Record<string, number>) => {
   };
 };
 
-// Implementation of Voronoi Pattern (Simplified - Nearest Point Color)
-const createVoronoiEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    const numPoints = Math.max(2, Math.floor(settings.numPoints ?? 100));
-    const showLines = (settings.showLines ?? 0) > 0.5;
-    // Seeded PRNG so the live preview and the export are byte-identical (cell seeds).
-    const rng = mulberry32(Math.floor(settings.seed ?? 1) >>> 0);
-    const tempData = new Uint8ClampedArray(data.length);
-    tempData.set(data); // Keep original for color sampling
-
-    // Generate random points
-    const points: { x: number; y: number; r: number; g: number; b: number; a: number }[] = [];
-    for (let i = 0; i < numPoints; i++) {
-      const px = Math.floor(rng() * width);
-      const py = Math.floor(rng() * height);
-      const pIndex = (py * width + px) * 4;
-      points.push({
-        x: px,
-        y: py,
-        r: tempData[pIndex],
-        g: tempData[pIndex + 1],
-        b: tempData[pIndex + 2],
-        a: tempData[pIndex + 3],
-      });
-    }
-
-    // For each pixel, find the nearest point and assign its color
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        let minDistSq = Infinity;
-        let nearestPoint = points[0];
-        for (const p of points) {
-          const dx = x - p.x;
-          const dy = y - p.y;
-          const distSq = dx * dx + dy * dy;
-          if (distSq < minDistSq) {
-            minDistSq = distSq;
-            nearestPoint = p;
-          }
-        }
-        const index = (y * width + x) * 4;
-        data[index] = nearestPoint.r;
-        data[index + 1] = nearestPoint.g;
-        data[index + 2] = nearestPoint.b;
-        data[index + 3] = nearestPoint.a;
-      }
-    }
-
-    // Optional: Draw lines (simple check for neighbor difference)
-    if (showLines) {
-      const lineColor = [0, 0, 0, 255];
-      const outputData = new Uint8ClampedArray(data.length);
-      outputData.set(data); // Draw lines on top of colored cells
-      for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
-          const index = (y * width + x) * 4;
-          const r = data[index];
-          const g = data[index + 1];
-          const b = data[index + 2];
-          // Check immediate neighbors
-          const neighbors = [
-            (y * width + (x + 1)) * 4,
-            (y * width + (x - 1)) * 4,
-            ((y + 1) * width + x) * 4,
-            ((y - 1) * width + x) * 4,
-          ];
-          let isBoundary = false;
-          for (const nIndex of neighbors) {
-            if (data[nIndex] !== r || data[nIndex + 1] !== g || data[nIndex + 2] !== b) {
-              isBoundary = true;
-              break;
-            }
-          }
-          if (isBoundary) {
-            outputData[index] = lineColor[0];
-            outputData[index + 1] = lineColor[1];
-            outputData[index + 2] = lineColor[2];
-            outputData[index + 3] = lineColor[3];
-          }
-        }
-      }
-      data.set(outputData);
-    }
-  };
-};
+// Legacy O(N*K) Voronoi replaced by remaster.ts spatial-grid centroidal Voronoi.
 // 13. Ink Bleed Implementation (Enhanced)
 const createInkBleedEffect = (settings: Record<string, number>) => {
   const baseRadius = clamp(settings.amount ?? 6, 1, 12);
@@ -10354,11 +10237,6 @@ const sobelMagnitude01 = (gray: Uint8Array, width: number, x: number, y: number)
   return Math.min(1, Math.max(0, mag));
 };
 
-const pseudoNoise01 = (x: number, y: number) => {
-  const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return s - Math.floor(s);
-};
-
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
 const toneCurve01 = (t: number, k: number) => {
@@ -10867,133 +10745,8 @@ const createToonEffect = (settings: Record<string, number>) => {
   };
 };
 
-const createWatercolorEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    const intensity = clamp(settings.intensity ?? 0.7, 0, 1);
-    const edges = clamp(settings.edges ?? 0.35, 0, 1);
-    const texture = clamp(settings.texture ?? 0.25, 0, 1);
-    const opacity = settings.opacity ?? 1;
-
-    const radius = Math.round(2 + intensity * 8);
-
-    const pool = getBufferPool();
-    const original = pool.acquire(data.length);
-    const blurred = pool.acquire(data.length);
-
-    try {
-      original.set(data);
-      blurred.set(data);
-
-      if (radius > 0) {
-        stackBlur(blurred, width, height, radius);
-      }
-
-      const gray = computeGrayscale(original, width, height);
-
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const p = y * width + x;
-          const i = p * 4;
-          const a = original[i + 3];
-          if (a === 0) continue;
-
-          let r = lerp(original[i], blurred[i], intensity);
-          let g = lerp(original[i + 1], blurred[i + 1], intensity);
-          let b = lerp(original[i + 2], blurred[i + 2], intensity);
-
-          if (edges > 0 && x > 0 && y > 0 && x < width - 1 && y < height - 1) {
-            const mag = sobelMagnitude01(gray, width, x, y);
-            const darken = 1 - mag * edges * 0.9;
-            r *= darken;
-            g *= darken;
-            b *= darken;
-          }
-
-          if (texture > 0) {
-            const n = (pseudoNoise01(x, y) - 0.5) * texture * 30;
-            r += n;
-            g += n;
-            b += n;
-          }
-
-          data[i] = clampByte(r);
-          data[i + 1] = clampByte(g);
-          data[i + 2] = clampByte(b);
-          data[i + 3] = a;
-        }
-      }
-
-      // Apply opacity blending with original
-      if (opacity < 1) {
-        applyOpacityBlend(data, original, opacity);
-      }
-    } finally {
-      pool.release(original);
-      pool.release(blurred);
-    }
-  };
-};
-
-// Real stained glass via a grid-bucketed Voronoi tessellation: seeded random
-// cell centres, each pixel painted its nearest cell's average colour, with dark
-// "lead came" drawn where the nearest and 2nd-nearest centres are nearly
-// equidistant (|d1−d2| below a threshold from `borderThickness`).
-const createStainedGlassEffect = (settings: Record<string, number>) => {
-  return function (imageData: KonvaImageData) {
-    const { data, width, height } = imageData;
-    const cellSize = clamp(Math.round(settings.cellSize ?? 18), 4, 64);
-    const borderThickness = clamp(Math.round(settings.borderThickness ?? 2), 0, 8);
-    const borderDarkness = clamp(settings.borderDarkness ?? 0.85, 0, 1);
-    const opacity = clamp(settings.opacity ?? 1, 0, 1);
-    const borderScale = 1 - borderDarkness;
-    const rng = mulberry32(Math.floor(settings.seed ?? 1) >>> 0);
-
-    const pool = getBufferPool();
-    const original = pool.acquire(data.length);
-
-    try {
-      original.set(data);
-
-      const vg = buildVoronoiGrid(width, height, cellSize, rng);
-      const { sumR, sumG, sumB, cnt, nearestIdx, edgeGap } = assignVoronoi(
-        original,
-        width,
-        height,
-        vg
-      );
-
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          const p = y * width + x;
-          const i = p * 4;
-          const a = original[i + 3];
-          if (a === 0) continue;
-
-          const ci = nearestIdx[p];
-          const c = cnt[ci] || 1;
-          let r = sumR[ci] / c;
-          let g = sumG[ci] / c;
-          let b = sumB[ci] / c;
-
-          // Dark lead came along the cell boundary.
-          if (borderThickness > 0 && edgeGap[p] < borderThickness) {
-            r *= borderScale;
-            g *= borderScale;
-            b *= borderScale;
-          }
-
-          data[i] = clampByte(lerp(original[i], r, opacity));
-          data[i + 1] = clampByte(lerp(original[i + 1], g, opacity));
-          data[i + 2] = clampByte(lerp(original[i + 2], b, opacity));
-          data[i + 3] = a;
-        }
-      }
-    } finally {
-      pool.release(original);
-    }
-  };
-};
+// Legacy Watercolor and Stained Glass replaced by remaster.ts Kubelka-Munk
+// watercolor and edge-snapped Voronoi stained glass.
 
 const createBokehEffect = (settings: Record<string, number>) => {
   return function (imageData: KonvaImageData) {

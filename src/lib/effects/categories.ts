@@ -45,6 +45,8 @@ export const effectCategories: Record<string, EffectCategory> = {
       'unifiedMono', // Grayscale, B&W, Duotone, Gradient Map
       'unifiedPrint', // Risograph, Newsprint, Linocut, Screen Print, Letterpress
       'risoPrint', // Multi-plate subtractive Risograph press
+      'turingPrint', // Photo-guided Gray-Scott reaction-diffusion print
+      'altDarkroom', // Cyanotype, Sabattier Solarize, Gum Bichromate, Platinum, Wet-Plate
       'unifiedFilm', // Portra 400, Cinestill 800T, Kodak Gold, Fuji Pro 400H, Ilford HP5, Kodachrome
       'advancedDithering', // Floyd-Steinberg, Atkinson, Ordered, Blue Noise, Adaptive Photo Palettes
     ],
@@ -76,7 +78,7 @@ export const effectCategories: Record<string, EffectCategory> = {
       'selectiveColor',
       'colorQuantization',
       'heatmap',
-      'thermalPalette',
+      'thinFilm',
       'holographicInterference',
       'colorBalance',
       'splitTone',
@@ -93,11 +95,13 @@ export const effectCategories: Record<string, EffectCategory> = {
     description: 'Textures, patterns, and noise',
     effects: [
       'noise',
-      'fractalNoise',
       'chromaticGrain',
       'overprint',
       'linocut',
       'engraving',
+      'plotterFlow',
+      'stippleField',
+      'blindDeboss',
       'pressScreen',
       'paperRelief',
       'weavePattern',
@@ -126,6 +130,10 @@ export const effectCategories: Record<string, EffectCategory> = {
       'anaglyph',
       'asciiArt',
       'pixelCascade',
+      'refractiveGlass',
+      'kineticType',
+      'dctSculptor',
+      'threadLoom',
       'circuitBoard',
       'iridescentSheen',
       'crystalFacet',

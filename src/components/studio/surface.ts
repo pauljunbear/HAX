@@ -1,4 +1,5 @@
 import { renderFullFrame } from '@/lib/export/fullFrame';
+import { exportRecipeToSvg } from '@/lib/export/svgExport';
 import { renderStackInto } from '@/lib/effects/renderStack';
 import { PrefixRenderCache, mixLayerStrength } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
@@ -136,6 +137,30 @@ export async function exportFrame(
 ) {
   const blob = await encodePhoto(image, recipe, format);
   download(blob, name + '.' + (format === 'jpeg' ? 'jpg' : format));
+}
+
+export async function exportSvgFrame(image: HTMLImageElement, recipe: Recipe, name: string) {
+  // Rasterize at a crisp vector-sampling edge (up to 1600px) so SVG paths stay
+  // responsive and lightweight for Figma, Illustrator, and AxiDraw plotters.
+  const source = raster(image, 1600);
+  // Render all layers strictly BEFORE the active vector layer so tones/grades feed the plotter!
+  const activeIdx = [...recipe.layers]
+    .reverse()
+    .findIndex(
+      l =>
+        l.visible !== false &&
+        (l.opacity ?? 1) > 0 &&
+        ['plotterFlow', 'stippleField', 'kineticType', 'threadLoom'].includes(l.effectId)
+    );
+  const idx = activeIdx === -1 ? -1 : recipe.layers.length - 1 - activeIdx;
+  if (idx > 0) {
+    const preLayers = recipe.layers.slice(0, idx);
+    await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
+  }
+  const svg = exportRecipeToSvg(source, recipe.layers);
+  if (!svg)
+    throw new Error('Add Plotter Flow, Stipple Field, Kinetic Type, or Thread Loom to export SVG.');
+  download(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');
 }
 
 export async function encodePhoto(

@@ -2,6 +2,7 @@ import { blurPlane } from '../performance/OptimizedBlur';
 import { clamp01, clampByteRound, finite, mulberry32 } from './color-space';
 import { blueNoiseAt } from './dithering';
 import { smoothstep } from './glow';
+import { getImageAtlas } from './structureTensor';
 import type { EffectConfig, KonvaFilterFunction, KonvaImageData } from './types';
 
 type RGB = readonly [number, number, number];
@@ -154,12 +155,23 @@ export function createEngraving(settings: Record<string, number>): KonvaFilterFu
     const edge = Math.max(width, height);
     const pitch = Math.max(1.5, edge / density);
     const guide = mode === 1 ? buildElevation(image, Math.max(1, pitch / 2.5)) : null;
+    // Compute smoothed structure-tensor contour tangent & low-pass luma once before mutating pixels.
+    const atlas = mode === 1 || mode === 2 ? getImageAtlas(image) : null;
+    const tensor = atlas ? atlas.tensor : null;
+    const smoothLuma = atlas ? atlas.getBlurredLuma(Math.max(2, Math.round(pitch * 0.7))) : null;
     const aa = Math.min(0.45, 1.15 / pitch);
     const grainScale = 1000 / Math.max(1, edge);
+    const invPitch = 1 / pitch;
+    const invPitch118 = 1 / (pitch * 1.18);
+    const invPitch105 = 1 / (pitch * 1.05);
+    const invPitch095 = 1 / (pitch * 0.95);
 
     for (let y = 0; y < height; y++) {
+      const yHalf = y + 0.5;
+      const rowOffset = y * width;
       for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
+        const p = rowOffset + x;
+        const i = p * 4;
         if (!data[i + 3]) continue;
 
         const rawTone = clamp01((luma01(data, i) - 0.5) * contrast + 0.5);
@@ -176,45 +188,70 @@ export function createEngraving(settings: Record<string, number>): KonvaFilterFu
           const bn = blueNoiseAt(x / step, y / step);
           const shaped = Math.pow(clamp01(darkness + rag * 0.5), 0.92);
           inkCoverage = smoothstep(bn - 0.08, bn + 0.08, shaped);
-        } else if (mode === 1) {
-          // Currency wave engraving: flow-bent parallel cuts + cross-cut in deep shadows.
-          const relief = guide!(x, y);
-          const u = ((x + 0.5) * c1 + (y + 0.5) * s1) / pitch;
-          const v = ((y + 0.5) * c1 - (x + 0.5) * s1) / pitch;
-          const wave = Math.sin(u * 0.34) * 0.16 + relief * 1.65 + rag * 0.18;
-          const lineDist = Math.abs(v + wave - Math.round(v + wave)) * 2;
-          const strokeWidth = clamp01(darkness * 1.18 + rag * 0.22);
-          let primary = 1 - smoothstep(strokeWidth - aa, strokeWidth + aa, lineDist);
-
-          if (darkness > 0.56) {
-            const v2 = ((y + 0.5) * c2 - (x + 0.5) * s2) / (pitch * 1.18);
-            const dist2 = Math.abs(v2 - Math.round(v2)) * 2;
-            const crossWidth = clamp01((darkness - 0.56) * 2.1);
-            const secondary = 1 - smoothstep(crossWidth - aa, crossWidth + aa, dist2);
-            primary = Math.max(primary, secondary * 0.92);
-          }
-          inkCoverage = primary;
         } else {
-          // 3-pass copperplate crosshatch etching.
-          const jitter = rag * 0.24;
-          const v1 = ((y + 0.5) * c1 - (x + 0.5) * s1) / pitch + jitter;
-          const d1 = Math.abs(v1 - Math.round(v1)) * 2;
-          const w1 = clamp01((darkness - 0.08) * 1.25);
-          let hatch = 1 - smoothstep(w1 - aa, w1 + aa, d1);
+          // Fixed burin-angle base coordinates + bounded smooth contour phase warp.
+          // Avoids origin-centered (y*bx - x*by)/pitch phase explosion (dv/dtheta = u)
+          // and uses hemisphere-invariant tangent projection to eliminate sign-flip seams.
+          const xHalf = x + 0.5;
+          let disp = 0;
+          if (tensor && smoothLuma) {
+            const tOff = p * 4;
+            const tx = tensor[tOff];
+            const ty = tensor[tOff + 1];
+            const coh = tensor[tOff + 2];
+            // (tx*c1 + ty*s1)*(ty*c1 - tx*s1) == 0.5*sin(2*(theta_t - theta_1)):
+            // invariant under (tx, ty) -> (-tx, -ty), strictly bounded in [-0.5, 0.5].
+            const tAlong = tx * c1 + ty * s1;
+            const tAcross = ty * c1 - tx * s1;
+            const tangentBias = tAlong * tAcross * coh * 0.45;
+            const lumaWarp = (smoothLuma[p] - 0.5) * 1.1;
+            disp = lumaWarp + tangentBias;
+            if (disp < -1.1) disp = -1.1;
+            else if (disp > 1.1) disp = 1.1;
+          }
 
-          if (darkness > 0.36) {
-            const v2 = ((y + 0.5) * c2 - (x + 0.5) * s2) / (pitch * 1.05) - jitter;
-            const d2 = Math.abs(v2 - Math.round(v2)) * 2;
-            const w2 = clamp01((darkness - 0.36) * 1.45);
-            hatch = Math.max(hatch, 1 - smoothstep(w2 - aa, w2 + aa, d2));
+          if (mode === 1) {
+            // Currency wave engraving: smooth relief + bounded contour warp + shadow cross-cut.
+            const relief = guide!(x, y);
+            const u = (xHalf * c1 + yHalf * s1) * invPitch;
+            const vBase = (yHalf * c1 - xHalf * s1) * invPitch;
+            const wave =
+              Math.sin(u * 0.34) * 0.16 + (relief - 0.5) * 0.95 + disp * 0.65 + rag * 0.18;
+            const clampedWave = wave < -1.1 ? -1.1 : wave > 1.1 ? 1.1 : wave;
+            const lineDist = Math.abs(vBase + clampedWave - Math.round(vBase + clampedWave)) * 2;
+            const strokeWidth = clamp01(darkness * 1.18 + rag * 0.22);
+            let primary = 1 - smoothstep(strokeWidth - aa, strokeWidth + aa, lineDist);
+
+            if (darkness > 0.56) {
+              const v2 = (yHalf * c2 - xHalf * s2) * invPitch118 + disp * 0.35;
+              const dist2 = Math.abs(v2 - Math.round(v2)) * 2;
+              const crossWidth = clamp01((darkness - 0.56) * 2.1);
+              const secondary = 1 - smoothstep(crossWidth - aa, crossWidth + aa, dist2);
+              primary = Math.max(primary, secondary * 0.92);
+            }
+            inkCoverage = primary;
+          } else {
+            // 3-pass contour-warped copperplate crosshatch etching (uniform from origin to far corner).
+            const jitter = rag * 0.24;
+            const v1 = (yHalf * c1 - xHalf * s1) * invPitch + disp + jitter;
+            const d1 = Math.abs(v1 - Math.round(v1)) * 2;
+            const w1 = clamp01((darkness - 0.08) * 1.25);
+            let hatch = 1 - smoothstep(w1 - aa, w1 + aa, d1);
+
+            if (darkness > 0.36) {
+              const v2 = (yHalf * c2 - xHalf * s2) * invPitch105 - disp * 0.65 - jitter;
+              const d2 = Math.abs(v2 - Math.round(v2)) * 2;
+              const w2 = clamp01((darkness - 0.36) * 1.45);
+              hatch = Math.max(hatch, 1 - smoothstep(w2 - aa, w2 + aa, d2));
+            }
+            if (darkness > 0.66) {
+              const v3 = (yHalf * c3 - xHalf * s3) * invPitch095 + disp * 0.45 + jitter;
+              const d3 = Math.abs(v3 - Math.round(v3)) * 2;
+              const w3 = clamp01((darkness - 0.66) * 2.1);
+              hatch = Math.max(hatch, 1 - smoothstep(w3 - aa, w3 + aa, d3));
+            }
+            inkCoverage = hatch;
           }
-          if (darkness > 0.66) {
-            const v3 = ((y + 0.5) * c3 - (x + 0.5) * s3) / (pitch * 0.95) + jitter;
-            const d3 = Math.abs(v3 - Math.round(v3)) * 2;
-            const w3 = clamp01((darkness - 0.66) * 2.1);
-            hatch = Math.max(hatch, 1 - smoothstep(w3 - aa, w3 + aa, d3));
-          }
-          inkCoverage = hatch;
         }
 
         const paperShade = 1 - rag * 0.16;

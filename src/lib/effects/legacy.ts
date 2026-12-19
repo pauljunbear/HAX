@@ -61,6 +61,9 @@ export const hiddenLegacyEffects = new Set([
   'blueNoiseDithering',
   'retroDithering',
   'retroPalette',
+  // Pruned redundant clutter (still callable by recipe ID)
+  'thermalPalette',
+  'fractalNoise',
 ]);
 
 // ============================================================================

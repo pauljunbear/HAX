@@ -49,7 +49,23 @@ const featured = [
   'unifiedWarp',
 ].map(id => effects.find(item => item.id === id)!);
 
-const graphicSpotlight = ['risoPrint', 'engraving', 'asciiArt', 'pixelCascade', 'overprint']
+const graphicSpotlight = [
+  'refractiveGlass',
+  'turingPrint',
+  'plotterFlow',
+  'stippleField',
+  'blindDeboss',
+  'thinFilm',
+  'kineticType',
+  'dctSculptor',
+  'altDarkroom',
+  'threadLoom',
+  'risoPrint',
+  'engraving',
+  'asciiArt',
+  'pixelCascade',
+  'overprint',
+]
   .map(id => effects.find(item => item.id === id))
   .filter((item): item is Choice => !!item);
 

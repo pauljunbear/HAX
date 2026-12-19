@@ -1,4 +1,5 @@
-import { clampByteRound, finite, mulberry32 } from './color-space';
+import { clampByteRound, finite, mulberry32, SRGB_TO_LINEAR } from './color-space';
+import { fingerprintImage } from './structureTensor';
 import type { EffectConfig, KonvaFilterFunction } from './types';
 
 type RGB = readonly [number, number, number];
@@ -405,10 +406,6 @@ function gradientNoise(x: number, y: number, scale: number): number {
   return (52.9829189 * ((fx + fy) % 1)) % 1;
 }
 
-function clampErr(v: number): number {
-  return v < -255 ? -255 : v > 255 ? 255 : v;
-}
-
 function nearestEuclidean(r: number, g: number, b: number, palette: RGB[]): RGB {
   let minDist = Infinity;
   let nearest = palette[0];
@@ -572,6 +569,63 @@ export function extractAdaptivePalette(data: Uint8ClampedArray, count: number): 
     .sort((a, b) => lumaOf(a[0], a[1], a[2]) - lumaOf(b[0], b[1], b[2]));
 }
 
+const ADAPTIVE_PALETTE_CACHE = new Map<string, RGB[]>();
+const MAX_ADAPTIVE_PALETTE_ENTRIES = 8;
+
+function getCachedAdaptivePalette(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  count: number
+): RGB[] {
+  const key = `${fingerprintImage({ data, width, height })}:${count}`;
+  const hit = ADAPTIVE_PALETTE_CACHE.get(key);
+  if (hit) {
+    ADAPTIVE_PALETTE_CACHE.delete(key);
+    ADAPTIVE_PALETTE_CACHE.set(key, hit);
+    return hit;
+  }
+  const palette = extractAdaptivePalette(data, count);
+  ADAPTIVE_PALETTE_CACHE.set(key, palette);
+  if (ADAPTIVE_PALETTE_CACHE.size > MAX_ADAPTIVE_PALETTE_ENTRIES) {
+    const oldest = ADAPTIVE_PALETTE_CACHE.keys().next().value;
+    if (oldest !== undefined) ADAPTIVE_PALETTE_CACHE.delete(oldest);
+  }
+  return palette;
+}
+
+/** Clear cached adaptive palettes (useful for tests or memory pressure). */
+export function clearAdaptivePaletteCache(): void {
+  ADAPTIVE_PALETTE_CACHE.clear();
+}
+
+function clampLinearErr(v: number): number {
+  return v < -1 ? -1 : v > 1 ? 1 : v;
+}
+
+function nearestLinearIdx(
+  r: number,
+  g: number,
+  b: number,
+  paletteLin: ReadonlyArray<readonly [number, number, number]>,
+  weighted: boolean
+): number {
+  let minDist = Infinity;
+  let best = 0;
+  for (let i = 0; i < paletteLin.length; i++) {
+    const c = paletteLin[i];
+    const dr = r - c[0];
+    const dg = g - c[1];
+    const db = b - c[2];
+    const dist = weighted ? 2 * dr * dr + 4 * dg * dg + 3 * db * db : dr * dr + dg * dg + db * db;
+    if (dist < minDist) {
+      minDist = dist;
+      best = i;
+    }
+  }
+  return best;
+}
+
 function runErrorDiffusion(
   data: Uint8ClampedArray,
   width: number,
@@ -585,7 +639,11 @@ function runErrorDiffusion(
   const stride = width * 3;
   const rows = 1 + Math.max(...taps.map(t => t[1]));
   const buf = new Float32Array(stride * rows);
-  const nearest = perceptual ? nearestPerceptual : nearestEuclidean;
+  const paletteLin = palette.map((c): readonly [number, number, number] => [
+    SRGB_TO_LINEAR[c[0]],
+    SRGB_TO_LINEAR[c[1]],
+    SRGB_TO_LINEAR[c[2]],
+  ]);
 
   for (let y = 0; y < height; y++) {
     const first = y === 0 ? 0 : y + rows - 1;
@@ -593,9 +651,9 @@ function runErrorDiffusion(
       let i = row * width * 4;
       let j = (row % rows) * stride;
       for (let x = 0; x < width; x++, i += 4, j += 3) {
-        buf[j] = data[i];
-        buf[j + 1] = data[i + 1];
-        buf[j + 2] = data[i + 2];
+        buf[j] = SRGB_TO_LINEAR[data[i]];
+        buf[j + 1] = SRGB_TO_LINEAR[data[i + 1]];
+        buf[j + 2] = SRGB_TO_LINEAR[data[i + 2]];
       }
     }
     const rev = serpentine && (y & 1) === 1;
@@ -610,13 +668,15 @@ function runErrorDiffusion(
       const r = buf[p],
         g = buf[p + 1],
         b = buf[p + 2];
-      const match = nearest(r, g, b, palette);
+      const matchIdx = nearestLinearIdx(r, g, b, paletteLin, perceptual);
+      const match = palette[matchIdx];
+      const matchLin = paletteLin[matchIdx];
       data[i] = match[0];
       data[i + 1] = match[1];
       data[i + 2] = match[2];
-      const er = clampErr(r - match[0]);
-      const eg = clampErr(g - match[1]);
-      const eb = clampErr(b - match[2]);
+      const er = clampLinearErr(r - matchLin[0]);
+      const eg = clampLinearErr(g - matchLin[1]);
+      const eb = clampLinearErr(b - matchLin[2]);
       for (let t = 0; t < taps.length; t++) {
         const nx = x + (rev ? -taps[t][0] : taps[t][0]);
         const ny = y + taps[t][1];
@@ -639,14 +699,16 @@ function ditherPlane(
   paletteId: number,
   bias: number,
   patternScale: number,
-  contrast: number
+  contrast: number,
+  precomputedPalette?: RGB[]
 ) {
   const palette: RGB[] =
-    paletteId === 6
-      ? extractAdaptivePalette(data, 4)
+    precomputedPalette ??
+    (paletteId === 6
+      ? getCachedAdaptivePalette(data, width, height, 4)
       : paletteId === 7
-        ? extractAdaptivePalette(data, 8)
-        : (DITHER_FIXED_PALETTES[paletteId] ?? MACINTOSH);
+        ? getCachedAdaptivePalette(data, width, height, 8)
+        : (DITHER_FIXED_PALETTES[paletteId] ?? MACINTOSH));
 
   const mono = palette === MACINTOSH;
   for (let i = 0; i < data.length; i += 4) {
@@ -707,8 +769,27 @@ export function createAdvancedDithering(settings: Record<string, number>): Konva
   const contrast = Math.max(0, Math.min(2, finite(settings.contrast, 1)));
 
   return ({ data, width, height }) => {
+    // Cache adaptive palette extraction against the untouched source image so
+    // tweaking pixelSize, algorithm, contrast, or threshold never recomputes k-means.
+    const adaptivePalette =
+      paletteId === 6
+        ? getCachedAdaptivePalette(data, width, height, 4)
+        : paletteId === 7
+          ? getCachedAdaptivePalette(data, width, height, 8)
+          : undefined;
+
     if (pixelSize <= 1) {
-      ditherPlane(data, width, height, algorithm, paletteId, bias, patternScale, contrast);
+      ditherPlane(
+        data,
+        width,
+        height,
+        algorithm,
+        paletteId,
+        bias,
+        patternScale,
+        contrast,
+        adaptivePalette
+      );
       return;
     }
 
@@ -746,7 +827,7 @@ export function createAdvancedDithering(settings: Record<string, number>): Konva
       }
     }
 
-    ditherPlane(small, dw, dh, algorithm, paletteId, bias, patternScale, contrast);
+    ditherPlane(small, dw, dh, algorithm, paletteId, bias, patternScale, contrast, adaptivePalette);
 
     for (let y = 0; y < height; y++) {
       const by = Math.min(dh - 1, Math.floor(y / pixelSize));

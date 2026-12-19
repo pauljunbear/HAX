@@ -1,7 +1,20 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, Eye, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
+import { buildSpecs } from '@/lib/effects/renderStack';
+import { applyLayer } from '@/lib/performance/LayerPipeline';
+import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
+import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
 import { blend, draw, raster, Session } from './surface';
 import type { Recipe } from '@/lib/recipe';
+
+function gpuPreferenceEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem('hax:gpu') !== '0';
+  } catch {
+    return true;
+  }
+}
 
 type Result = { data: Uint8ClampedArray; recomputed: number; path: string };
 type Request = { key: string; layers: Recipe['layers'] };
@@ -53,19 +66,27 @@ export default function Stage({
   const [status, setStatus] = useState('Loading photo');
   const [summary, setSummary] = useState('');
   const { fullSize, setFullSize, canProof, edge } = resolution;
+  const hasMask = useMemo(
+    () => recipe.layers.some(l => l.visible && Boolean(l.mask)),
+    [recipe.layers]
+  );
+  const [gpuFailed, setGpuFailed] = useState(false);
+  const useGpu = !gpuFailed && !hasMask && gpuPreferenceEnabled();
   // A newly selected stack is pending even before the next animation frame.
   const [settled, setSettled] = useState('');
-  const direct = !!quiet && edge <= 1440 && localStrength(recipe.layers);
+  const direct = !useGpu && !!quiet && edge <= 1440 && localStrength(recipe.layers);
   const strength = direct ? recipe.layers[0].opacity : 1;
   const key = useMemo(
     () =>
       JSON.stringify([
         edge,
+        useGpu ? 'gpu' : '2d',
+        useGpu ? recipe.mix : 1,
         recipe.layers
           .filter(l => l.visible)
           .map(l => [l.effectId, l.settings, direct ? 1 : l.opacity, l.blend, l.tone, l.mask]),
       ]),
-    [edge, recipe.layers, direct]
+    [edge, useGpu, recipe.mix, recipe.layers, direct]
   );
   const busy = settled !== key;
   const [split, setSplit] = useState(false);
@@ -74,19 +95,48 @@ export default function Stage({
   const [frame, setFrame] = useState<{ source: ImageData; result: Result; key: string } | null>(
     null
   );
-  const enqueue = useRef<((req: Request) => void) | null>(null);
+  const sourceFrameRef = useRef<ImageData | null>(null);
+  const draggingRange = useRef(false);
+  useEffect(() => {
+    const down = (e: PointerEvent) => {
+      if (e.target instanceof HTMLInputElement && e.target.type === 'range') {
+        draggingRange.current = true;
+      }
+    };
+    const up = () => {
+      draggingRange.current = false;
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, []);
+  const enqueue = useRef<((req: Request & { mix: number }) => void) | null>(null);
   useEffect(() => {
     if (!image) return;
-    let session: Session;
+    const photo = image;
+    let session: Session | null = null;
+    let gpu: GpuStage | null = null;
+    let gpuCanvas: HTMLCanvasElement | null = null;
+    let onContextLost: ((e: Event) => void) | null = null;
     let alive = true;
-    let pending: Request | undefined;
+    let pending: (Request & { mix: number }) | undefined;
     let running = false;
     let last = '';
     let inFlight = '';
+    let source: ImageData;
+    let proxySource: ImageData | null = null;
+    let proxySession: Session | null = null;
+    const cpuFallbackCache = new Map<string, Awaited<ReturnType<typeof buildSpecs>>[number]>();
+    let settleTimer: number | null = null;
+
     try {
-      const source = raster(image, edge);
-      session = new Session(source);
-      if (canvas.current) draw(canvas.current, source);
+      source = raster(photo, edge);
+      sourceFrameRef.current = source;
     } catch {
       onError(
         edge > 1440
@@ -95,6 +145,66 @@ export default function Stage({
       );
       return;
     }
+
+    if (useGpu && canvas.current) {
+      gpuCanvas = document.createElement('canvas');
+      gpuCanvas.width = source.width;
+      gpuCanvas.height = source.height;
+      onContextLost = (e: Event) => {
+        e.preventDefault();
+        if (alive) setGpuFailed(true);
+      };
+      gpuCanvas.addEventListener('webglcontextlost', onContextLost, false);
+      const candidate = new GpuStage(gpuCanvas);
+      if (candidate.isSupported() && candidate.setSource(source)) {
+        gpu = candidate;
+        if (canvas.current) draw(canvas.current, source);
+      } else {
+        gpuCanvas.removeEventListener('webglcontextlost', onContextLost, false);
+        onContextLost = null;
+        candidate.dispose();
+        gpuCanvas.width = 0;
+        gpuCanvas = null;
+        queueMicrotask(() => {
+          if (alive) setGpuFailed(true);
+        });
+        return;
+      }
+    } else {
+      session = new Session(source);
+      if (canvas.current) draw(canvas.current, source);
+    }
+
+    const runCpuFallback = async (
+      img: { width: number; height: number; data: Uint8ClampedArray },
+      layer: GpuLayerSpec
+    ) => {
+      const cacheKey = `${layer.effectId}:${JSON.stringify(layer.settings)}`;
+      let spec = cpuFallbackCache.get(cacheKey);
+      if (!spec) {
+        const specs = await buildSpecs([{ effectId: layer.effectId, settings: layer.settings }]);
+        spec = specs[0];
+        if (spec) {
+          cpuFallbackCache.set(cacheKey, spec);
+          if (cpuFallbackCache.size > 24) {
+            const oldest = cpuFallbackCache.keys().next().value;
+            if (oldest !== undefined) cpuFallbackCache.delete(oldest);
+          }
+        }
+      }
+      // Route through applyLayer (with opacity=1, unblended — GpuStage composites)
+      // so Konva `this`-bound filters (`blur`, `pixelate`) receive filterThis(spec.params)!
+      if (spec) {
+        applyLayer(img, {
+          ...spec,
+          opacity: 1,
+          blend: undefined,
+          tone: undefined,
+          mask: undefined,
+        });
+      }
+    };
+
     // Coalesce drag events to one in-flight render and the latest requested stack.
     async function run() {
       running = true;
@@ -104,7 +214,93 @@ export default function Stage({
           const current = pending;
           inFlight = attempted = current.key;
           pending = undefined;
+
+          if (gpu) {
+            const gpuLayers: GpuLayerSpec[] = current.layers.map((l, idx) => ({
+              sig: `l${idx}`,
+              effectId: l.effectId,
+              settings: (l.settings || {}) as Record<string, number>,
+              visible: l.visible,
+              opacity: l.opacity,
+              blend: l.blend,
+              tone: l.tone,
+            }));
+            const start = performance.now();
+            const res = await gpu.renderStack(gpuLayers, {
+              mix: current.mix,
+              cpuFallback: runCpuFallback,
+            });
+            if (!alive) break;
+            if (!res) {
+              setGpuFailed(true);
+              return;
+            }
+            if (pending) continue;
+            // Zero-readback GPU-to-GPU surface blit onto the visible 2D canvas so
+            // browser Save/Copy Image and 2D pixel probes work seamlessly with WebGL2.
+            if (canvas.current && gpuCanvas) {
+              if (canvas.current.width !== gpuCanvas.width) canvas.current.width = gpuCanvas.width;
+              if (canvas.current.height !== gpuCanvas.height)
+                canvas.current.height = gpuCanvas.height;
+              const ctx2d = canvas.current.getContext('2d');
+              if (ctx2d) {
+                ctx2d.clearRect(0, 0, canvas.current.width, canvas.current.height);
+                ctx2d.drawImage(gpuCanvas, 0, 0);
+              }
+            }
+            last = current.key;
+            setSettled(current.key);
+            const timing = Math.max(0.1, Math.round((performance.now() - start) * 10) / 10);
+            const n = res.gpuLayers + res.cpuLayers;
+            const label =
+              res.cpuLayers > 0 && res.gpuLayers > 0
+                ? 'GPU + CPU'
+                : res.cpuLayers > 0
+                  ? 'Hybrid CPU'
+                  : 'GPU';
+            setSummary(
+              res.path === 'gpu-blit' && n === 0 && res.cachedHits === 0
+                ? 'Original'
+                : n === 0
+                  ? `Cached GPU (${timing} ms)`
+                  : `${n} ${n === 1 ? 'layer' : 'layers'} on ${label} in ${timing} ms`
+            );
+            setStatus(
+              res.path === 'gpu-blit' && n === 0 && res.cachedHits === 0
+                ? 'Original'
+                : `${label} / ${timing} ms / ${n} recalculated`
+            );
+            continue;
+          }
+
+          if (!session) continue;
+          const active = current.layers.filter(l => l.visible && l.opacity > 0);
+          const needsProxy =
+            draggingRange.current &&
+            edge > 720 &&
+            active.some(
+              l => !isGpuShaderEffect(l.effectId, (l.settings || {}) as Record<string, number>)
+            );
+
           const start = performance.now();
+          if (needsProxy) {
+            if (!proxySource) {
+              proxySource = raster(photo, 720);
+              proxySession = new Session(proxySource);
+            }
+            const proxyResult = await proxySession!.render(current.layers);
+            if (!alive || pending) continue;
+            setFrame({ source: proxySource, result: proxyResult, key: current.key });
+            if (settleTimer !== null) window.clearTimeout(settleTimer);
+            settleTimer = window.setTimeout(() => {
+              if (alive && !draggingRange.current) {
+                pending = current;
+                if (!running) void run();
+              }
+            }, 60);
+            continue;
+          }
+
           const result = await session.render(current.layers);
           if (!alive || pending) continue;
           last = current.key;
@@ -150,23 +346,33 @@ export default function Stage({
     return () => {
       alive = false;
       enqueue.current = null;
-      session.close();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      if (gpuCanvas && onContextLost) {
+        gpuCanvas.removeEventListener('webglcontextlost', onContextLost, false);
+      }
+      gpu?.dispose();
+      if (gpuCanvas) gpuCanvas.width = 0;
+      session?.close();
+      proxySession?.close();
     };
-  }, [image, onError, edge]);
+  }, [image, onError, edge, useGpu]);
   useEffect(() => {
     if (!image) return;
     const layers = direct ? [{ ...recipe.layers[0], opacity: 1 }] : recipe.layers;
-    const id = requestAnimationFrame(() => enqueue.current?.({ key, layers }));
+    const id = requestAnimationFrame(() => enqueue.current?.({ key, layers, mix: recipe.mix }));
     return () => cancelAnimationFrame(id);
-  }, [image, recipe.layers, key, direct]);
+  }, [image, recipe.layers, recipe.mix, key, direct]);
   useLayoutEffect(() => {
-    if (canvas.current && frame && frame.key === key)
+    if (!useGpu && canvas.current && frame && frame.key === key)
       draw(canvas.current, blend(frame.source, frame.result.data, recipe.mix, strength));
-  }, [frame, recipe.mix, strength, key]);
+  }, [useGpu, frame, recipe.mix, strength, key]);
 
   useEffect(() => {
-    if (before.current && frame) draw(before.current, frame.source);
-  }, [frame?.source, held, split]);
+    // Always read sourceFrameRef.current first so switching photos or 2D<->GPU
+    // never paints a stale previous-photo frame onto the Split/Hold overlay.
+    const src = sourceFrameRef.current ?? frame?.source;
+    if (before.current && src) draw(before.current, src);
+  }, [frame?.source, held, split, image, edge]);
   const aspect = image ? image.naturalWidth / image.naturalHeight : 1;
   return (
     <section className="hx-stage" aria-label="Photo">

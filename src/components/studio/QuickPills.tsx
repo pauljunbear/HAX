@@ -3,6 +3,14 @@ import { effectsConfig } from '@/lib/effects';
 import { DITHER_FIXED_PALETTES } from '@/lib/effects/dithering';
 import { ENGRAVING_PALETTES } from '@/lib/effects/engraving';
 import { RISO_PALETTES } from '@/lib/effects/risograph';
+import { TURING_PALETTES } from '@/lib/effects/turingPrint';
+import { PLOTTER_PALETTES } from '@/lib/effects/plotterFlow';
+import { STIPPLE_PALETTES } from '@/lib/effects/stippleField';
+import { KINETIC_PALETTES } from '@/lib/effects/kineticType';
+import { THREAD_PALETTES } from '@/lib/effects/threadLoom';
+import { THIN_FILM_SWATCHES } from '@/lib/effects/thinFilm';
+import { BLIND_DEBOSS_SWATCHES } from '@/lib/effects/blindDeboss';
+import { ALT_DARKROOM_SWATCHES } from '@/lib/effects/altDarkroom';
 import { variantNames } from '@/lib/presets';
 import { type Edit, layerKey, replaceLayer } from './document';
 
@@ -64,6 +72,42 @@ function swatchFor(effectId: string, key: string, value: number): Swatch | undef
   }
   if (effectId === 'heatmap' && key === 'gradientType') {
     const colors = HEATMAP_SWATCHES[value];
+    return colors ? { colors } : undefined;
+  }
+  if (effectId === 'turingPrint' && key === 'palette') {
+    if (value === 5) return { adaptive: true };
+    const spec = TURING_PALETTES[value];
+    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+  }
+  if (effectId === 'plotterFlow' && key === 'palette') {
+    if (value === 4) return { adaptive: true };
+    const spec = PLOTTER_PALETTES[value];
+    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+  }
+  if (effectId === 'stippleField' && key === 'palette') {
+    if (value === 4) return { adaptive: true };
+    const spec = STIPPLE_PALETTES[value];
+    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+  }
+  if (effectId === 'kineticType' && key === 'palette') {
+    if (value === 4 || value === 5) return { adaptive: true };
+    const spec = KINETIC_PALETTES[value];
+    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+  }
+  if (effectId === 'threadLoom' && key === 'palette') {
+    const spec = THREAD_PALETTES[value];
+    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+  }
+  if (effectId === 'thinFilm' && key === 'mode') {
+    const colors = THIN_FILM_SWATCHES[value];
+    return colors ? { colors } : undefined;
+  }
+  if (effectId === 'blindDeboss' && key === 'material') {
+    const colors = BLIND_DEBOSS_SWATCHES[value];
+    return colors ? { colors } : undefined;
+  }
+  if (effectId === 'altDarkroom' && key === 'process') {
+    const colors = ALT_DARKROOM_SWATCHES[value];
     return colors ? { colors } : undefined;
   }
   return undefined;
