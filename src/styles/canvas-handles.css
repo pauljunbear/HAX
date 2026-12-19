@@ -8,6 +8,7 @@
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
+  contain: layout style;
 }
 
 .hx-handle-pivot {
@@ -63,7 +64,8 @@
   border: 0;
   border-radius: 50%;
   background: transparent;
-  transform: translate(-50%, -50%);
+  transform: translate3d(-50%, -50%, 0);
+  will-change: transform;
   pointer-events: auto;
   cursor: grab;
   touch-action: none;

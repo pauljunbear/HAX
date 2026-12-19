@@ -1,4 +1,4 @@
-import Konva from 'konva';
+import type Konva from 'konva';
 import type { Filter } from 'konva/lib/Node';
 
 /**
@@ -255,9 +255,11 @@ export const OrtonFilter = function (this: OrtonNode, imageData: ImageData) {
   }
 };
 
-// Register with Konva
+// Register with Konva if present on window without bundling the konva runtime.
 if (typeof window !== 'undefined' && 'Konva' in window) {
-  Object.assign(Konva.Filters, { Orton: OrtonFilter satisfies Filter });
+  const filters = (window as unknown as { Konva?: { Filters?: Record<string, Filter> } }).Konva
+    ?.Filters;
+  if (filters) Object.assign(filters, { Orton: OrtonFilter satisfies Filter });
 }
 
 export default OrtonFilter;

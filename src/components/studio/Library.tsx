@@ -13,6 +13,8 @@ import { effectsConfig } from '@/lib/effects';
 import { effectCategories, getAllEffects } from '@/lib/effects/categories';
 import { LOOKS } from '@/lib/looks/looks';
 import { parseLayer, type RecipeLayer, type Recipe } from '@/lib/recipe';
+import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
+import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
 import { labelFor } from './Controls';
 import { pairings, type Edit } from './document';
 import { blend, draw, raster, Session } from './surface';
@@ -58,12 +60,77 @@ export class Thumbnails {
   private queue = Promise.resolve();
   private cache = new Map<string, ImageData>();
   private session: Session;
+  private gpu?: GpuStage;
+  private gpuCanvas?: HTMLCanvasElement;
+  private onGpuContextLost?: (e: Event) => void;
+  private gpuInitAttempted = false;
+  private paintReady?: Promise<void>;
+  private paintTimer?: ReturnType<typeof setTimeout>;
+  private paintRafA?: number;
+  private paintRafB?: number;
   // Recipe snapshots are immutable. Do not serialize or retain every brush stroke per thumbnail.
   private bases = new WeakMap<Recipe, number>();
   private snapshot = 0;
   private stopped = false;
   constructor(image: HTMLImageElement | ImageData) {
     this.session = new Session(image instanceof ImageData ? image : raster(image, 216));
+  }
+  private waitForHeroPaint(): Promise<void> {
+    if (this.paintReady) return this.paintReady;
+    // Skip defer in non-WebGL2 environments (e.g. jsdom unit tests).
+    if (typeof window === 'undefined' || typeof WebGL2RenderingContext === 'undefined') {
+      this.paintReady = Promise.resolve();
+      return this.paintReady;
+    }
+    this.paintReady = new Promise<void>(resolve => {
+      this.paintRafA = requestAnimationFrame(() => {
+        this.paintRafA = undefined;
+        if (this.stopped) return resolve();
+        this.paintRafB = requestAnimationFrame(() => {
+          this.paintRafB = undefined;
+          if (this.stopped) return resolve();
+          this.paintTimer = setTimeout(() => {
+            this.paintTimer = undefined;
+            resolve();
+          }, 60);
+        });
+      });
+    });
+    return this.paintReady;
+  }
+  private ensureGpu(): GpuStage | null {
+    if (this.stopped) return null;
+    if (this.gpu) return this.gpu;
+    if (this.gpuInitAttempted) return null;
+    this.gpuInitAttempted = true;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+    try {
+      if (window.localStorage.getItem('hax:gpu') === '0') return null;
+    } catch {
+      // Ignore storage access errors in restricted contexts.
+    }
+    const canvas = document.createElement('canvas');
+    const stage = new GpuStage(canvas);
+    if (stage.isSupported() && stage.setSource(this.session.source)) {
+      const onLost = (e: Event) => {
+        e.preventDefault();
+        if (this.gpu !== stage) return;
+        canvas.removeEventListener('webglcontextlost', onLost, false);
+        stage.dispose();
+        this.gpu = undefined;
+        this.onGpuContextLost = undefined;
+        canvas.width = 0;
+        if (this.gpuCanvas === canvas) this.gpuCanvas = undefined;
+      };
+      canvas.addEventListener('webglcontextlost', onLost, false);
+      this.onGpuContextLost = onLost;
+      this.gpuCanvas = canvas;
+      this.gpu = stage;
+      return stage;
+    }
+    stage.dispose();
+    canvas.width = 0;
+    return null;
   }
   show(
     choice: Pick<Choice, 'mix' | 'id' | 'layers'>,
@@ -74,6 +141,8 @@ export class Thumbnails {
     let cancelled = false;
     this.queue = this.queue
       .then(async () => {
+        if (cancelled || this.stopped) return;
+        await this.waitForHeroPaint();
         if (cancelled || this.stopped) return;
         if (base && !this.bases.has(base)) this.bases.set(base, ++this.snapshot);
         const key = base
@@ -92,9 +161,39 @@ export class Thumbnails {
               layers[replaceAt] = { ...layers[replaceAt], effectId, settings };
             }
           }
-          const result = await this.session.render(layers);
-          if (this.stopped) return;
-          frame = blend(this.session.source, result.data, base?.mix ?? choice.mix ?? 1);
+          const active = layers.filter(l => l.visible && l.opacity > 0);
+          let renderedData: Uint8ClampedArray | undefined;
+          if (
+            active.length > 0 &&
+            !active.some(l => Boolean(l.mask)) &&
+            active.every(l => isGpuShaderEffect(l.effectId, l.settings))
+          ) {
+            const gpu = this.ensureGpu();
+            if (gpu) {
+              const gpuLayers: GpuLayerSpec[] = active.map((l, idx) => ({
+                sig: `t${idx}`,
+                effectId: l.effectId,
+                settings: (l.settings || {}) as Record<string, number>,
+                text: l.text,
+                visible: l.visible,
+                opacity: l.opacity,
+                blend: l.blend,
+                tone: l.tone,
+              }));
+              const res = await gpu.renderStack(gpuLayers, { mix: 1 });
+              if (this.stopped) return;
+              if (res) {
+                const raw = gpu.readPixels();
+                if (raw) renderedData = raw.data;
+              }
+            }
+          }
+          if (!renderedData) {
+            const result = await this.session.render(layers);
+            if (this.stopped) return;
+            renderedData = result.data;
+          }
+          frame = blend(this.session.source, renderedData, base?.mix ?? choice.mix ?? 1);
           if (this.cache.size >= 96) this.cache.delete(this.cache.keys().next().value!);
           this.cache.set(key, frame);
         }
@@ -109,7 +208,29 @@ export class Thumbnails {
   }
   close() {
     this.stopped = true;
+    if (this.paintRafA !== undefined) {
+      cancelAnimationFrame(this.paintRafA);
+      this.paintRafA = undefined;
+    }
+    if (this.paintRafB !== undefined) {
+      cancelAnimationFrame(this.paintRafB);
+      this.paintRafB = undefined;
+    }
+    if (this.paintTimer !== undefined) {
+      clearTimeout(this.paintTimer);
+      this.paintTimer = undefined;
+    }
     this.cache.clear();
+    if (this.gpuCanvas && this.onGpuContextLost) {
+      this.gpuCanvas.removeEventListener('webglcontextlost', this.onGpuContextLost, false);
+      this.onGpuContextLost = undefined;
+    }
+    this.gpu?.dispose();
+    this.gpu = undefined;
+    if (this.gpuCanvas) {
+      this.gpuCanvas.width = 0;
+      this.gpuCanvas = undefined;
+    }
     this.session.close();
   }
 }

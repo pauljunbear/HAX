@@ -1,17 +1,26 @@
 'use client';
 
+import { useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
-import dynamic from 'next/dynamic';
+import StudioApp from '@/components/studio/StudioApp';
 
-const StudioApp = dynamic(() => import('@/components/studio/StudioApp'), {
-  ssr: false,
-  loading: () => (
-    <div className="hx hx-start" role="status">
-      Opening imHAX…
-    </div>
-  ),
-});
+const emptySubscribe = () => () => {};
 
 export default function StudioPage() {
-  return <StudioApp startSimple={usePathname() !== '/studio'} />;
+  const pathname = usePathname();
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  );
+
+  if (!mounted) {
+    return (
+      <div className="hx hx-start" role="status">
+        Opening imHAX…
+      </div>
+    );
+  }
+
+  return <StudioApp startSimple={pathname !== '/studio'} />;
 }

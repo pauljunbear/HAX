@@ -11,14 +11,9 @@ import type {
   KonvaImageData,
   FilterParams,
 } from './effects/types';
-// Import the six filter kernels directly. The Konva entry point picks a Node
-// canvas or browser runtime, neither of which is available in a Web Worker.
-import { Blur } from 'konva/lib/filters/Blur.js';
-import { Contrast } from 'konva/lib/filters/Contrast.js';
-import { HSL } from 'konva/lib/filters/HSL.js';
-import { Invert } from 'konva/lib/filters/Invert.js';
-import { Pixelate } from 'konva/lib/filters/Pixelate.js';
-import { Sepia } from 'konva/lib/filters/Sepia.js';
+// Zero-dependency equivalents of the six basic pixel filters so Studio and the
+// render Web Worker never pull Konva's scene-graph runtime into client bundles.
+import { Blur, Contrast, HSL, Invert, Pixelate, Sepia } from './effects/basicFilters';
 import {
   makeExposureLUT,
   mulberry32,

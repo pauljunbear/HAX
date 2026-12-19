@@ -10,7 +10,9 @@ import {
   EyeOff,
   FolderHeart,
   FolderOpen,
+  Frame,
   Grid2X2,
+  Images,
   Layers,
   LayoutGrid,
   Lock,
@@ -23,10 +25,12 @@ import {
   Trash2,
   Undo2,
   Unlock,
+  Wand2,
   X,
 } from 'lucide-react';
 import { BLENDS, TONES, type BlendMode, type Tone } from '@/lib/effects/blend';
 import { hasSelection } from '@/lib/mask';
+import type { Subject } from '@/lib/subject';
 import { MOOD_IDS, MOODS } from '@/lib/randomizer/effectMeta';
 import { MAX_LAYERS, parseLayer } from '@/lib/recipe';
 import { labelFor } from './Controls';
@@ -34,9 +38,21 @@ import { moveLayer, pairings, removeLayer, replaceLayer, type Edit } from './doc
 import { EffectPicker } from './EffectPicker';
 import { effects, mixes, Tile, useThumbnails, type Choice } from './Library';
 import { CanvasHandles, CustomTextBar, supportsCustomText } from './CanvasHandles';
+import { QuietBrushOverlay, QuietMaskBar, type QuietBrushState } from './QuietMaskBar';
 import { QuickDial } from './QuickDial';
 import { QuickPills } from './QuickPills';
 import Stage, { type usePreviewSize } from './Stage';
+import { raster } from './surface';
+import {
+  warmBatchShoot,
+  warmBrushDialog,
+  warmContactSheet,
+  warmDirectionsWall,
+  warmMockupStage,
+  warmMyLooks,
+  warmQuickSubject,
+  warmReferenceMatch,
+} from './lazyDialogs';
 
 const featured = [
   'unifiedGlitch',
@@ -95,12 +111,16 @@ type Props = {
   held: boolean;
   setHeld: (held: boolean) => void;
   begin: () => void;
+  endDrag?: () => void;
   select: (index: number) => void;
   undo?: () => void;
   redo?: () => void;
   onRemix?: (mood?: string) => void;
   onMood?: (mood: string) => void;
   onDirections?: () => void;
+  onMatch?: () => void;
+  onBatch?: () => void;
+  onMockup?: () => void;
   open: () => void;
   studio: () => void;
   sheet: () => void;
@@ -224,12 +244,16 @@ export default function CanvasEditor({
   held,
   setHeld,
   begin,
+  endDrag,
   select,
   undo,
   redo,
   onRemix,
   onMood,
   onDirections,
+  onMatch,
+  onBatch,
+  onMockup,
   open,
   studio,
   sheet,
@@ -358,6 +382,62 @@ export default function CanvasEditor({
     focusChoice.current = null;
   });
   const hasLayer = !!current;
+  const [quietBrush, setQuietBrush] = useState<QuietBrushState>({
+    active: false,
+    tool: 'paint',
+    size: 'm',
+  });
+  const [extractingSubject, setExtractingSubject] = useState(false);
+  const subjectCache = useRef<{ src: string; subject: Subject } | null>(null);
+  const latestStateRef = useRef({ imageSrc: image?.src, edit });
+  useLayoutEffect(() => {
+    latestStateRef.current = { imageSrc: image?.src, edit };
+  });
+  const selectQuickSubject = async (inverted: boolean) => {
+    if (!current || !image) return;
+    const src = image.src;
+    const targetLayerIdx = edit.active;
+    if (subjectCache.current?.src === src) {
+      set(
+        replaceLayer(edit, targetLayerIdx, {
+          mask: {
+            inverted,
+            strokes: current.mask?.strokes ?? [],
+            subject: subjectCache.current.subject,
+          },
+        })
+      );
+      return;
+    }
+    setExtractingSubject(true);
+    try {
+      const { extractQuickSubject } = await import('@/lib/effects/quickSubject');
+      const sample = raster(image, 480);
+      const subject = extractQuickSubject(sample);
+      if (!subject) {
+        warn('Could not separate a clear subject. Try Brush mode to paint directly.');
+        return;
+      }
+      subjectCache.current = { src, subject };
+      const latest = latestStateRef.current;
+      if (latest.imageSrc !== src) return;
+      const latestLayer = latest.edit.recipe.layers[latest.edit.active];
+      if (!latestLayer) return;
+      set(
+        replaceLayer(latest.edit, latest.edit.active, {
+          mask: {
+            inverted,
+            strokes: latestLayer.mask?.strokes ?? [],
+            subject,
+          },
+        })
+      );
+    } catch {
+      warn('Subject split failed on this photo. Try Brush mode.');
+    } finally {
+      setExtractingSubject(false);
+    }
+  };
   const [taught, teach] = useState(false);
   useEffect(() => {
     if (taught || !hasLayer || !image) return;
@@ -407,6 +487,8 @@ export default function CanvasEditor({
             aria-label="Directions Wall"
             title="Explore 16 live directions of this photo"
             disabled={!image}
+            onPointerEnter={warmDirectionsWall}
+            onFocus={warmDirectionsWall}
             onClick={onDirections}
           >
             <Grid2X2 />
@@ -591,6 +673,8 @@ export default function CanvasEditor({
               {current && (
                 <button
                   disabled={!current.visible}
+                  onPointerEnter={warmBrushDialog}
+                  onFocus={warmBrushDialog}
                   onClick={() => run(() => mask(edit.active, stack.current!))}
                 >
                   <Brush />
@@ -621,9 +705,47 @@ export default function CanvasEditor({
                 )}
               </div>
               {onDirections && (
-                <button disabled={!image} onClick={() => run(onDirections)}>
+                <button
+                  disabled={!image}
+                  onPointerEnter={warmDirectionsWall}
+                  onFocus={warmDirectionsWall}
+                  onClick={() => run(onDirections)}
+                >
                   <Grid2X2 />
                   Directions wall (16-up)
+                </button>
+              )}
+              {onMatch && (
+                <button
+                  disabled={!image}
+                  onPointerEnter={warmReferenceMatch}
+                  onFocus={warmReferenceMatch}
+                  onClick={() => run(onMatch)}
+                >
+                  <Wand2 />
+                  Match reference photo
+                </button>
+              )}
+              {onBatch && (
+                <button
+                  disabled={!image}
+                  onPointerEnter={warmBatchShoot}
+                  onFocus={warmBatchShoot}
+                  onClick={() => run(onBatch)}
+                >
+                  <Images />
+                  GPU batch shoot &amp; zine
+                </button>
+              )}
+              {onMockup && (
+                <button
+                  disabled={!image}
+                  onPointerEnter={warmMockupStage}
+                  onFocus={warmMockupStage}
+                  onClick={() => run(onMockup)}
+                >
+                  <Frame />
+                  Ink kit &amp; physical mockup
                 </button>
               )}
               <button
@@ -639,11 +761,15 @@ export default function CanvasEditor({
                 <PanelsTopLeft />
                 Full studio
               </button>
-              <button onClick={() => run(looks)}>
+              <button onPointerEnter={warmMyLooks} onFocus={warmMyLooks} onClick={() => run(looks)}>
                 <FolderHeart />
                 My looks
               </button>
-              <button onClick={() => run(sheet)}>
+              <button
+                onPointerEnter={warmContactSheet}
+                onFocus={warmContactSheet}
+                onClick={() => run(sheet)}
+              >
                 <Grid2X2 />
                 Contact sheet
               </button>
@@ -673,19 +799,32 @@ export default function CanvasEditor({
         setHeld={setHeld}
         onError={warn}
       >
-        <PhotoGesture {...{ edit, set, begin, held, setHeld }} />
-        <CanvasHandles
-          layer={current}
-          onBeginDrag={begin}
-          onUpdateSettings={patch => {
-            if (!current) return;
-            set(
-              replaceLayer(edit, edit.active, {
-                settings: { ...current.settings, ...patch },
-              })
-            );
-          }}
-        />
+        {quietBrush.active && current && current.visible && !current.animation ? (
+          <QuietBrushOverlay
+            brush={quietBrush}
+            mask={current.mask}
+            otherLayers={layers.filter((_, idx) => idx !== edit.active)}
+            onBeginStroke={begin}
+            onEndStroke={endDrag}
+            onChangeMask={nextMask => set(replaceLayer(edit, edit.active, { mask: nextMask }))}
+          />
+        ) : (
+          <>
+            <PhotoGesture {...{ edit, set, begin, held, setHeld }} />
+            <CanvasHandles
+              layer={current}
+              onBeginDrag={begin}
+              onUpdateSettings={patch => {
+                if (!current) return;
+                set(
+                  replaceLayer(edit, edit.active, {
+                    settings: { ...current.settings, ...patch },
+                  })
+                );
+              }}
+            />
+          </>
+        )}
       </Stage>
       <div className="q-tools">
         {edit.recipe.mix === 0 ? (
@@ -740,6 +879,19 @@ export default function CanvasEditor({
         <div className="q-pills-slot">
           <QuickPills edit={edit} set={set} />
         </div>
+        {current && current.visible && !current.animation && image && (
+          <div onPointerEnter={warmQuickSubject} onFocus={warmQuickSubject}>
+            <QuietMaskBar
+              mask={current.mask}
+              brush={quietBrush}
+              extracting={extractingSubject}
+              onSelectWhole={() => set(replaceLayer(edit, edit.active, { mask: undefined }))}
+              onSelectSubject={inv => void selectQuickSubject(inv)}
+              onChangeBrush={setQuietBrush}
+              onChangeMask={nextMask => set(replaceLayer(edit, edit.active, { mask: nextMask }))}
+            />
+          </div>
+        )}
         <div className="q-deck">
           <button
             className="q-edge"

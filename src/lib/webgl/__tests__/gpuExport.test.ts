@@ -349,8 +349,8 @@ describe('GpuStage tiled export & batch thumbnail renderer', () => {
       { mix: 1 }
     );
     expect(singleOut).not.toBeNull();
-    // Only source(1) + atlas(4) + static fiber(1) + blueNoise(1) = 7 textures remain live (no prefix/raw cache!).
-    expect(mock.getLiveTextureCount()).toBe(7);
+    // Only source(1) remains live (no atlas, fiber, blueNoise, or prefix/raw cache!).
+    expect(mock.getLiveTextureCount()).toBe(1);
 
     stage.dispose();
     expect(mock.loseContext).toHaveBeenCalledTimes(1);

@@ -1,4 +1,4 @@
-import Konva from 'konva';
+import type Konva from 'konva';
 import type { Filter } from 'konva/lib/Node';
 
 /**
@@ -285,9 +285,11 @@ export const LightLeakPresets = {
   },
 };
 
-// Register with Konva
+// Register with Konva if present on window without bundling the konva runtime.
 if (typeof window !== 'undefined' && 'Konva' in window) {
-  Object.assign(Konva.Filters, { LightLeak: LightLeakFilter satisfies Filter });
+  const filters = (window as unknown as { Konva?: { Filters?: Record<string, Filter> } }).Konva
+    ?.Filters;
+  if (filters) Object.assign(filters, { LightLeak: LightLeakFilter satisfies Filter });
 }
 
 export default LightLeakFilter;

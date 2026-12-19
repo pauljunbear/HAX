@@ -1,11 +1,29 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Columns2, Eye, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
 import { buildSpecs } from '@/lib/effects/renderStack';
+import { rasterMask } from '@/lib/effects/maskRaster';
+import type { BrushMask } from '@/lib/mask';
 import { applyLayer } from '@/lib/performance/LayerPipeline';
 import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
 import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
 import { blend, draw, raster, Session } from './surface';
 import type { Recipe } from '@/lib/recipe';
+
+const maskIds = new WeakMap<BrushMask, number>();
+let nextMaskId = 1;
+function maskId(mask?: BrushMask): number {
+  if (!mask) return 0;
+  let id = maskIds.get(mask);
+  if (!id) {
+    id = nextMaskId++;
+    maskIds.set(mask, id);
+  }
+  return id;
+}
+
+function maskNeedsBeforePixels(mask: BrushMask): boolean {
+  return Boolean(mask.color || mask.luma || mask.strokes.some(s => Boolean(s.edge)));
+}
 
 function gpuPreferenceEnabled(): boolean {
   if (typeof window === 'undefined') return false;
@@ -66,22 +84,40 @@ export default function Stage({
   const [status, setStatus] = useState('Loading photo');
   const [summary, setSummary] = useState('');
   const { fullSize, setFullSize, canProof, edge } = resolution;
-  const hasMask = useMemo(
-    () => recipe.layers.some(l => l.visible && Boolean(l.mask)),
-    [recipe.layers]
-  );
+  const needsCpuMask = useMemo(() => {
+    let activeIdx = 0;
+    for (const l of recipe.layers) {
+      if (!l.visible || l.opacity <= 0) continue;
+      if (l.mask && activeIdx > 0 && maskNeedsBeforePixels(l.mask)) {
+        return true;
+      }
+      activeIdx++;
+    }
+    return false;
+  }, [recipe.layers]);
   const [gpuFailed, setGpuFailed] = useState(false);
-  const useGpu = !gpuFailed && !hasMask && gpuPreferenceEnabled();
+  const useGpu = !gpuFailed && !needsCpuMask && gpuPreferenceEnabled();
+  const stackUsesGpu = useMemo(
+    () =>
+      useGpu &&
+      recipe.layers.some(
+        l =>
+          l.visible &&
+          l.opacity > 0 &&
+          isGpuShaderEffect(l.effectId, (l.settings || {}) as Record<string, number>)
+      ),
+    [useGpu, recipe.layers]
+  );
   // A newly selected stack is pending even before the next animation frame.
   const [settled, setSettled] = useState('');
-  const direct = !useGpu && !!quiet && edge <= 1440 && localStrength(recipe.layers);
+  const direct = !stackUsesGpu && !!quiet && edge <= 1440 && localStrength(recipe.layers);
   const strength = direct ? recipe.layers[0].opacity : 1;
   const key = useMemo(
     () =>
       JSON.stringify([
         edge,
         useGpu ? 'gpu' : '2d',
-        useGpu ? recipe.mix : 1,
+        stackUsesGpu ? recipe.mix : 1,
         recipe.layers
           .filter(l => l.visible)
           .map(l => [
@@ -91,10 +127,10 @@ export default function Stage({
             direct ? 1 : l.opacity,
             l.blend,
             l.tone,
-            l.mask,
+            maskId(l.mask),
           ]),
       ]),
-    [edge, useGpu, recipe.mix, recipe.layers, direct]
+    [edge, useGpu, stackUsesGpu, recipe.mix, recipe.layers, direct]
   );
   const busy = settled !== key;
   const [split, setSplit] = useState(false);
@@ -140,6 +176,7 @@ export default function Stage({
     let proxySource: ImageData | null = null;
     let proxySession: Session | null = null;
     const cpuFallbackCache = new Map<string, Awaited<ReturnType<typeof buildSpecs>>[number]>();
+    const maskCache = new WeakMap<BrushMask, { key: string; bytes: Uint8ClampedArray }>();
     let settleTimer: number | null = null;
 
     try {
@@ -154,33 +191,9 @@ export default function Stage({
       return;
     }
 
-    if (useGpu && canvas.current) {
-      gpuCanvas = document.createElement('canvas');
-      gpuCanvas.width = source.width;
-      gpuCanvas.height = source.height;
-      onContextLost = (e: Event) => {
-        e.preventDefault();
-        if (alive) setGpuFailed(true);
-      };
-      gpuCanvas.addEventListener('webglcontextlost', onContextLost, false);
-      const candidate = new GpuStage(gpuCanvas);
-      if (candidate.isSupported() && candidate.setSource(source)) {
-        gpu = candidate;
-        if (canvas.current) draw(canvas.current, source);
-      } else {
-        gpuCanvas.removeEventListener('webglcontextlost', onContextLost, false);
-        onContextLost = null;
-        candidate.dispose();
-        gpuCanvas.width = 0;
-        gpuCanvas = null;
-        queueMicrotask(() => {
-          if (alive) setGpuFailed(true);
-        });
-        return;
-      }
-    } else {
+    if (canvas.current) draw(canvas.current, source);
+    if (!useGpu) {
       session = new Session(source);
-      if (canvas.current) draw(canvas.current, source);
     }
 
     const runCpuFallback = async (
@@ -225,17 +238,92 @@ export default function Stage({
           inFlight = attempted = current.key;
           pending = undefined;
 
+          // Defer WebGL2 context creation until a request actually has a GPU-accelerable layer.
+          const currentActive = current.layers.filter(l => l.visible && l.opacity > 0);
+          const hasGpuLayer = currentActive.some(l =>
+            isGpuShaderEffect(l.effectId, (l.settings || {}) as Record<string, number>)
+          );
+          if (!gpu && useGpu && hasGpuLayer && canvas.current) {
+            gpuCanvas = document.createElement('canvas');
+            gpuCanvas.width = source.width;
+            gpuCanvas.height = source.height;
+            onContextLost = (e: Event) => {
+              e.preventDefault();
+              if (alive) setGpuFailed(true);
+            };
+            gpuCanvas.addEventListener('webglcontextlost', onContextLost, false);
+            const candidate = new GpuStage(gpuCanvas);
+            if (candidate.isSupported() && candidate.setSource(source)) {
+              gpu = candidate;
+              session?.close();
+              session = null;
+              setFrame(prev => (prev === null ? prev : null));
+            } else {
+              gpuCanvas.removeEventListener('webglcontextlost', onContextLost, false);
+              onContextLost = null;
+              candidate.dispose();
+              gpuCanvas.width = 0;
+              gpuCanvas = null;
+              setGpuFailed(true);
+              return;
+            }
+          }
+
           if (gpu) {
-            const gpuLayers: GpuLayerSpec[] = current.layers.map((l, idx) => ({
-              sig: `l${idx}`,
-              effectId: l.effectId,
-              settings: (l.settings || {}) as Record<string, number>,
-              text: l.text,
-              visible: l.visible,
-              opacity: l.opacity,
-              blend: l.blend,
-              tone: l.tone,
-            }));
+            let activeIdx = 0;
+            const gpuLayers: GpuLayerSpec[] = [];
+            for (let idx = 0; idx < current.layers.length; idx++) {
+              const l = current.layers[idx];
+              if (!l.visible || l.opacity <= 0) {
+                gpuLayers.push({
+                  sig: `l${idx}`,
+                  effectId: l.effectId,
+                  settings: (l.settings || {}) as Record<string, number>,
+                  text: l.text,
+                  visible: l.visible,
+                  opacity: l.opacity,
+                  blend: l.blend,
+                  tone: l.tone,
+                });
+                continue;
+              }
+              let maskBytes: Uint8ClampedArray | undefined;
+              let mSig: string | undefined;
+              if (l.mask) {
+                const needsBefore = maskNeedsBeforePixels(l.mask);
+                if (needsBefore && activeIdx > 0) {
+                  setGpuFailed(true);
+                  return;
+                }
+                const cacheKey = `${source.width}x${source.height}:${needsBefore ? 'src' : 'ind'}`;
+                const cached = maskCache.get(l.mask);
+                if (cached && cached.key === cacheKey) {
+                  maskBytes = cached.bytes;
+                } else {
+                  maskBytes = rasterMask(
+                    l.mask,
+                    source.width,
+                    source.height,
+                    needsBefore ? source.data : undefined
+                  );
+                  maskCache.set(l.mask, { key: cacheKey, bytes: maskBytes });
+                }
+                mSig = `m:${maskId(l.mask)}:${cacheKey}`;
+              }
+              gpuLayers.push({
+                sig: `l${idx}`,
+                effectId: l.effectId,
+                settings: (l.settings || {}) as Record<string, number>,
+                text: l.text,
+                visible: l.visible,
+                opacity: l.opacity,
+                blend: l.blend,
+                tone: l.tone,
+                mask: maskBytes,
+                maskSig: mSig,
+              });
+              activeIdx++;
+            }
             const start = performance.now();
             const res = await gpu.renderStack(gpuLayers, {
               mix: current.mix,
@@ -261,6 +349,7 @@ export default function Stage({
             }
             last = current.key;
             setSettled(current.key);
+            setFrame(prev => (prev === null ? prev : null));
             const timing = Math.max(0.1, Math.round((performance.now() - start) * 10) / 10);
             const n = res.gpuLayers + res.cpuLayers;
             const label =
@@ -284,8 +373,55 @@ export default function Stage({
             continue;
           }
 
-          if (!session) continue;
-          const active = current.layers.filter(l => l.visible && l.opacity > 0);
+          // Cold solitary unmasked CPU-only first frame (e.g. landing Atkinson dithering):
+          // run directly on the already-parsed main-thread kernel (~11ms) instead of paying
+          // ~180ms to spawn a cold Web Worker and re-fetch/re-parse worker chunks.
+          if (
+            !session &&
+            currentActive.length === 1 &&
+            !currentActive[0].mask &&
+            !draggingRange.current &&
+            (!currentActive[0].blend || currentActive[0].blend === 'normal') &&
+            (!currentActive[0].tone || currentActive[0].tone === 'all') &&
+            (direct || currentActive[0].opacity >= 1)
+          ) {
+            const start = performance.now();
+            const only = currentActive[0];
+            const outData = source.data.slice();
+            const outFrame = { width: source.width, height: source.height, data: outData };
+            await runCpuFallback(outFrame, {
+              sig: 'fast0',
+              effectId: only.effectId,
+              settings: (only.settings || {}) as Record<string, number>,
+              text: only.text,
+              visible: only.visible,
+              opacity: only.opacity,
+              blend: only.blend,
+              tone: only.tone,
+            });
+            if (!alive || pending) continue;
+            const fastResult: Result = { data: outData, recomputed: 1, path: 'CPU' };
+            last = current.key;
+            setSettled(current.key);
+            setFrame({ source, result: fastResult, key: current.key });
+            const timing = Math.max(0.1, Math.round((performance.now() - start) * 10) / 10);
+            setSummary(`1 layer updated in ${timing} ms`);
+            setStatus(`CPU / ${timing} ms / 1 recalculated`);
+            continue;
+          }
+
+          if (currentActive.length === 0) {
+            if (canvas.current) draw(canvas.current, source);
+            last = current.key;
+            setSettled(current.key);
+            setFrame(prev => (prev === null ? prev : null));
+            setSummary('Original');
+            setStatus('Original');
+            continue;
+          }
+
+          if (!session) session = new Session(source);
+          const active = currentActive;
           const needsProxy =
             draggingRange.current &&
             edge > 720 &&
@@ -374,9 +510,9 @@ export default function Stage({
     return () => cancelAnimationFrame(id);
   }, [image, recipe.layers, recipe.mix, key, direct]);
   useLayoutEffect(() => {
-    if (!useGpu && canvas.current && frame && frame.key === key)
+    if (canvas.current && frame && frame.key === key)
       draw(canvas.current, blend(frame.source, frame.result.data, recipe.mix, strength));
-  }, [useGpu, frame, recipe.mix, strength, key]);
+  }, [frame, recipe.mix, strength, key]);
 
   useEffect(() => {
     // Always read sourceFrameRef.current first so switching photos or 2D<->GPU

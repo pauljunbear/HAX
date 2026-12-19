@@ -1,6 +1,4 @@
 import { renderFullFrame } from '@/lib/export/fullFrame';
-import { buildInkPlatesZip } from '@/lib/export/plateExport';
-import { exportRecipeToSvg } from '@/lib/export/svgExport';
 import { renderStackInto } from '@/lib/effects/renderStack';
 import { PrefixRenderCache, mixLayerStrength } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
@@ -160,6 +158,7 @@ export async function exportSvgFrame(image: HTMLImageElement, recipe: Recipe, na
     const preLayers = recipe.layers.slice(0, idx);
     await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
   }
+  const { exportRecipeToSvg } = await import('@/lib/export/svgExport');
   const svg = exportRecipeToSvg(source, recipe.layers, {
     optimizePlotter: true,
     mix: recipe.mix,
@@ -196,6 +195,7 @@ export async function exportPlatesFrame(image: HTMLImageElement, recipe: Recipe,
       canvas.width = 0;
     }
   };
+  const { buildInkPlatesZip } = await import('@/lib/export/plateExport');
   const zipBytes = await buildInkPlatesZip(source, recipe.layers, encodePng);
   if (!zipBytes) {
     throw new Error(

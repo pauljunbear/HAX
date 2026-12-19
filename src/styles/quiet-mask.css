@@ -1,0 +1,185 @@
+.hx-quiet-mask-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(1120px, calc(100vw - 24px));
+}
+
+.hx-quiet-mask-bar,
+.hx-quiet-brush-bar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 32px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--q-panel, rgba(255, 255, 255, 0.94));
+  box-shadow:
+    inset 0 0 0 1px #27210e1c,
+    0 2px 8px #20180b12;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.hx-quiet-mask-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--q-sub, #686863);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    box-shadow 0.14s ease-out;
+}
+
+.hx-quiet-mask-btn:hover:not(:disabled) {
+  color: var(--q-ink, #232321);
+  background: #2827160f;
+}
+
+.hx-quiet-mask-btn[aria-pressed='true'],
+.hx-quiet-mask-btn[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--q-ink, #232321);
+  color: #fff;
+  box-shadow: 0 1px 3px #20180b20;
+}
+
+.hx-quiet-mask-btn:focus-visible {
+  outline: 2px solid var(--q-accent, #f34b1b);
+  outline-offset: 1px;
+}
+
+.hx-quiet-mask-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.hx-quiet-mask-btn--done {
+  background: #28271612;
+  color: var(--q-ink, #232321);
+}
+
+.hx-quiet-mask-btn--size {
+  min-width: 26px;
+  padding: 0 7px;
+}
+
+.hx-quiet-mask-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: #27210e1f;
+  flex-shrink: 0;
+}
+
+.hx-quiet-mask-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.hx-quiet-mask-spinner {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: hx-quiet-mask-pulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes hx-quiet-mask-pulse {
+  from {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+/* Direct on-canvas brush overlay mounted inside .hx-photo */
+.hx-quiet-brush-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: none;
+  contain: layout style;
+}
+
+.hx-quiet-brush-overlay[data-pointer-type='touch'] {
+  cursor: crosshair;
+}
+
+.hx-quiet-brush-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.94),
+    inset 0 0 0 1px rgba(24, 22, 18, 0.65),
+    0 2px 10px rgba(0, 0, 0, 0.22);
+  transition: opacity 0.1s ease-out;
+}
+
+.hx-quiet-brush-cursor[data-tool='erase'] {
+  border: 1.5px dashed rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(24, 22, 18, 0.55),
+    inset 0 0 0 1px rgba(24, 22, 18, 0.35);
+}
+
+.hx-quiet-brush-overlay[data-cursor-visible='true'] .hx-quiet-brush-cursor {
+  opacity: 1;
+}
+
+@media (max-width: 420px) {
+  .hx-quiet-mask-wrap {
+    max-width: calc(100vw - 12px);
+    gap: 4px;
+  }
+
+  .hx-quiet-mask-bar,
+  .hx-quiet-brush-bar {
+    gap: 2px;
+    padding: 2px;
+    border-radius: 16px;
+  }
+
+  .hx-quiet-mask-btn {
+    min-height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .hx-quiet-mask-btn--size {
+    min-width: 24px;
+    padding: 0 6px;
+  }
+
+  .hx-quiet-mask-sep {
+    height: 14px;
+    margin: 0 1px;
+  }
+}

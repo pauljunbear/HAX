@@ -1218,3 +1218,138 @@ html.theme-hax .hx :focus-visible {
   padding: 0 6px;
   cursor: pointer;
 }
+
+/* Always-visible Full Studio triggers & layer badges (kept eager while heavy modal interiors code-split) */
+.hx-print-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+.hx-print-tools button:first-child {
+  flex: auto;
+  background: #30241f;
+  color: #ff976e;
+  font-weight: 650;
+  font-size: 14px;
+  padding: 8px 12px;
+  gap: 9px;
+}
+.hx-print-tools button:first-child:hover {
+  background: #48312a;
+}
+.hx-print-tools button + button {
+  background: var(--plate);
+}
+.hx .hx-print-tools button.hx-stages-open {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  padding-inline: 9px;
+}
+.hx .hx-stages-open svg,
+.hx-lab-open svg,
+.hx-manage svg,
+.hx-mask-info svg {
+  color: var(--hot);
+}
+.hx-heading button.hx-lab-open {
+  color: var(--ink);
+  background: var(--plate);
+  padding-inline: 8px;
+}
+.hx-sheet-open small {
+  color: var(--hot);
+}
+.hx .hx-manage {
+  flex: 0 0 112px;
+  flex-direction: column;
+  border: 1px dashed #57575a;
+  height: auto;
+  min-height: 80px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.hx-manage svg {
+  width: 20px;
+  height: 20px;
+}
+.hx .hx-library nav {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hx-guides {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  margin-top: auto;
+  flex: none;
+  gap: 12px;
+  padding: 12px var(--gutter);
+  overflow-x: auto;
+}
+.hx .hx-guides .hx-tile {
+  display: grid;
+  grid-template-columns: minmax(56px, 38%) 1fr;
+  grid-template-rows: 1fr 1fr;
+  flex: 1 0 174px;
+  align-items: end;
+  gap: 0 10px;
+  padding: 3px 0;
+  min-width: 0;
+}
+.hx-guides .hx-tile canvas {
+  grid-row: 1 / 3;
+  aspect-ratio: 1.5;
+  max-height: 62px;
+  align-self: center;
+}
+.hx-guides .hx-tile span {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ink);
+}
+.hx-guides .hx-tile[aria-pressed='true'] span {
+  color: var(--hot);
+}
+.hx-guides .hx-tile small {
+  align-self: start;
+  white-space: nowrap;
+  font:
+    400 12px / 1.7 var(--font-hanken),
+    sans-serif;
+}
+.hx-layer button.hx-masked {
+  color: var(--hot);
+  background: #ff613916;
+}
+.hx-mask-label {
+  font-size: 12px;
+}
+.hx-layer .hx-row:has(.hx-mask-label) {
+  gap: 1px;
+}
+.hx-mask-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 0 5px;
+}
+.hx-mask-info button {
+  background: var(--bg);
+  color: var(--ink);
+}
+.hx-layer-samples {
+  display: flex;
+  padding-left: 6px;
+}
+.hx-layer-samples i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid #8887;
+  margin-left: -6px;
+}

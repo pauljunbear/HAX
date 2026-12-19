@@ -354,8 +354,9 @@
   position: absolute;
   width: var(--card);
   height: 100%;
-  transform: translate(calc(var(--step) * var(--i)), calc(var(--rise) * 0.85px))
-    rotate(calc(var(--i) * 2deg));
+  contain: layout style;
+  transform: translate3d(calc(var(--step) * var(--i)), calc(var(--rise) * 0.85px), 0)
+    rotate3d(0, 0, 1, calc(var(--i) * 2deg));
 }
 .hx .q-print:has([aria-pressed='true']) {
   z-index: 1;
@@ -374,9 +375,7 @@
     0 0 0 1px #3b2c0d0a,
     0 2px 4px #23130226,
     0 6px 16px -6px #251a024a;
-  transition:
-    transform 0.18s ease-out,
-    box-shadow 0.18s ease-out;
+  transition: transform 0.18s ease-out;
 }
 .hx .q-print .hx-tile canvas {
   width: 100%;
@@ -387,7 +386,7 @@
   background: #e7e5de;
 }
 .hx .q-print .hx-tile[aria-pressed='true'] {
-  transform: translateY(calc(-1 * var(--lift)));
+  transform: translate3d(0, calc(-1 * var(--lift)), 0);
   box-shadow:
     0 0 0 2px var(--q-accent),
     0 4px 8px -3px #372a0d30,
@@ -415,7 +414,7 @@
     z-index: 2;
   }
   .hx .q-print .hx-tile:hover:not(:disabled):not([aria-pressed='true']) {
-    transform: translateY(calc(-1 * var(--lift))) scale(1.04);
+    transform: translate3d(0, calc(-1 * var(--lift)), 0) scale3d(1.04, 1.04, 1);
   }
   .hx .q-print:hover .hx-tile:not([aria-pressed='true']) span {
     display: block;

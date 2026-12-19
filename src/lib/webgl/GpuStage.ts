@@ -2,10 +2,11 @@
  * GpuStage.ts — Persistent, zero-readback WebGL2 live preview stage.
  *
  * Lifecycle:
- *   1. `setSource(image)` uploads the source photo ONCE, computes the 3-pass
- *      GPU Analysis Atlas (Linear Luma, Separable Gaussian Blurs, Smoothed
- *      Structure Tensor) ONCE, and uploads static 256x256 paper fiber + 32x32
- *      blue-noise textures ONCE.
+ *   1. `setSource(image)` uploads the source photo ONCE. Static 256x256 paper
+ *      fiber and 32x32 blue-noise textures (pixel buffers cached at module
+ *      level) and the 3-pass GPU Analysis Atlas (Linear Luma, Separable
+ *      Gaussian Blurs, Smoothed Structure Tensor) are allocated and uploaded
+ *      lazily only when a shader pass actually requires them.
  *   2. `renderStack(layers, options)` executes GPU-accelerated layers via
  *      `gpuShaderLibrary.ts` into a pooled LRU prefix FBO cache (up to 8 layer
  *      textures). Changing layer `k` only recomputes `[k..N]`. Changing global
@@ -86,6 +87,42 @@ export interface GpuThumbPreset {
 }
 
 const MAX_PREFIX_CACHE = 8;
+
+let CACHED_FIBER_BYTES: Uint8Array | null = null;
+let CACHED_BLUE_NOISE_BYTES: Uint8Array | null = null;
+
+function getFiberBytes(): Uint8Array {
+  if (CACHED_FIBER_BYTES) return CACHED_FIBER_BYTES;
+  const fiber = getPaperFiberTile(); // 256x256 in [-1, 1]
+  const rgba = new Uint8Array(256 * 256 * 4);
+  for (let i = 0; i < fiber.length; i++) {
+    const b = Math.max(0, Math.min(255, Math.round((fiber[i] * 0.5 + 0.5) * 255)));
+    rgba[i * 4] = b;
+    rgba[i * 4 + 1] = b;
+    rgba[i * 4 + 2] = b;
+    rgba[i * 4 + 3] = 255;
+  }
+  CACHED_FIBER_BYTES = rgba;
+  return rgba;
+}
+
+function getBlueNoiseBytes(): Uint8Array {
+  if (CACHED_BLUE_NOISE_BYTES) return CACHED_BLUE_NOISE_BYTES;
+  const S = BLUE_NOISE_SIZE;
+  const rgba = new Uint8Array(S * S * 4);
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const b = Math.max(0, Math.min(255, Math.round(blueNoiseAt(x, y) * 255)));
+      const o = (y * S + x) * 4;
+      rgba[o] = b;
+      rgba[o + 1] = b;
+      rgba[o + 2] = b;
+      rgba[o + 3] = 255;
+    }
+  }
+  CACHED_BLUE_NOISE_BYTES = rgba;
+  return rgba;
+}
 
 interface CachedTex {
   key: string;
@@ -363,40 +400,24 @@ export class GpuStage {
     return this.createTexture(gl, 256, 1, rgba, { nearest: true });
   }
 
-  private ensureStaticTextures(gl: WebGL2RenderingContext): boolean {
-    if (!this.fiberTex) {
-      const fiber = getPaperFiberTile(); // 256x256 in [-1, 1]
-      const rgba = new Uint8Array(256 * 256 * 4);
-      for (let i = 0; i < fiber.length; i++) {
-        const b = Math.max(0, Math.min(255, Math.round((fiber[i] * 0.5 + 0.5) * 255)));
-        rgba[i * 4] = b;
-        rgba[i * 4 + 1] = b;
-        rgba[i * 4 + 2] = b;
-        rgba[i * 4 + 3] = 255;
-      }
-      gl.activeTexture(gl.TEXTURE5);
-      this.fiberTex = this.createTexture(gl, 256, 256, rgba, { repeat: true });
-      if (!this.fiberTex) return false;
-    }
-    if (!this.blueNoiseTex) {
-      const S = BLUE_NOISE_SIZE;
-      const rgba = new Uint8Array(S * S * 4);
-      for (let y = 0; y < S; y++) {
-        for (let x = 0; x < S; x++) {
-          const b = Math.max(0, Math.min(255, Math.round(blueNoiseAt(x, y) * 255)));
-          const o = (y * S + x) * 4;
-          rgba[o] = b;
-          rgba[o + 1] = b;
-          rgba[o + 2] = b;
-          rgba[o + 3] = 255;
-        }
-      }
-      gl.activeTexture(gl.TEXTURE6);
-      this.blueNoiseTex = this.createTexture(gl, S, S, rgba, { repeat: true, nearest: true });
-      if (!this.blueNoiseTex) return false;
-    }
+  private ensureFiberTex(gl: WebGL2RenderingContext): boolean {
+    if (this.fiberTex) return true;
+    gl.activeTexture(gl.TEXTURE5);
+    this.fiberTex = this.createTexture(gl, 256, 256, getFiberBytes(), { repeat: true });
     gl.activeTexture(gl.TEXTURE0);
-    return true;
+    return this.fiberTex !== null;
+  }
+
+  private ensureBlueNoiseTex(gl: WebGL2RenderingContext): boolean {
+    if (this.blueNoiseTex) return true;
+    const S = BLUE_NOISE_SIZE;
+    gl.activeTexture(gl.TEXTURE6);
+    this.blueNoiseTex = this.createTexture(gl, S, S, getBlueNoiseBytes(), {
+      repeat: true,
+      nearest: true,
+    });
+    gl.activeTexture(gl.TEXTURE0);
+    return this.blueNoiseTex !== null;
   }
 
   private setUniformValue(
@@ -599,16 +620,29 @@ export class GpuStage {
   private buildAnalysisAtlas(gl: WebGL2RenderingContext, inputTex: WebGLTexture): boolean {
     const w = this.width;
     const h = this.height;
-    if (
-      !this.atlasLumaTex ||
-      !this.atlasBlur1Tex ||
-      !this.atlasBlur2Tex ||
-      !this.atlasTensorTex ||
-      w <= 0 ||
-      h <= 0
-    ) {
+    if (w <= 0 || h <= 0) return false;
+
+    const allocated: WebGLTexture[] = [];
+    const ensureTex = (existing: WebGLTexture | null): WebGLTexture | null => {
+      if (existing) return existing;
+      const t = this.createTexture(gl, w, h, null);
+      if (t) allocated.push(t);
+      return t;
+    };
+
+    gl.activeTexture(gl.TEXTURE0);
+    const luma = ensureTex(this.atlasLumaTex);
+    const blur1 = ensureTex(this.atlasBlur1Tex);
+    const blur2 = ensureTex(this.atlasBlur2Tex);
+    const tensor = ensureTex(this.atlasTensorTex);
+    if (!luma || !blur1 || !blur2 || !tensor) {
+      for (const t of allocated) gl.deleteTexture(t);
       return false;
     }
+    this.atlasLumaTex = luma;
+    this.atlasBlur1Tex = blur1;
+    this.atlasBlur2Tex = blur2;
+    this.atlasTensorTex = tensor;
 
     let tmpTex: WebGLTexture | null = null;
     try {
@@ -673,11 +707,9 @@ export class GpuStage {
   }
 
   /**
-   * Upload source image ONCE and precompute the GPU Analysis Atlas:
-   *  - Linear & perceptual luma
-   *  - Small-radius separable Gaussian blur (u_atlasBlur1)
-   *  - Large-radius separable Gaussian blur (u_atlasBlur2)
-   *  - Smoothed Scharr structure tensor (u_atlasTensor)
+   * Upload source image ONCE. The 3-pass GPU Analysis Atlas (luma, small/large
+   * separable Gaussian blurs, smoothed Scharr structure tensor) is allocated
+   * and computed lazily inside `runGpuPlan()` only when a layer needs it.
    */
   setSource(source: { width: number; height: number; data: Uint8ClampedArray }): boolean {
     const gl = this.ensureContext();
@@ -693,31 +725,14 @@ export class GpuStage {
     if (this.canvas.height !== h) this.canvas.height = h;
 
     try {
-      if (!this.ensureStaticTextures(gl)) return false;
-
       gl.activeTexture(gl.TEXTURE0);
       this.sourceTex = this.createTexture(gl, w, h, data);
-      this.atlasLumaTex = this.createTexture(gl, w, h, null);
-      this.atlasBlur1Tex = this.createTexture(gl, w, h, null);
-      this.atlasBlur2Tex = this.createTexture(gl, w, h, null);
-      this.atlasTensorTex = this.createTexture(gl, w, h, null);
-
-      if (
-        !this.sourceTex ||
-        !this.atlasLumaTex ||
-        !this.atlasBlur1Tex ||
-        !this.atlasBlur2Tex ||
-        !this.atlasTensorTex
-      ) {
+      if (!this.sourceTex) {
         this.clearSourceTextures(gl);
         return false;
       }
 
-      if (!this.buildAnalysisAtlas(gl, this.sourceTex)) {
-        this.clearSourceTextures(gl);
-        return false;
-      }
-
+      this.atlasSourceTex = null;
       this.finalTex = this.sourceTex;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       return true;
@@ -767,6 +782,10 @@ export class GpuStage {
       height: this.height,
     });
     if (!plan || plan.passes.length === 0) return null;
+
+    // Lazily upload static noise/fiber textures only when a shader declares them.
+    if (plan.usesFiber && !this.ensureFiberTex(gl)) return null;
+    if (plan.usesBlueNoise && !this.ensureBlueNoiseTex(gl)) return null;
 
     // Refresh the GPU Analysis Atlas whenever an atlas-dependent layer runs
     // on pixels modified by a prior layer (prevents stale Layer-0 blurs/normals).

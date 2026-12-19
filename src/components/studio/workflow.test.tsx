@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { createCanvas, Image, type Canvas } from 'canvas';
 import { useAppStore } from '@/lib/store';
 import StudioApp from './StudioApp';
+import { warmAllStudioDialogs } from './lazyDialogs';
 
 // Real CPU frames and PNG encoding. Supply only the browser host functions
 // jsdom lacks. Native dialogs and the transferred worker buffers also run in Cypress.
@@ -43,7 +44,8 @@ async function pixels(expected: number[]) {
 }
 const original = [36, 56, 112, 255],
   inverted = [219, 199, 143, 255];
-beforeAll(() => {
+beforeAll(async () => {
+  await warmAllStudioDialogs();
   Object.defineProperty(window, 'Blob', { configurable: true, value: require('node:buffer').Blob });
   Object.defineProperty(window, 'Image', { configurable: true, writable: true, value: Image });
   Object.defineProperty(window, 'IntersectionObserver', { configurable: true, value: undefined });

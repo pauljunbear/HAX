@@ -24,6 +24,9 @@ import {
   Bookmark,
   Undo,
   BookOpen,
+  Wand2,
+  Images,
+  Frame,
 } from 'lucide-react';
 import { useAppStore } from '@/lib/store';
 import { getLook } from '@/lib/looks/looks';
@@ -47,30 +50,58 @@ import {
   exportSvgFrame,
   exportPlatesFrame,
 } from './surface';
-import { canExportPlates } from '@/lib/export/plateExport';
-import { canExportSvg } from '@/lib/export/svgExport';
+import type { DirectionPreset } from './DirectionsWall';
 import { CanvasHandles } from './CanvasHandles';
-import { DirectionsWall, type DirectionPreset } from './DirectionsWall';
 import CanvasEditor from './CanvasEditor';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
-import MyLooks from './MyLooks';
-import ContactSheet from './ContactSheet';
 import { emptySheet, MAX_PHOTOS } from './sheet';
 import Controls, { Range } from './Controls';
 import Stage, { usePreviewSize } from './Stage';
-import InspectDialog from './InspectDialog';
 import { hasSelection } from '@/lib/mask';
-import MaskMotionDialog from './MaskMotionDialog';
-import BrushDialog from './BrushDialog';
-import PrintRoom from './PrintRoom';
-import StockLibrary from './StockLibrary';
-import RecipeExplorer from './RecipeExplorer';
-import TextureLab from './TextureLab';
 import { blockedPress } from './pressProof';
-import TransitionDialog from './TransitionDialog';
-import TimelineDialog from './TimelineDialog';
 import { canUseTimeline, timelineTracks, effectTracks } from '@/lib/timeline';
+import {
+  LazyBatchShootDialog,
+  LazyBrushDialog,
+  LazyContactSheet,
+  LazyDirectionsWall,
+  LazyInspectDialog,
+  LazyMaskMotionDialog,
+  LazyMockupStageModal,
+  LazyMyLooks,
+  LazyPrintRoom,
+  LazyRecipeExplorer,
+  LazyReferenceMatchDialog,
+  LazyStockLibrary,
+  LazyTextureLab,
+  LazyTimelineDialog,
+  LazyTransitionDialog,
+  warmBatchShoot,
+  warmContactSheet,
+  warmDirectionsWall,
+  warmInspectDialog,
+  warmMockupStage,
+  warmMyLooks,
+  warmPrintRoom,
+  warmRecipeExplorer,
+  warmReferenceMatch,
+  warmStockLibrary,
+  warmTextureLab,
+  warmTimelineDialog,
+  warmTransitionDialog,
+} from './lazyDialogs';
+
+const SVG_EFFECT_IDS = new Set(['plotterFlow', 'stippleField', 'kineticType', 'threadLoom']);
+const PLATE_EFFECT_IDS = new Set(['risoPrint', 'overprint', 'altDarkroom', 'turingPrint']);
+const canExportSvgFast = (
+  layers: readonly { effectId: string; visible?: boolean; opacity?: number }[]
+) =>
+  layers.some(l => l.visible !== false && (l.opacity ?? 1) > 0 && SVG_EFFECT_IDS.has(l.effectId));
+const canExportPlatesFast = (
+  layers: readonly { effectId: string; visible?: boolean; opacity?: number }[]
+) =>
+  layers.some(l => l.visible !== false && (l.opacity ?? 1) > 0 && PLATE_EFFECT_IDS.has(l.effectId));
 
 function lookEdit(id: string) {
   const look = getLook(id);
@@ -167,7 +198,19 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       (brush?.trigger?.isConnected ? brush.trigger : labButton.current)?.focus()
     );
   };
-  const MaskEditor = brush?.motion ? MaskMotionDialog : BrushDialog;
+  const MaskEditor = brush?.motion ? LazyMaskMotionDialog : LazyBrushDialog;
+  const [matchOpen, setMatchOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [mockupOpen, setMockupOpen] = useState(false);
+  const [mockupArtCanvas, setMockupArtCanvas] = useState<HTMLCanvasElement | null>(null);
+  const openMockup = () => {
+    const liveCanvas =
+      typeof document !== 'undefined'
+        ? document.querySelector<HTMLCanvasElement>('canvas[aria-label="Edited preview"]')
+        : null;
+    setMockupArtCanvas(liveCanvas);
+    setMockupOpen(true);
+  };
   const labButton = useRef<HTMLButtonElement>(null);
   const [held, setHeld] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -605,14 +648,14 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
               <small>{t === 'json' ? 'JSON' : t === 'png' ? 'Lossless' : '95%'}</small>
             </button>
           ))}
-          {canExportSvg(recipe.layers) && (
+          {canExportSvgFast(recipe.layers) && (
             <button onClick={() => void save('svg')}>
               <ArrowDownToLine />
               SVG vector
               <small>AxiDraw</small>
             </button>
           )}
-          {canExportPlates(recipe.layers) && (
+          {canExportPlatesFast(recipe.layers) && (
             <button onClick={() => void save('plates')}>
               <ArrowDownToLine />
               Ink plates
@@ -690,12 +733,16 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           warn={setNotice}
           previewRecipe={state.drag?.current.recipe}
           begin={() => dispatch({ type: 'start' })}
+          endDrag={() => dispatch({ type: 'end' })}
           select={index => dispatch({ type: 'select', index })}
           undo={state.past.length ? () => dispatch({ type: 'undo' }) : undefined}
           redo={state.future.length ? () => dispatch({ type: 'redo' }) : undefined}
           onRemix={mood => roll(mood ?? edit.mood)}
           onMood={mood => set({ ...edit, mood })}
           onDirections={() => setWallOpen(true)}
+          onMatch={() => setMatchOpen(true)}
+          onBatch={() => setBatchOpen(true)}
+          onMockup={openMockup}
           open={() => fileInput.current?.click()}
           studio={() => switchMode(false)}
           mask={openMask}
@@ -729,6 +776,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
               title="Explore 16 live directions of this photo"
               aria-label="Directions Wall"
               disabled={!image}
+              onPointerEnter={warmDirectionsWall}
+              onFocus={warmDirectionsWall}
               onClick={() => setWallOpen(true)}
             >
               <Grid2X2 />
@@ -738,6 +787,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
               title="Contact sheet"
               aria-label="Contact sheet"
               className="hx-sheet-open"
+              onPointerEnter={warmContactSheet}
+              onFocus={warmContactSheet}
               onClick={() => {
                 setSheetError('');
                 openSheet(true);
@@ -789,6 +840,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
               ref={transitionButton}
               title="Loop between the original or a bookmark and this edit"
               aria-label="Transition"
+              onPointerEnter={warmTransitionDialog}
+              onFocus={warmTransitionDialog}
               onClick={() => setTransition(true)}
               disabled={!image || (!layers.length && !checkpoint)}
             >
@@ -859,6 +912,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                   <button
                     title="Save or manage looks (⌘S)"
                     aria-label="Save to My looks"
+                    onPointerEnter={warmMyLooks}
+                    onFocus={warmMyLooks}
                     onClick={() => manage(true)}
                   >
                     <FolderHeart />
@@ -898,6 +953,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                     aria-label="Print room"
                     aria-haspopup="dialog"
                     disabled={!image}
+                    onPointerEnter={warmPrintRoom}
+                    onFocus={warmPrintRoom}
                     onClick={() => openPrint('')}
                   >
                     <Aperture />
@@ -910,6 +967,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                     aria-haspopup="dialog"
                     ref={stockButton}
                     disabled={!image}
+                    onPointerEnter={warmStockLibrary}
+                    onFocus={warmStockLibrary}
                     onClick={() => openStocks('library')}
                   >
                     <Film />
@@ -922,10 +981,48 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                     aria-haspopup="dialog"
                     ref={explorerButton}
                     disabled={!image || !layers.length}
+                    onPointerEnter={warmRecipeExplorer}
+                    onFocus={warmRecipeExplorer}
                     onClick={() => explore(true)}
                   >
                     <GalleryHorizontalEnd />
                     <span>Stages</span>
+                  </button>
+                  <button
+                    aria-label="Match Reference"
+                    title="Drop any reference image to extract 3 editable recipes"
+                    aria-haspopup="dialog"
+                    disabled={!image}
+                    onPointerEnter={warmReferenceMatch}
+                    onFocus={warmReferenceMatch}
+                    onClick={() => setMatchOpen(true)}
+                  >
+                    <Wand2 />
+                    <span>Match</span>
+                  </button>
+                  <button
+                    aria-label="GPU Batch Shoot"
+                    title="Apply this recipe to a whole shoot on GPU and publish a contact sheet or zine"
+                    aria-haspopup="dialog"
+                    disabled={!image}
+                    onPointerEnter={warmBatchShoot}
+                    onFocus={warmBatchShoot}
+                    onClick={() => setBatchOpen(true)}
+                  >
+                    <Images />
+                    <span>Batch</span>
+                  </button>
+                  <button
+                    aria-label="Ink Kit and Mockup Stage"
+                    title="Custom ink & paper kits and real-world physical mockups"
+                    aria-haspopup="dialog"
+                    disabled={!image}
+                    onPointerEnter={warmMockupStage}
+                    onFocus={warmMockupStage}
+                    onClick={openMockup}
+                  >
+                    <Frame />
+                    <span>Mockup</span>
                   </button>
                   {!!layers.length && (
                     <button
@@ -933,6 +1030,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                       title={trackCount ? 'Timeline / ' + trackCount + ' tracks' : 'Timeline'}
                       aria-haspopup="dialog"
                       ref={timelineButton}
+                      onPointerEnter={warmTimelineDialog}
+                      onFocus={warmTimelineDialog}
                       onClick={() => openTimeline(true)}
                       disabled={!image || !canUseTimeline(recipe)}
                     >
@@ -949,6 +1048,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                   ref={labButton}
                   className="hx-lab-open"
                   disabled={!image}
+                  onPointerEnter={warmTextureLab}
+                  onFocus={warmTextureLab}
                   onClick={() => {
                     const reason = blockedPress(recipe);
                     if (reason) setNotice(reason);
@@ -964,6 +1065,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                 <button
                   disabled={!image || !layers.length}
                   title="See what each layer changes at any point in the photo"
+                  onPointerEnter={warmInspectDialog}
+                  onFocus={warmInspectDialog}
                   onClick={() => setInspect(true)}
                 >
                   Inspect
@@ -1021,7 +1124,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         </>
       )}
       {exploring && image && (
-        <RecipeExplorer
+        <LazyRecipeExplorer
           image={image}
           recipe={recipe}
           close={closeExplorer}
@@ -1036,7 +1139,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {stocks && image && (
-        <StockLibrary
+        <LazyStockLibrary
           image={image}
           files={stockFiles}
           activeFile={activeFile}
@@ -1066,7 +1169,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {myLooks && (
-        <MyLooks
+        <LazyMyLooks
           edit={edit}
           library={library}
           named={name => dispatch({ type: 'named', name, recipe })}
@@ -1078,7 +1181,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {showSheet && (
-        <ContactSheet
+        <LazyContactSheet
           sheet={sheet}
           activeFile={activeFile}
           change={setSheet}
@@ -1096,7 +1199,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {inspect && image && (
-        <InspectDialog
+        <LazyInspectDialog
           image={image}
           recipe={recipe}
           onClose={() => setInspect(false)}
@@ -1124,7 +1227,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {print !== undefined && image && (
-        <PrintRoom
+        <LazyPrintRoom
           image={image}
           base={recipe}
           initial={print}
@@ -1141,7 +1244,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {lab && image && (
-        <TextureLab
+        <LazyTextureLab
           image={image}
           recipe={recipe}
           name={edit.name}
@@ -1158,7 +1261,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {showTimeline && image && (
-        <TimelineDialog
+        <LazyTimelineDialog
           image={image}
           recipe={recipe}
           initialLayer={edit.active}
@@ -1174,7 +1277,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
         />
       )}
       {transition && image && (
-        <TransitionDialog
+        <LazyTransitionDialog
           image={image}
           a={checkpoint}
           b={edit}
@@ -1184,12 +1287,47 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           }}
         />
       )}
-      <DirectionsWall
-        open={wallOpen}
-        image={image}
-        onPick={pickDirection}
-        onClose={() => setWallOpen(false)}
-      />
+      {wallOpen && (
+        <LazyDirectionsWall
+          open={wallOpen}
+          image={image}
+          onPick={pickDirection}
+          onClose={() => setWallOpen(false)}
+        />
+      )}
+      {matchOpen && (
+        <LazyReferenceMatchDialog
+          open={matchOpen}
+          image={image}
+          onApply={(matched, title) => {
+            apply(initial(matched, title));
+            setMatchOpen(false);
+          }}
+          onClose={() => setMatchOpen(false)}
+        />
+      )}
+      {batchOpen && (
+        <LazyBatchShootDialog
+          open={batchOpen}
+          recipe={recipe}
+          recipeName={edit.name}
+          currentImage={image}
+          currentFilename={filename}
+          onClose={() => setBatchOpen(false)}
+        />
+      )}
+      {mockupOpen && (
+        <LazyMockupStageModal
+          open={mockupOpen}
+          artCanvas={mockupArtCanvas}
+          recipeName={edit.name}
+          onApplyRecipe={(next, title) => {
+            apply(initial(next, title));
+            setMockupOpen(false);
+          }}
+          onClose={() => setMockupOpen(false)}
+        />
+      )}
       {dragging && <div className="hx-drop">Drop a photo or recipe</div>}
       {notice && (
         <div role="alert" className="hx-notice">

@@ -348,8 +348,8 @@ export function CanvasHandles({ layer, onUpdateSettings, onBeginDrag }: CanvasHa
           width: handleVariant === 'vector' ? `${radiusPx * 2}px` : `${radiusPx}px`,
           transform:
             handleVariant === 'vector'
-              ? `translate(-50%, -50%) rotate(${lineAngleDeg}deg)`
-              : `translate(0, -50%) rotate(${lineAngleDeg}deg)`,
+              ? `translate3d(-50%, -50%, 0) rotate(${lineAngleDeg}deg)`
+              : `translate3d(0, -50%, 0) rotate(${lineAngleDeg}deg)`,
         }}
       />
 

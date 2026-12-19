@@ -457,7 +457,7 @@ describe('GpuStage', () => {
     const stage = new GpuStage(mock.canvas);
     expect(stage.setSource(makeTestImage(32, 32))).toBe(true);
     const drawsAfterSource = mock.getDrawCount();
-    expect(drawsAfterSource).toBe(10); // luma + 2 small blur + 2 large blur + raw + 2 blur + resolve + copy
+    expect(drawsAfterSource).toBe(0); // lazy atlas: zero draws on setSource() until an atlas-using layer runs
 
     mock.resetDrawCount();
     await stage.renderStack(
