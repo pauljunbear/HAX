@@ -45,7 +45,7 @@ ctx.onmessage = async (event: MessageEvent<GpuExportRequest>) => {
 
   let stage: GpuStage | null = null;
   try {
-    const canvas = new OffscreenCanvas(Math.max(1, msg.width), Math.max(1, msg.height));
+    const canvas = new OffscreenCanvas(1, 1);
     stage = new GpuStage(canvas, { colorSpace: msg.colorSpace });
     if (!stage.isSupported()) {
       ctx.postMessage({

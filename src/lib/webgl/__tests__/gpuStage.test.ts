@@ -467,8 +467,8 @@ describe('GpuStage', () => {
       ],
       { mix: 1 }
     );
-    // Expected: invert(1) + copy(1) + refreshed atlas(10) + clarity(1) + copy(1) + blit(1) = 15 draws
-    expect(mock.getDrawCount()).toBe(15);
+    // Expected: invert(1) + copy(1) + refreshed atlas(9) + clarity(1) + copy(1) + blit(1) = 14 draws
+    expect(mock.getDrawCount()).toBe(14);
 
     // Mask bytes without maskSig must invalidate prefix cache when contents change
     const maskA = new Uint8ClampedArray(32 * 32).fill(255);

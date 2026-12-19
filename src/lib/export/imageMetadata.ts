@@ -61,10 +61,7 @@ export function buildPngPhysChunk(dpi = 300): Uint8Array {
   const pixelsPerMeter = Math.max(1, Math.round(dpi / METERS_PER_INCH));
   const chunk = new Uint8Array(4 + 4 + 9 + 4);
   writeUint32BE(chunk, 0, 9);
-  chunk[4] = 0x70; // 'p'
-  chunk[5] = 0x48; // 'H'
-  chunk[6] = 0x59; // 'Y'
-  chunk[7] = 0x73; // 's'
+  for (let i = 0; i < 4; i++) chunk[4 + i] = 'pHYs'.charCodeAt(i);
   writeUint32BE(chunk, 8, pixelsPerMeter);
   writeUint32BE(chunk, 12, pixelsPerMeter);
   chunk[16] = PHYS_UNIT_METER;
@@ -140,9 +137,7 @@ export async function injectPngDpiBlob(blob: Blob, dpi = 300): Promise<Blob> {
   const input = new Uint8Array(buf);
   const tagged = injectPngDpi(input, dpi);
   if (tagged === input) return blob;
-  const copy = new Uint8Array(tagged.byteLength);
-  copy.set(tagged);
-  return new Blob([copy.buffer], { type: blob.type || 'image/png' });
+  return new Blob([tagged as Uint8Array<ArrayBuffer>], { type: blob.type || 'image/png' });
 }
 
 /**
@@ -176,9 +171,6 @@ export function readPngDpi(bytes: Uint8Array): number | null {
   return null;
 }
 
-/**
- * Safe runtime check for Display-P3 wide-gamut canvas/display support.
- */
 export function detectDisplayP3Support(): boolean {
   try {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -202,9 +194,6 @@ export function detectDisplayP3Support(): boolean {
   }
 }
 
-/**
- * Safe runtime check for browser Canvas WebP encoding support.
- */
 export function supportsWebpEncoding(): boolean {
   try {
     if (typeof document === 'undefined') return false;

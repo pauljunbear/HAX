@@ -232,8 +232,8 @@ describe('GPU performance optimizations', () => {
       { mix: 1 }
     );
     expect(rAtlas1?.gpuLayers).toBe(1);
-    // atlas(10) + clarity(1) + copy(1) + blit(1) = 13 draws.
-    expect(mock.getDrawCount()).toBe(13);
+    // atlas(9) + clarity(1) + copy(1) + blit(1) = 12 draws.
+    expect(mock.getDrawCount()).toBe(12);
     // Adds 4 atlas textures + 1 prefix texture (rawCache replaced) = 9 live textures (still no fiber/blueNoise).
     expect(mock.getLiveTextureCount()).toBe(9);
 

@@ -2,7 +2,10 @@ import { fileURLToPath } from 'node:url';
 
 // Use the editor's path aliases even when an MCP client starts us outside the repo.
 process.env.TSX_TSCONFIG_PATH = fileURLToPath(new URL('../tsconfig.json', import.meta.url));
-const { require: load } = await import('tsx/cjs/api');
+const { register: registerCjs, require: load } = await import('tsx/cjs/api');
+registerCjs();
+const { register: registerEsm } = await import('tsx/esm/api');
+registerEsm();
 export const { effectsConfig, getEffectCategory, hiddenLegacyEffects } = load(
   '../src/lib/effects.ts',
   import.meta.url

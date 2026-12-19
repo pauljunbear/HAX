@@ -3,7 +3,6 @@ import {
   ATLAS_LUMA_FRAG,
   ATLAS_TENSOR_RAW_FRAG,
   ATLAS_TENSOR_RESOLVE_FRAG,
-  COPY_FRAG,
   type GpuStagePass,
 } from './gpuShaderLibrary';
 import { createStageTexture, type GpuPrecision } from './fboPool';
@@ -25,12 +24,6 @@ export type AtlasDrawPassFn = (
   pass?: Partial<GpuStagePass>
 ) => boolean;
 
-/**
- * Lazy 3-pass WebGL2 Analysis Atlas builder and cache:
- *  1. Linear + perceptual luma (`luma`)
- *  2. Small & large separable Gaussian blurs (`blur1`, `blur2`)
- *  3. Smoothed Scharr structure tensor (`tensor`)
- */
 export class AnalysisAtlas {
   private sourceTex: WebGLTexture | null = null;
   private lumaTex: WebGLTexture | null = null;
@@ -62,7 +55,13 @@ export class AnalysisAtlas {
     precision: GpuPrecision,
     drawPass: AtlasDrawPassFn
   ): boolean {
-    if (this.sourceTex === inputTex && this.lumaTex && this.blur1Tex && this.blur2Tex && this.tensorTex) {
+    if (
+      this.sourceTex === inputTex &&
+      this.lumaTex &&
+      this.blur1Tex &&
+      this.blur2Tex &&
+      this.tensorTex
+    ) {
       return true;
     }
     if (w <= 0 || h <= 0) return false;
@@ -134,12 +133,14 @@ export class AnalysisAtlas {
         !drawPass(gl, ATLAS_BLUR_FRAG, tmpTex, this.tensorTex, w, h, {
           uniforms: { u_dir: [0, 1], u_step: tensorStep },
         }) ||
-        !drawPass(gl, ATLAS_TENSOR_RESOLVE_FRAG, this.tensorTex, tmpTex, w, h) ||
-        !drawPass(gl, COPY_FRAG, tmpTex, this.tensorTex, w, h)
+        !drawPass(gl, ATLAS_TENSOR_RESOLVE_FRAG, this.tensorTex, tmpTex, w, h)
       ) {
         return false;
       }
 
+      const prevTensor = this.tensorTex;
+      this.tensorTex = tmpTex;
+      tmpTex = prevTensor;
       this.sourceTex = inputTex;
       return true;
     } finally {

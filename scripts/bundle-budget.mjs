@@ -15,19 +15,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants as zlibConstants, gzipSync } from 'node:zlib';
 
-// Unmangleable runtime string literals that MUST exist in lazy chunks (never minified away)
-// and MUST remain absent from cold `/` entry chunks.
 const FORBIDDEN_COLD_MARKERS = [
   { id: 'cpuRuntime', marker: 'Unknown effect or no Konva filter' },
   {
     id: 'svgExport',
     marker: 'Add Plotter Flow, Stipple Field, Kinetic Type, or Thread Loom to export SVG.',
   },
-  {
-    id: 'plateExport',
-    marker: 'Add Risograph, Overprint, Alt Darkroom, or Turing Print to export ink plates.',
-  },
-  { id: 'MockupStageModal', marker: 'Mockup Stage' },
+  { id: 'plateExport', marker: 'print-manifest.json' },
+  { id: 'MockupStageModal', marker: 'Zine Spread' },
   { id: 'BatchShootDialog', marker: 'Contact Sheet' },
   { id: 'ReferenceMatchDialog', marker: 'Match Reference' },
   { id: 'StockLibrary', marker: 'Film stocks' },

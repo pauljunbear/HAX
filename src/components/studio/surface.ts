@@ -86,18 +86,22 @@ function loadCpuStack() {
     cpuStackPromise = Promise.all([
       import('@/lib/effects/renderStack'),
       import('@/lib/performance/LayerPipeline'),
-    ]).then(([stack, pipeline]) => {
-      cpuStackResolved = {
-        renderStackInto: stack.renderStackInto,
-        PrefixRenderCache: pipeline.PrefixRenderCache,
-      };
-      return cpuStackResolved;
-    });
+    ])
+      .then(([stack, pipeline]) => {
+        cpuStackResolved = {
+          renderStackInto: stack.renderStackInto,
+          PrefixRenderCache: pipeline.PrefixRenderCache,
+        };
+        return cpuStackResolved;
+      })
+      .catch(error => {
+        cpuStackPromise = null;
+        throw error;
+      });
   }
   return cpuStackPromise;
 }
 
-// Each session owns one immutable raster. A replacement image never sees its cache.
 export class Session {
   private client?: RenderWorkerClient;
   private fallback?: PrefixRenderCache;
@@ -142,13 +146,13 @@ export class Session {
   }
 }
 
-// The picker, boundary detector and motion track must all see the same input.
-// Only a last visible effect can be mixed locally without rerunning later layers.
 export async function prepareLayer(session: Session, recipe: Recipe, index: number) {
   const prefix = recipe.layers.slice(0, index);
   const before = (await session.render(prefix)).data;
-  const top = !recipe.layers.slice(index + 1).some(l => l.visible && l.opacity > 0);
-  const after = top
+  const isTopmostVisibleLayer = !recipe.layers
+    .slice(index + 1)
+    .some(l => l.visible && l.opacity > 0);
+  const after = isTopmostVisibleLayer
     ? (await session.render([...prefix, { ...recipe.layers[index], mask: undefined }])).data
     : undefined;
   return { source: session.source, before, after };
@@ -302,9 +306,9 @@ export async function renderPhoto(
         signal?.throwIfAborted();
         if (tiled) return tiled;
       }
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted();
-      // Fall through cleanly to deterministic Worker/CPU export
+      console.warn('Export falling back from main-thread WebGL2', error);
     } finally {
       stage?.dispose();
       gpuCanvas.width = 0;
@@ -316,7 +320,7 @@ export async function renderPhoto(
     const api = await import('@/lib/effects/workerClient');
     if (api.workerEnabled()) worker = new api.RenderWorkerClient();
   } catch {
-    // A browser may block worker chunks. The shared single-pass renderer also runs locally.
+    worker = undefined;
   }
   signal?.throwIfAborted();
   if (worker) {

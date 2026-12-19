@@ -601,7 +601,17 @@ export function buildTileLayersForRect(
   return layers.map(l => {
     const dims = resolveLayerMaskDims(l, sourceW, sourceH);
     if (!l.mask || !dims) return l;
-    const maskSlice = sliceTileMask(l.mask, dims.width, dims.height, sourceW, sourceH, tileX, tileY, tileW, tileH);
+    const maskSlice = sliceTileMask(
+      l.mask,
+      dims.width,
+      dims.height,
+      sourceW,
+      sourceH,
+      tileX,
+      tileY,
+      tileW,
+      tileH
+    );
     return {
       ...l,
       mask: maskSlice,
@@ -635,10 +645,6 @@ export interface MultiPassPlanRunner {
   ) => boolean;
 }
 
-/**
- * Execute a single- or multi-pass GPU shader plan with ping-pong FBO targets
- * and guaranteed cleanup of all intermediate and LUT textures.
- */
 export function runMultiPassPlan(
   gl: WebGL2RenderingContext,
   inputTex: WebGLTexture,
@@ -750,7 +756,9 @@ export function runMultiPassPlan(
           pass.id.startsWith('turing-step-')
             ? inputTex
             : null;
-        if (!runner.drawPass(gl, pass.frag, src, dst, pw, ph, pass, i, lutTex, null, baseOverride)) {
+        if (
+          !runner.drawPass(gl, pass.frag, src, dst, pw, ph, pass, i, lutTex, null, baseOverride)
+        ) {
           runner.releaseTex(gl, outTex);
           return null;
         }
