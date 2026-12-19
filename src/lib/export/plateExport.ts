@@ -7,6 +7,9 @@ import { RISO_PALETTES, RISO_SCREEN_NAMES } from '../effects/risograph';
 import { getImageAtlas } from '../effects/structureTensor';
 import { computeTuringFields, evalTuringLoads } from '../effects/turingPrint';
 import type { KonvaImageData } from '../effects/types';
+import { injectPngDpi } from './imageMetadata';
+
+export const PLATE_EXPORT_DPI = 300;
 
 export const PLATE_EFFECT_IDS = new Set(['risoPrint', 'overprint', 'altDarkroom', 'turingPrint']);
 
@@ -718,11 +721,13 @@ export function extractInkPlates(
 export async function buildInkPlatesZip(
   imageData: KonvaImageData,
   layers: readonly PlateExportLayer[],
-  encodePng: (plate: InkPlate) => Promise<Uint8Array> | Uint8Array
+  encodePng: (plate: InkPlate) => Promise<Uint8Array> | Uint8Array,
+  options?: { dpi?: number }
 ): Promise<Uint8Array | null> {
   const extracted = extractInkPlates(imageData, layers);
   if (!extracted) return null;
 
+  const dpi = options?.dpi ?? PLATE_EXPORT_DPI;
   const active = findActivePlateLayer(layers);
   const files: Record<string, Uint8Array> = {};
   const manifestPlates: {
@@ -738,7 +743,7 @@ export async function buildInkPlatesZip(
     const plate = extracted.plates[i];
     const order = i + 1;
     const filename = `${String(order).padStart(2, '0')}-${plate.id}.png`;
-    const pngBytes = await encodePng(plate);
+    const pngBytes = injectPngDpi(await encodePng(plate), dpi);
     files[filename] = pngBytes;
     manifestPlates.push({
       order,
@@ -756,6 +761,7 @@ export async function buildInkPlatesZip(
     generator: 'imHAX Printmaker Separations',
     effectId: extracted.effectId,
     paperHex: extracted.paperHex,
+    dpi,
     sourceWidth: imageData.width,
     sourceHeight: imageData.height,
     plateWidth: firstPlate?.width ?? imageData.width,
@@ -778,6 +784,7 @@ export async function buildInkPlatesZip(
 ================================
 Effect: ${extracted.effectId}
 Paper Stock: ${extracted.paperHex}
+Resolution: ${dpi} DPI (PNG pHYs metadata embedded)
 Artwork Size: ${imageData.width} x ${imageData.height} px
 Master Plate Size: ${manifest.plateWidth} x ${manifest.plateHeight} px (${marginPx} px registration margin)
 
