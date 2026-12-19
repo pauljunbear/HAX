@@ -25,6 +25,7 @@
     "atlas": "bun scripts/atlas.ts",
     "test:mcp": "npm test --prefix mcp",
     "verify:worker": "node scripts/sync-effects-worker.mjs --check",
+    "verify:budget": "node scripts/bundle-budget.mjs",
     "catalog": "node scripts/catalog.mjs"
   },
   "keywords": [
