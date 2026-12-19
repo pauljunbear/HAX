@@ -15,9 +15,6 @@ const customJestConfig = {
     '<rootDir>/jest.setup.js',
     '<rootDir>/src/lib/effects/__tests__/setupTests.ts',
   ],
-  transform: {
-    '^.+\\.(ts|tsx)$': ['babel-jest', { presets: ['next/babel'] }],
-  },
   transformIgnorePatterns: ['node_modules/'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',

@@ -6,16 +6,30 @@
  * Usage:
  *   node scripts/bench-app.mjs --url http://127.0.0.1:4317/ --runs 5
  *   CHROMIUM=/path/to/chrome node scripts/bench-app.mjs --url http://127.0.0.1:4317/ --runs 5 --json
+ *   node scripts/bench-app.mjs --url http://127.0.0.1:4317/ --runs 5 --check
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { cpus, loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+function parseBudget(value, name) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`Invalid numeric value for ${name}: ${value}`);
+  }
+  return num;
+}
+
 function parseArgs(argv) {
   let url = 'http://127.0.0.1:4317/';
   let runs = 5;
   let jsonOnly = false;
+  let check = false;
+  let maxJsKB = 240;
+  let maxCssKB = 24;
+  let maxReadyMs = 300;
+  let maxSwitchMs = 16;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--url' && argv[i + 1]) {
@@ -28,9 +42,27 @@ function parseArgs(argv) {
       runs = Math.max(1, Math.min(50, Math.floor(Number(arg.slice('--runs='.length)) || 5)));
     } else if (arg === '--json') {
       jsonOnly = true;
+    } else if (arg === '--check') {
+      check = true;
+    } else if (arg === '--max-js-kb' && argv[i + 1]) {
+      maxJsKB = parseBudget(argv[++i], '--max-js-kb');
+    } else if (arg.startsWith('--max-js-kb=')) {
+      maxJsKB = parseBudget(arg.slice('--max-js-kb='.length), '--max-js-kb');
+    } else if (arg === '--max-css-kb' && argv[i + 1]) {
+      maxCssKB = parseBudget(argv[++i], '--max-css-kb');
+    } else if (arg.startsWith('--max-css-kb=')) {
+      maxCssKB = parseBudget(arg.slice('--max-css-kb='.length), '--max-css-kb');
+    } else if (arg === '--max-ready-ms' && argv[i + 1]) {
+      maxReadyMs = parseBudget(argv[++i], '--max-ready-ms');
+    } else if (arg.startsWith('--max-ready-ms=')) {
+      maxReadyMs = parseBudget(arg.slice('--max-ready-ms='.length), '--max-ready-ms');
+    } else if (arg === '--max-switch-ms' && argv[i + 1]) {
+      maxSwitchMs = parseBudget(argv[++i], '--max-switch-ms');
+    } else if (arg.startsWith('--max-switch-ms=')) {
+      maxSwitchMs = parseBudget(arg.slice('--max-switch-ms='.length), '--max-switch-ms');
     }
   }
-  return { url, runs, jsonOnly };
+  return { url, runs, jsonOnly, check, maxJsKB, maxCssKB, maxReadyMs, maxSwitchMs };
 }
 
 function findChrome() {
@@ -296,7 +328,9 @@ async function runSingleColdLoad(chromePath, targetUrl) {
   }
 }
 
-const { url, runs, jsonOnly } = parseArgs(process.argv.slice(2));
+const { url, runs, jsonOnly, check, maxJsKB, maxCssKB, maxReadyMs, maxSwitchMs } = parseArgs(
+  process.argv.slice(2)
+);
 const chromePath = findChrome();
 const results = [];
 for (let i = 0; i < runs; i++) {
@@ -320,6 +354,56 @@ const summary = {
   initialRenderSample: results[0]?.initialRender || '',
   switchedRenderSample: results[0]?.switchedRender || '',
 };
+
+const budgetChecks = check
+  ? [
+      {
+        name: 'totalErrors',
+        actual: summary.totalErrors,
+        limit: 0,
+        unit: '',
+        pass: summary.totalErrors === 0,
+      },
+      {
+        name: 'jsKB',
+        actual: summary.jsKB.median,
+        limit: maxJsKB,
+        unit: 'KB',
+        pass: summary.jsKB.median !== null && summary.jsKB.median <= maxJsKB,
+      },
+      {
+        name: 'cssKB',
+        actual: summary.cssKB.median,
+        limit: maxCssKB,
+        unit: 'KB',
+        pass: summary.cssKB.median !== null && summary.cssKB.median <= maxCssKB,
+      },
+      {
+        name: 'tCanvasReadyMs',
+        actual: summary.tCanvasReadyMs.median,
+        limit: maxReadyMs,
+        unit: 'ms',
+        pass: summary.tCanvasReadyMs.median !== null && summary.tCanvasReadyMs.median <= maxReadyMs,
+      },
+      {
+        name: 'tFirstGpuSwitchMs',
+        actual: summary.tFirstGpuSwitchMs.median,
+        limit: maxSwitchMs,
+        unit: 'ms',
+        pass:
+          summary.tFirstGpuSwitchMs.median !== null &&
+          summary.tFirstGpuSwitchMs.median <= maxSwitchMs,
+      },
+    ]
+  : null;
+
+const budgetPassed = budgetChecks ? budgetChecks.every(c => c.pass) : true;
+if (budgetChecks) {
+  summary.budget = {
+    passed: budgetPassed,
+    checks: budgetChecks,
+  };
+}
 
 if (jsonOnly) {
   console.log(JSON.stringify(summary, null, 2));
@@ -348,8 +432,23 @@ if (jsonOnly) {
       `- Sample render labels: initial=\`${summary.initialRenderSample}\`, switched=\`${summary.switchedRenderSample}\``
     );
   }
+  if (budgetChecks) {
+    console.log('');
+    console.log('### Budget Checks');
+    for (const c of budgetChecks) {
+      const actualStr = c.actual === null ? 'n/a' : `${c.actual}${c.unit ? ` ${c.unit}` : ''}`;
+      const limitStr = `${c.limit}${c.unit ? ` ${c.unit}` : ''}`;
+      const op = c.name === 'totalErrors' ? '===' : '<=';
+      console.log(`- ${c.pass ? 'PASS' : 'FAIL'} ${c.name}: ${actualStr} ${op} ${limitStr}`);
+    }
+    console.log(`Result: ${budgetPassed ? 'PASS' : 'FAIL'}`);
+  }
   console.log('');
   console.log('```json');
   console.log(JSON.stringify(summary, null, 2));
   console.log('```');
+}
+
+if (check && !budgetPassed) {
+  process.exitCode = 1;
 }
