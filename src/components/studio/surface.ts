@@ -1,8 +1,11 @@
 import { renderFullFrame } from '@/lib/export/fullFrame';
+import { buildInkPlatesZip } from '@/lib/export/plateExport';
 import { exportRecipeToSvg } from '@/lib/export/svgExport';
 import { renderStackInto } from '@/lib/effects/renderStack';
 import { PrefixRenderCache, mixLayerStrength } from '@/lib/performance/LayerPipeline';
 import { mixPixels, type Recipe } from '@/lib/recipe';
+import { GpuStage, type GpuLayerSpec } from '@/lib/webgl/GpuStage';
+import { isGpuShaderEffect } from '@/lib/webgl/gpuShaderLibrary';
 import type { RenderWorkerClient } from '@/lib/effects/workerClient';
 
 export function isPhoto(file: File) {
@@ -157,10 +160,51 @@ export async function exportSvgFrame(image: HTMLImageElement, recipe: Recipe, na
     const preLayers = recipe.layers.slice(0, idx);
     await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
   }
-  const svg = exportRecipeToSvg(source, recipe.layers);
+  const svg = exportRecipeToSvg(source, recipe.layers, {
+    optimizePlotter: true,
+    mix: recipe.mix,
+  });
   if (!svg)
     throw new Error('Add Plotter Flow, Stipple Field, Kinetic Type, or Thread Loom to export SVG.');
   download(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), name + '.svg');
+}
+
+export async function exportPlatesFrame(image: HTMLImageElement, recipe: Recipe, name: string) {
+  const source = raster(image, 4096);
+  const activeIdx = [...recipe.layers]
+    .reverse()
+    .findIndex(
+      l =>
+        l.visible !== false &&
+        (l.opacity ?? 1) > 0 &&
+        ['risoPrint', 'overprint', 'altDarkroom', 'turingPrint'].includes(l.effectId)
+    );
+  const idx = activeIdx === -1 ? -1 : recipe.layers.length - 1 - activeIdx;
+  if (idx > 0) {
+    const preLayers = recipe.layers.slice(0, idx);
+    await renderFullFrame(source, { ...recipe, layers: preLayers, mix: 1 });
+  }
+  const encodePng = async (plate: { width: number; height: number; data: Uint8ClampedArray }) => {
+    const canvas = document.createElement('canvas');
+    try {
+      const frame = new ImageData(new Uint8ClampedArray(plate.data), plate.width, plate.height);
+      draw(canvas, frame);
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Could not encode ink plate PNG.');
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      canvas.width = 0;
+    }
+  };
+  const zipBytes = await buildInkPlatesZip(source, recipe.layers, encodePng);
+  if (!zipBytes) {
+    throw new Error(
+      'Add Risograph, Overprint, Alt Darkroom, or Turing Print to export ink plates.'
+    );
+  }
+  const copy = new Uint8Array(zipBytes.byteLength);
+  copy.set(zipBytes);
+  download(new Blob([copy.buffer], { type: 'application/zip' }), name + '-ink-plates.zip');
 }
 
 export async function encodePhoto(
@@ -188,6 +232,43 @@ export async function encodePhoto(
 export async function renderPhoto(image: HTMLImageElement, recipe: Recipe, signal?: AbortSignal) {
   signal?.throwIfAborted();
   let source = raster(image, Infinity);
+  const active = recipe.layers.filter(l => l.visible && l.opacity > 0);
+  const canGpuExport =
+    typeof document !== 'undefined' &&
+    active.length > 0 &&
+    recipe.mix > 0 &&
+    source.width * source.height <= 24_000_000 &&
+    accelerationEnabled(source) &&
+    !active.some(l => Boolean(l.mask)) &&
+    active.every(l => isGpuShaderEffect(l.effectId, l.settings));
+
+  if (canGpuExport) {
+    const gpuCanvas = document.createElement('canvas');
+    const stage = new GpuStage(gpuCanvas);
+    try {
+      if (stage.isSupported()) {
+        const gpuLayers: GpuLayerSpec[] = active.map((l, idx) => ({
+          sig: `exp${idx}`,
+          effectId: l.effectId,
+          settings: l.settings,
+          text: l.text,
+          visible: l.visible,
+          opacity: l.opacity,
+          blend: l.blend,
+          tone: l.tone,
+        }));
+        const tiled = await stage.renderTiledExport(source, gpuLayers, { mix: recipe.mix });
+        signal?.throwIfAborted();
+        if (tiled) return tiled;
+      }
+    } catch {
+      // Fall through cleanly to deterministic Worker/CPU export
+    } finally {
+      stage.dispose();
+      gpuCanvas.width = 0;
+    }
+  }
+
   let worker: RenderWorkerClient | undefined;
   try {
     const api = await import('@/lib/effects/workerClient');

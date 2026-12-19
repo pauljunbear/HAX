@@ -67,7 +67,8 @@ export class RenderWorkerClient {
         if (data.type === 'error') request.reject(new Error(data.error || 'Render failed'));
         else request.resolve(data);
       };
-      w.onerror = w.onmessageerror = () => {
+      w.onerror = w.onmessageerror = (event?: Event) => {
+        event?.preventDefault?.();
         if (this.worker !== w) return;
         this.broken = true;
         this.terminate();

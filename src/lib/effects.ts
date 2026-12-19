@@ -357,7 +357,8 @@ const createSharpenEffect = (settings: Record<string, number>): KonvaFilterFunct
 // Update applyEffect signature and logic
 export const applyEffect = async (
   effectName: string | null,
-  settings: Record<string, number>
+  settings: Record<string, number>,
+  customText?: string
   // Return the Konva Filter function and parameters object
 ): Promise<[KonvaFilterFunction | null, FilterParams | null]> => {
   if (!effectName) return [null, null];
@@ -472,7 +473,7 @@ export const applyEffect = async (
       case 'colorQuantization':
         return [createColorQuantizationEffect(settings), {}];
       case 'asciiArt':
-        return [createAsciiArt(settings), {}];
+        return [createAsciiArt(settings, customText), {}];
       case 'edgeDetection':
         return [withOpacity(createEdgeDetectionEffect(settings), settings.opacity), {}];
       case 'swirl':
@@ -542,7 +543,7 @@ export const applyEffect = async (
       case 'stippleField':
         return [createStippleField(settings), {}];
       case 'kineticType':
-        return [createKineticType(settings), {}];
+        return [createKineticType(settings, customText), {}];
       case 'threadLoom':
         return [createThreadLoom(settings), {}];
       case 'refractiveGlass':

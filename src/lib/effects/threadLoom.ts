@@ -18,11 +18,12 @@ export const THREAD_MODE_NAMES = [
 ] as const;
 
 export const THREAD_PALETTES: readonly ThreadPalette[] = [
-  { name: 'Charcoal Linen', ink: [22, 22, 26], paper: [244, 238, 224], accent: [96, 86, 72] },
-  { name: 'Cobalt Silk', ink: [18, 52, 138], paper: [246, 245, 238], accent: [218, 122, 34] },
-  { name: 'Crimson Thread', ink: [156, 26, 36], paper: [247, 241, 228], accent: [34, 30, 32] },
-  { name: 'White on Obsidian', ink: [244, 244, 246], paper: [14, 14, 18], accent: [140, 150, 170] },
-  { name: 'Gold on Noir', ink: [228, 184, 86], paper: [16, 15, 18], accent: [148, 108, 42] },
+  // Vivid 2-color duotone thread pairings for dramatic woven portraits & 2-pen plotter export
+  { name: 'Charcoal Vermilion', ink: [20, 20, 24], paper: [244, 238, 224], accent: [208, 52, 34] },
+  { name: 'Cobalt Amber', ink: [18, 52, 148], paper: [246, 244, 236], accent: [228, 138, 24] },
+  { name: 'Crimson Indigo', ink: [176, 24, 38], paper: [247, 241, 228], accent: [34, 42, 118] },
+  { name: 'Silver Cyan Noir', ink: [228, 234, 244], paper: [12, 14, 20], accent: [24, 198, 228] },
+  { name: 'Gold Magenta Noir', ink: [236, 190, 72], paper: [16, 12, 18], accent: [228, 56, 152] },
 ];
 
 export const THREAD_LOOM_EFFECT: EffectConfig = {
@@ -41,19 +42,19 @@ export const THREAD_LOOM_EFFECT: EffectConfig = {
     {
       id: 'palette',
       label:
-        'Palette (0=Charcoal Linen, 1=Cobalt Silk, 2=Crimson Thread, 3=White on Obsidian, 4=Gold on Noir)',
+        'Palette (0=Charcoal Vermilion, 1=Cobalt Amber, 2=Crimson Indigo, 3=Silver Cyan Noir, 4=Gold Magenta Noir)',
       min: 0,
       max: THREAD_PALETTES.length - 1,
       defaultValue: 0,
       step: 1,
-      description: 'Thread pigment and linen ground pairing',
+      description: 'Two-color duotone thread pigment and linen ground pairing',
     },
     {
       id: 'threads',
       label: 'Thread Count',
       min: 200,
-      max: 2200,
-      defaultValue: 900,
+      max: 3000,
+      defaultValue: 1400,
       step: 50,
       description: 'Number of woven chords (or wave grating density in Moiré modes)',
     },
@@ -103,6 +104,7 @@ interface Chord {
   y1: number;
   alpha: number;
   color: RGB;
+  layer: 'primary' | 'accent';
 }
 
 interface WavePath {
@@ -201,7 +203,7 @@ function generateThreadScene(
     0,
     Math.min(THREAD_PALETTES.length - 1, Math.round(finite(settings.palette, 0)))
   );
-  const threads = Math.max(200, Math.min(2200, Math.round(finite(settings.threads, 900))));
+  const threads = Math.max(200, Math.min(3000, Math.round(finite(settings.threads, 1400))));
   const pins = Math.max(60, Math.min(240, Math.round(finite(settings.pins, 144))));
   const weightNorm = clamp01(finite(settings.weight, 42) / 100);
   const seed = Math.max(1, Math.min(999, Math.round(finite(settings.seed, 42))));
@@ -214,22 +216,33 @@ function generateThreadScene(
   const rng = mulberry32(seed * 8821 + mode * 19301 + 29);
 
   if (mode === 0 || mode === 1) {
-    // Greedy Radon Chord Reconstruction on fast downscaled residual grid
+    // 2-Color Duotone Greedy Radon Chord Reconstruction on fast downscaled residual grids:
+    // ~82% crisp primary structural shadow threads + ~18% subtle accent mid-shadow highlight threads.
     const { xs, ys, sides, ring } = buildPins(mode, width, height, pins);
     const maxRes = 96;
     const scale = maxRes / Math.max(width, height);
     const resW = Math.max(40, Math.round(width * scale));
     const resH = Math.max(30, Math.round(height * scale));
-    const residual = new Float32Array(resW * resH);
+    const primaryRes = new Float32Array(resW * resH);
+    const accentRes = new Float32Array(resW * resH);
+    const { tensor } = atlas;
 
     for (let y = 0; y < resH; y++) {
       const py = Math.min(height - 1, Math.floor(((y + 0.5) * height) / resH));
       for (let x = 0; x < resW; x++) {
         const px = Math.min(width - 1, Math.floor(((x + 0.5) * width) / resW));
-        const lum = Math.sqrt(clamp01(luma[py * width + px]));
-        const target = isDarkPaper ? lum : 1 - lum;
-        // Gentle contrast lift (gamma 0.85) so portraits emerge crisply inside the woven circle
-        residual[y * resW + x] = Math.pow(clamp01(target), 0.85);
+        const pIdx = py * width + px;
+        const lum = Math.sqrt(clamp01(luma[pIdx]));
+        const dark = isDarkPaper ? lum : 1 - lum;
+        // Tightened portrait darkness curve so bright areas stay open & facial features carve crisply.
+        const boosted = Math.pow(clamp01((dark - 0.08) * 1.25), 1.05);
+        primaryRes[y * resW + x] = boosted;
+        // Subtle mid-shadow accent residual targets cheekbones, hair/contour edges without flooding highlights.
+        const midBand = 1 - Math.abs(dark - 0.52) * 2.4;
+        const grad = tensor[pIdx * 4 + 3];
+        accentRes[y * resW + x] = clamp01(
+          Math.max(0, midBand) * 0.65 + grad * 0.45 + boosted * 0.22
+        );
       }
     }
 
@@ -241,93 +254,135 @@ function generateThreadScene(
     }
 
     const minPinGap = Math.max(6, Math.round(pins * 0.08));
-    const subtractAmt = 0.09 + weightNorm * 0.16;
-    const alphaBase = 0.14 + weightNorm * 0.36;
+    // Stronger residual subtraction & gentler per-chord opacity keep eyes/nose/features razor crisp.
+    const subtractPrimary = 0.13 + weightNorm * 0.15;
+    const subtractAccent = 0.14 + weightNorm * 0.15;
+    const alphaPrimary = 0.16 + weightNorm * 0.18;
+    const alphaAccent = 0.12 + weightNorm * 0.14;
     const chords: Chord[] = [];
 
-    // Strict undirected edge dedup prevents any diagonal chord from stacking into a black scar,
-    // paired with O(1) recent-pin cooldown so threads sweep cleanly across the whole portrait.
+    // Strict undirected edge dedup across both primary and accent layers prevents any chord
+    // from stacking into a dark scar, paired with O(1) recent-pin cooldown for sweeping weaves.
     const usedEdge = new Uint8Array(pins * pins);
     const lastUsed = new Int32Array(pins).fill(-100);
-    let curPin = Math.floor(rng() * pins);
-
     const candStride = pins > 120 ? 2 : 1;
     const samples = 18;
     const invSamples = 1 / samples;
     const invSampleCount = 1 / (samples + 1);
 
-    for (let t = 0; t < threads; t++) {
-      const x0 = rXs[curPin];
-      const y0 = rYs[curPin];
-      const side0 = sides[curPin];
-      const rowOff = curPin * pins;
-      let bestPin = -1;
-      let bestScore = -1e9;
-      const startOffset = candStride > 1 ? t & 1 : 0;
+    const primaryCount = Math.round(threads * 0.82);
+    const accentCount = threads - primaryCount;
 
-      for (let p = startOffset; p < pins; p += candStride) {
-        if (p === curPin || usedEdge[rowOff + p] || t - lastUsed[p] < 10) continue;
-        if (mode === 1 && sides[p] === side0) continue;
-        if (mode === 0) {
-          const diff = p > curPin ? p - curPin : curPin - p;
-          const wrapDiff = diff < pins - diff ? diff : pins - diff;
-          if (wrapDiff < minPinGap) continue;
+    const weavePass = (
+      count: number,
+      residual: Float32Array,
+      subtractAmt: number,
+      alphaVal: number,
+      color: RGB,
+      layer: 'primary' | 'accent',
+      startPin: number,
+      stepOffset: number
+    ): number => {
+      let curPin = startPin;
+      for (let t = 0; t < count; t++) {
+        const iter = stepOffset + t;
+        const x0 = rXs[curPin];
+        const y0 = rYs[curPin];
+        const side0 = sides[curPin];
+        const rowOff = curPin * pins;
+        let bestPin = -1;
+        let bestScore = -1e9;
+        const startOffset = candStride > 1 ? iter & 1 : 0;
+
+        for (let p = startOffset; p < pins; p += candStride) {
+          if (p === curPin || usedEdge[rowOff + p] || iter - lastUsed[p] < 10) continue;
+          if (mode === 1 && sides[p] === side0) continue;
+          if (mode === 0) {
+            const diff = p > curPin ? p - curPin : curPin - p;
+            const wrapDiff = diff < pins - diff ? diff : pins - diff;
+            if (wrapDiff < minPinGap) continue;
+          }
+
+          const x1 = rXs[p];
+          const y1 = rYs[p];
+          const dx = (x1 - x0) * invSamples;
+          const dy = (y1 - y0) * invSamples;
+
+          let sum = 0;
+          let sx = x0 + 0.5;
+          let sy = y0 + 0.5;
+          for (let s = 0; s <= samples; s++) {
+            sum += residual[(sy | 0) * resW + (sx | 0)];
+            sx += dx;
+            sy += dy;
+          }
+          const score = sum * invSampleCount;
+          if (score > bestScore) {
+            bestScore = score;
+            bestPin = p;
+          }
         }
 
-        const x1 = rXs[p];
-        const y1 = rYs[p];
-        const dx = (x1 - x0) * invSamples;
-        const dy = (y1 - y0) * invSamples;
+        if (bestPin === -1) break;
 
-        let sum = 0;
+        // Subtract ink along winning chord from residual map
+        const bx1 = rXs[bestPin];
+        const by1 = rYs[bestPin];
+        const steps = Math.max(12, Math.ceil(Math.hypot(bx1 - x0, by1 - y0)));
+        const invSteps = 1 / steps;
+        const ddx = (bx1 - x0) * invSteps;
+        const ddy = (by1 - y0) * invSteps;
         let sx = x0 + 0.5;
         let sy = y0 + 0.5;
-        for (let s = 0; s <= samples; s++) {
-          sum += residual[(sy | 0) * resW + (sx | 0)];
-          sx += dx;
-          sy += dy;
+        for (let s = 0; s <= steps; s++) {
+          const idx = (sy | 0) * resW + (sx | 0);
+          const nextVal = residual[idx] - subtractAmt;
+          residual[idx] = nextVal < -0.15 ? -0.15 : nextVal;
+          sx += ddx;
+          sy += ddy;
         }
-        const score = sum * invSampleCount;
-        if (score > bestScore) {
-          bestScore = score;
-          bestPin = p;
-        }
+
+        chords.push({
+          x0: xs[curPin],
+          y0: ys[curPin],
+          x1: xs[bestPin],
+          y1: ys[bestPin],
+          alpha: alphaVal,
+          color,
+          layer,
+        });
+
+        usedEdge[rowOff + bestPin] = 1;
+        usedEdge[bestPin * pins + curPin] = 1;
+        lastUsed[curPin] = iter;
+        curPin = bestPin;
       }
+      return curPin;
+    };
 
-      if (bestPin === -1) break;
-
-      // Subtract ink along winning chord from residual map
-      const bx1 = rXs[bestPin];
-      const by1 = rYs[bestPin];
-      const steps = Math.max(12, Math.ceil(Math.hypot(bx1 - x0, by1 - y0)));
-      const invSteps = 1 / steps;
-      const ddx = (bx1 - x0) * invSteps;
-      const ddy = (by1 - y0) * invSteps;
-      let sx = x0 + 0.5;
-      let sy = y0 + 0.5;
-      for (let s = 0; s <= steps; s++) {
-        const idx = (sy | 0) * resW + (sx | 0);
-        const nextVal = residual[idx] - subtractAmt;
-        residual[idx] = nextVal < -0.15 ? -0.15 : nextVal;
-        sx += ddx;
-        sy += ddy;
-      }
-
-      const useAccent = pal.accent !== undefined && t % 17 === 0 && bestScore > 0.35;
-      chords.push({
-        x0: xs[curPin],
-        y0: ys[curPin],
-        x1: xs[bestPin],
-        y1: ys[bestPin],
-        alpha: alphaBase,
-        color: useAccent ? accent : pal.ink,
-      });
-
-      usedEdge[rowOff + bestPin] = 1;
-      usedEdge[bestPin * pins + curPin] = 1;
-      lastUsed[curPin] = t;
-      curPin = bestPin;
-    }
+    const startPrimary = Math.floor(rng() * pins);
+    weavePass(
+      primaryCount,
+      primaryRes,
+      subtractPrimary,
+      alphaPrimary,
+      pal.ink,
+      'primary',
+      startPrimary,
+      0
+    );
+    const startAccent =
+      (startPrimary + Math.floor(rng() * pins * 0.5) + Math.floor(pins * 0.25)) % pins;
+    weavePass(
+      accentCount,
+      accentRes,
+      subtractAccent,
+      alphaAccent,
+      accent,
+      'accent',
+      startAccent,
+      primaryCount
+    );
 
     return { width, height, mode, paper: pal.paper, isDarkPaper, ring, chords, paths: [] };
   }
@@ -658,14 +713,25 @@ export function buildThreadLoomSvg(
   }
 
   if (scene.chords.length > 0) {
-    parts.push(`<g stroke-width="${chordStrokeW}" stroke-linecap="round">`);
+    // Separate primary and accent threads into named SVG groups for 1-click multi-pen plotting / Figma layers
+    const primaryLines: string[] = [];
+    const accentLines: string[] = [];
     for (let i = 0; i < scene.chords.length; i++) {
       const c = scene.chords[i];
-      parts.push(
-        `<line x1="${fmt(c.x0)}" y1="${fmt(c.y0)}" x2="${fmt(c.x1)}" y2="${fmt(c.y1)}" stroke="${rgbStr(c.color)}" stroke-opacity="${fmt(c.alpha)}"/>`
-      );
+      const line = `<line x1="${fmt(c.x0)}" y1="${fmt(c.y0)}" x2="${fmt(c.x1)}" y2="${fmt(c.y1)}" stroke="${rgbStr(c.color)}" stroke-opacity="${fmt(c.alpha)}"/>`;
+      if (c.layer === 'accent') accentLines.push(line);
+      else primaryLines.push(line);
     }
-    parts.push(`</g>`);
+    if (primaryLines.length > 0) {
+      parts.push(`<g id="loom-primary" stroke-width="${chordStrokeW}" stroke-linecap="round">`);
+      parts.push(...primaryLines);
+      parts.push(`</g>`);
+    }
+    if (accentLines.length > 0) {
+      parts.push(`<g id="loom-accent" stroke-width="${chordStrokeW}" stroke-linecap="round">`);
+      parts.push(...accentLines);
+      parts.push(`</g>`);
+    }
   }
 
   if (scene.paths.length > 0) {

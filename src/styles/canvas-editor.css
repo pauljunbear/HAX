@@ -60,7 +60,8 @@
 .hx .q-head .q-open {
   padding-inline: 12px;
 }
-.hx .q-head .q-remix {
+.hx .q-head .q-remix,
+.hx .q-head .q-wall {
   padding-inline: 11px;
   gap: 6px;
   font-size: 14px;
@@ -469,6 +470,7 @@
   .hx .q-head .hx-primary svg,
   .hx .q-open span,
   .hx .q-remix span,
+  .hx .q-wall span,
   .hx .q-layers span {
     display: none;
   }
@@ -515,21 +517,21 @@
 }
 @media (max-width: 375px) {
   .hx .q-head {
-    padding: 0 6px;
+    padding: 0 5px;
   }
   .hx .q-head h1 svg {
     display: none;
   }
   .hx .q-head h1 {
-    font-size: 16px;
-    margin-right: 2px;
+    font-size: 15px;
+    margin-right: 1px;
   }
   .hx .q-head button {
-    min-width: 31px;
-    padding-inline: 4px;
+    min-width: 28px;
+    padding-inline: 2px;
   }
   .hx .q-head .hx-primary {
-    padding-inline: 10px;
+    padding-inline: 9px;
     font-size: 12px;
   }
   .hx .q-editor {

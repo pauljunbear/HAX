@@ -1,0 +1,289 @@
+/* Instant 16-Up GPU Directions Wall — Quiet Studio warm paper aesthetic */
+
+.hx-dwall-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 2.5vw, 28px);
+  background: rgba(25, 23, 20, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.hx-dwall {
+  --dw-bg: #f6f5f1;
+  --dw-surface: #ffffff;
+  --dw-ink: #232321;
+  --dw-sub: #686863;
+  --dw-hairline: rgba(32, 24, 11, 0.1);
+  --dw-accent: #f34b1b;
+  color-scheme: light;
+  display: flex;
+  flex-direction: column;
+  width: min(1120px, 100%);
+  max-height: min(880px, 90dvh);
+  border-radius: 22px;
+  background: var(--dw-bg);
+  color: var(--dw-ink);
+  box-shadow:
+    0 24px 80px rgba(24, 20, 14, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.65);
+  overflow: hidden;
+}
+
+.hx-dwall-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px clamp(16px, 2.6vw, 28px) 12px;
+}
+
+.hx-dwall-title-group {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.hx-dwall-title-group h2 {
+  margin: 0;
+  font: 650 22px/1.2 var(--font-hanken, system-ui, -apple-system, sans-serif);
+  letter-spacing: -0.03em;
+  color: var(--dw-ink);
+}
+
+.hx-dwall-timing {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--dw-sub);
+  background: rgba(40, 39, 22, 0.06);
+  white-space: nowrap;
+}
+
+.hx-dwall-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.hx-dwall-shuffle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dw-ink);
+  background: var(--dw-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--dw-hairline),
+    0 1px 3px rgba(32, 24, 11, 0.08);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease-out,
+    box-shadow 0.14s ease-out,
+    color 0.14s ease-out;
+}
+
+.hx-dwall-shuffle:hover {
+  background: #fdfcfa;
+  box-shadow:
+    inset 0 0 0 1px rgba(243, 75, 27, 0.38),
+    0 2px 6px rgba(32, 24, 11, 0.12);
+  color: var(--dw-accent);
+}
+
+.hx-dwall-shuffle:focus-visible,
+.hx-dwall-close:focus-visible,
+.hx-dwall-filter:focus-visible,
+.hx-dwall-tile:focus-visible {
+  outline: 2px solid var(--dw-accent);
+  outline-offset: 2px;
+}
+
+.hx-dwall-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dw-sub);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease-out,
+    color 0.14s ease-out;
+}
+
+.hx-dwall-close:hover {
+  background: rgba(40, 39, 22, 0.08);
+  color: var(--dw-ink);
+}
+
+.hx-dwall-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 clamp(16px, 2.6vw, 28px) 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hx-dwall-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.hx-dwall-filter {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--dw-sub);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(39, 33, 14, 0.14);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s ease-out,
+    color 0.14s ease-out,
+    box-shadow 0.14s ease-out;
+}
+
+.hx-dwall-filter:hover {
+  color: var(--dw-ink);
+  background: rgba(40, 39, 22, 0.06);
+}
+
+.hx-dwall-filter[aria-pressed='true'],
+.hx-dwall-filter[aria-pressed='true']:hover {
+  color: #fff;
+  background: var(--dw-ink);
+  box-shadow: none;
+}
+
+.hx-dwall-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding: 4px clamp(16px, 2.6vw, 28px) clamp(18px, 2.8vw, 28px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.hx-dwall-tile {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: var(--dw-surface);
+  box-shadow:
+    inset 0 0 0 1px var(--dw-hairline),
+    0 2px 8px rgba(24, 20, 14, 0.05);
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.16s ease-out;
+}
+
+.hx-dwall-tile:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 1.5px rgba(243, 75, 27, 0.45),
+    0 10px 24px rgba(24, 20, 14, 0.12);
+}
+
+.hx-dwall-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #eceae3;
+  overflow: hidden;
+}
+
+.hx-dwall-thumb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hx-dwall-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 11px;
+}
+
+.hx-dwall-name {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  color: var(--dw-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hx-dwall-sub {
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.3;
+  color: var(--dw-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 920px) {
+  .hx-dwall-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 580px) {
+  .hx-dwall-backdrop {
+    padding: 8px;
+  }
+  .hx-dwall {
+    max-height: 94dvh;
+    border-radius: 16px;
+  }
+  .hx-dwall-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .hx-dwall-head {
+    padding: 14px 14px 10px;
+  }
+  .hx-dwall-filters {
+    padding: 0 14px 12px;
+  }
+  .hx-dwall-shuffle span {
+    font-size: 12px;
+  }
+}

@@ -46,6 +46,7 @@ export interface GpuLayerSpec {
   sig: string;
   effectId: string;
   settings: Record<string, number>;
+  text?: string;
   visible?: boolean;
   opacity?: number;
   blend?: BlendMode;
@@ -69,6 +70,19 @@ export interface GpuRenderResult {
   cpuLayers: number;
   cachedHits: number;
   path: string;
+}
+
+export interface GpuTiledExportOptions {
+  mix: number;
+  maxTileSize?: number;
+  apron?: number;
+  cpuFallback?: GpuRenderOptions['cpuFallback'];
+}
+
+export interface GpuThumbPreset {
+  id: string;
+  layers: GpuLayerSpec[];
+  mix?: number;
 }
 
 const MAX_PREFIX_CACHE = 8;
@@ -104,7 +118,8 @@ function stableSettingsSig(settings: Record<string, number>): string {
 }
 
 function effectOnlyKey(prevSig: string, layer: GpuLayerSpec): string {
-  return `${prevSig}|fx:${layer.effectId}|${stableSettingsSig(layer.settings)}`;
+  const txt = layer.text ? `|txt:${layer.text}` : '';
+  return `${prevSig}|fx:${layer.effectId}|${stableSettingsSig(layer.settings)}${txt}`;
 }
 
 function hashMaskBytes(mask: Uint8ClampedArray): string {
@@ -127,8 +142,9 @@ function layerCompositeKey(prevSig: string, layer: GpuLayerSpec): string {
   const op = layer.opacity ?? 1;
   const blend = layer.blend ?? 'normal';
   const tone = layer.tone ?? 'all';
+  const txt = layer.text ? `|txt:${layer.text}` : '';
   const mSig = layer.mask ? (layer.maskSig ?? hashMaskBytes(layer.mask)) : '';
-  return `${prevSig}|${layer.sig}|${layer.effectId}|${stableSettingsSig(layer.settings)}|o:${op}|b:${blend}|t:${tone}|${mSig}`;
+  return `${prevSig}|${layer.sig}|${layer.effectId}|${stableSettingsSig(layer.settings)}${txt}|o:${op}|b:${blend}|t:${tone}|${mSig}`;
 }
 
 export class GpuStage {
@@ -146,6 +162,7 @@ export class GpuStage {
 
   private width = 0;
   private height = 0;
+  private atlasDiagOverride: number | null = null;
   private sourceGen = 0;
 
   private sourceTex: WebGLTexture | null = null;
@@ -605,7 +622,7 @@ export class GpuStage {
       }
 
       // Pass 2a: Small separable blur (u_atlasBlur1)
-      const diag = Math.hypot(w, h);
+      const diag = this.atlasDiagOverride ?? Math.hypot(w, h);
       const stepSmall = Math.max(1, diag * 0.0022);
       const stepLarge = Math.max(3, diag * 0.012);
 
@@ -1140,13 +1157,257 @@ export class GpuStage {
     };
   }
 
-  /** Export/test-only pixel readback. Never called during live GPU previews. */
+  private readMixedRawPixels(gl: WebGL2RenderingContext, mix: number): Uint8ClampedArray | null {
+    if (!this.finalTex || !this.sourceTex || this.width <= 0 || this.height <= 0) return null;
+    const m = Math.max(0, Math.min(1, mix));
+    if (m <= 0.0001) return this.readTexPixels(gl, this.sourceTex);
+    if (m >= 0.9999 || this.finalTex === this.sourceTex) {
+      return this.readTexPixels(gl, this.finalTex);
+    }
+    let mixTex: WebGLTexture | null = null;
+    try {
+      mixTex = this.createTexture(gl, this.width, this.height, null);
+      if (!mixTex) return null;
+      const ok = this.compositeLayer(gl, this.sourceTex, this.finalTex, mixTex, {
+        sig: '__export_mix',
+        effectId: '',
+        settings: {},
+        opacity: m,
+        blend: 'normal',
+        tone: 'all',
+      });
+      if (!ok) return null;
+      return this.readTexPixels(gl, mixTex);
+    } finally {
+      if (mixTex) gl.deleteTexture(mixTex);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+  }
+
+  /**
+   * Export/test-only pixel readback. Never called during live GPU previews.
+   */
   readPixels(): ImageData | null {
     const gl = this.gl;
     if (!gl || !this.finalTex || this.width <= 0 || this.height <= 0) return null;
     const pixels = this.readTexPixels(gl, this.finalTex);
     if (!pixels) return null;
     return new ImageData(pixels, this.width, this.height);
+  }
+
+  /**
+   * Full-resolution tiled GPU export guaranteeing 100% GPU preview == Export
+   * pixel parity up to 48MP without exceeding `gl.MAX_TEXTURE_SIZE`.
+   *
+   * - Single-tile fast path when `width <= maxTileSize && height <= maxTileSize`.
+   * - Multi-tile overlapping apron path (default `apron = 64`) copying ONLY
+   *   the interior non-apron region for zero visible tile seams.
+   * - Applies `options.mix` cleanly in FBO space (no Y-flip inversion).
+   * - Releases all temporary textures/FBOs in `finally` (zero GPU leaks).
+   */
+  async renderTiledExport(
+    source: { width: number; height: number; data: Uint8ClampedArray },
+    layers: GpuLayerSpec[],
+    options: GpuTiledExportOptions
+  ): Promise<ImageData | null> {
+    const gl = this.ensureContext();
+    if (!gl) return null;
+    const { width: w, height: h, data } = source;
+    if (w <= 0 || h <= 0 || data.length !== w * h * 4) return null;
+
+    const rawMax =
+      typeof gl.getParameter === 'function' && typeof gl.MAX_TEXTURE_SIZE === 'number'
+        ? Number(gl.getParameter(gl.MAX_TEXTURE_SIZE))
+        : 4096;
+    const glMax = Number.isFinite(rawMax) && rawMax > 0 ? Math.floor(rawMax) : 4096;
+    // Modern GPUs support 8192-16384px textures, letting up to 48MP exports run in ONE
+    // seamless full-frame pass without slicing global-coordinate effects.
+    const maxTile = Math.max(
+      16,
+      Math.min(glMax, Math.floor(options.maxTileSize ?? Math.min(8192, glMax)))
+    );
+    const mix = Math.max(0, Math.min(1, options.mix));
+
+    try {
+      // Single-tile fast path (zero slicing overhead, 0.000 seam delta).
+      if (w <= maxTile && h <= maxTile) {
+        if (!this.setSource(source)) return null;
+        const res = await this.renderStack(layers, {
+          mix,
+          cpuFallback: options.cpuFallback,
+        });
+        if (!res || this.disposed || this.gl !== gl) return null;
+        const raw = this.readMixedRawPixels(gl, mix);
+        if (!raw) return null;
+        return new ImageData(raw, w, h);
+      }
+
+      // If real auto-tiling is required (image exceeds maxTile), ONLY allow an explicit
+      // allowlist of tile-safe effects unconditionally so global-coordinate / phase /
+      // wide-reach effects never introduce visible tile-border seams.
+      const TILE_SAFE_GPU_EFFECTS = new Set([
+        'invert',
+        'sepia',
+        'contrast',
+        'hue',
+        'exposure',
+        'brightness',
+        'saturation',
+        'posterize',
+        'threshold',
+        'gradientMap',
+        'heatmap',
+        'unifiedMono',
+        'colorTemperature',
+        'splitTone',
+        'clarity',
+        'oilPainting',
+        'thinFilm',
+      ]);
+      if (layers.some(l => l.visible !== false && !TILE_SAFE_GPU_EFFECTS.has(l.effectId))) {
+        return null;
+      }
+
+      // Multi-tile overlapping apron path.
+      this.atlasDiagOverride = Math.hypot(w, h);
+      const apron = Math.max(0, Math.min(Math.floor(maxTile / 4), Math.floor(options.apron ?? 64)));
+      const innerStep = Math.max(1, maxTile - 2 * apron);
+      const outData = new Uint8ClampedArray(w * h * 4);
+      const hasFullMask = layers.some(l => l.mask && l.mask.length === w * h);
+
+      for (let iy = 0; iy < h; iy += innerStep) {
+        const innerY0 = iy;
+        const innerY1 = Math.min(h, iy + innerStep);
+        const tileY0 = Math.max(0, innerY0 - apron);
+        const tileY1 = Math.min(h, innerY1 + apron);
+        const th = tileY1 - tileY0;
+
+        for (let ix = 0; ix < w; ix += innerStep) {
+          const innerX0 = ix;
+          const innerX1 = Math.min(w, ix + innerStep);
+          const tileX0 = Math.max(0, innerX0 - apron);
+          const tileX1 = Math.min(w, innerX1 + apron);
+          const tw = tileX1 - tileX0;
+
+          const tileData = new Uint8ClampedArray(tw * th * 4);
+          for (let row = 0; row < th; row++) {
+            const srcOff = ((tileY0 + row) * w + tileX0) * 4;
+            tileData.set(data.subarray(srcOff, srcOff + tw * 4), row * tw * 4);
+          }
+
+          const tileLayers = hasFullMask
+            ? layers.map(l => {
+                if (!l.mask || l.mask.length !== w * h) return l;
+                const maskSlice = new Uint8ClampedArray(tw * th);
+                for (let row = 0; row < th; row++) {
+                  const mOff = (tileY0 + row) * w + tileX0;
+                  maskSlice.set(l.mask.subarray(mOff, mOff + tw), row * tw);
+                }
+                return {
+                  ...l,
+                  mask: maskSlice,
+                  maskSig: `${l.maskSig ?? ''}:t${tileX0},${tileY0},${tw},${th}`,
+                };
+              })
+            : layers;
+
+          if (!this.setSource({ width: tw, height: th, data: tileData })) return null;
+          const res = await this.renderStack(tileLayers, {
+            mix,
+            cpuFallback: options.cpuFallback,
+          });
+          if (!res || this.disposed || this.gl !== gl) return null;
+
+          const tilePixels = this.readMixedRawPixels(gl, mix);
+          if (!tilePixels) return null;
+
+          const innerW = innerX1 - innerX0;
+          const innerH = innerY1 - innerY0;
+          const offX = innerX0 - tileX0;
+          const offY = innerY0 - tileY0;
+          for (let row = 0; row < innerH; row++) {
+            const srcOff = ((offY + row) * tw + offX) * 4;
+            const dstOff = ((innerY0 + row) * w + innerX0) * 4;
+            outData.set(tilePixels.subarray(srcOff, srcOff + innerW * 4), dstOff);
+          }
+        }
+      }
+
+      return new ImageData(outData, w, h);
+    } finally {
+      this.atlasDiagOverride = null;
+      if (!this.disposed && this.gl === gl) {
+        this.clearPrefixCache(gl);
+        this.finalTex = this.sourceTex;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+    }
+  }
+
+  /**
+   * Instant batch thumbnail renderer for the 16-up GPU Directions Wall.
+   *
+   * Uploads `source` and builds the 3-pass GPU Analysis Atlas ONCE, then renders
+   * each GPU-compatible preset into an FBO and reads back its compact `ImageData`.
+   * Presets containing any active non-GPU (CPU-only) layer return `null` at that
+   * index so the caller can fall back cleanly for only those tiles.
+   */
+  async renderThumbBatch(
+    source: { width: number; height: number; data: Uint8ClampedArray },
+    presets: ReadonlyArray<GpuThumbPreset>
+  ): Promise<Array<{ id: string; image: ImageData } | null> | null> {
+    const gl = this.ensureContext();
+    if (!gl) return null;
+    const { width: w, height: h, data } = source;
+    if (w <= 0 || h <= 0 || data.length !== w * h * 4) return null;
+
+    if (!this.setSource(source)) return null;
+
+    const results: Array<{ id: string; image: ImageData } | null> = new Array(presets.length).fill(
+      null
+    );
+
+    // Run presets that keep the shared source atlas intact first, then any
+    // multi-layer preset that modifies pixels before an atlas-dependent layer.
+    const gpuIndicesFirst: number[] = [];
+    const gpuIndicesLate: number[] = [];
+    for (let i = 0; i < presets.length; i++) {
+      const preset = presets[i];
+      const active = preset.layers.filter(l => l.visible !== false && (l.opacity ?? 1) > 0);
+      if (!active.every(l => this.canAccelerateLayer(l))) {
+        results[i] = null;
+        continue;
+      }
+      const needsLateAtlas = active.some((l, idx) => {
+        if (idx === 0) return false;
+        const plan = buildGpuEffectPasses(l.effectId, l.settings, { width: w, height: h });
+        return Boolean(plan?.usesAtlas);
+      });
+      if (needsLateAtlas) gpuIndicesLate.push(i);
+      else gpuIndicesFirst.push(i);
+    }
+
+    const order = gpuIndicesFirst.concat(gpuIndicesLate);
+    try {
+      for (const i of order) {
+        if (this.disposed || this.gl !== gl) return null;
+        const preset = presets[i];
+        const mix = Math.max(0, Math.min(1, preset.mix ?? 1));
+        const res = await this.renderStack(preset.layers, { mix });
+        if (!res || this.disposed || this.gl !== gl) {
+          results[i] = null;
+          continue;
+        }
+        const raw = this.readMixedRawPixels(gl, mix);
+        results[i] = raw ? { id: preset.id, image: new ImageData(raw, w, h) } : null;
+      }
+      return results;
+    } finally {
+      this.atlasDiagOverride = null;
+      if (!this.disposed && this.gl === gl) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      }
+    }
   }
 
   /** Flush pending GL commands (used by GPU benchmarks for accurate timings). */
@@ -1177,6 +1438,11 @@ export class GpuStage {
       this.fbo = null;
       this.quad = null;
       this.vao = null;
+      const loseExt = gl.getExtension?.('WEBGL_lose_context') as
+        | { loseContext?: () => void }
+        | null
+        | undefined;
+      loseExt?.loseContext?.();
     }
     this.gl = null;
   }

@@ -112,6 +112,597 @@ export interface KineticTypeSettings {
   seed?: number;
 }
 
+type StrokePoly = readonly (readonly [number, number])[];
+type StrokeGlyph = readonly StrokePoly[];
+
+// Single-stroke Hershey-style vector polyline font in normalized [0..1] x [0..1] coordinates.
+// Keeps glyphs legible and AxiDraw pen-plotter ready with minimal pen lifts.
+const STROKE_FONT: Record<string, StrokeGlyph> = {
+  ' ': [],
+  A: [
+    [
+      [0.18, 0.86],
+      [0.5, 0.14],
+      [0.82, 0.86],
+    ],
+    [
+      [0.29, 0.62],
+      [0.71, 0.62],
+    ],
+  ],
+  B: [
+    [
+      [0.24, 0.86],
+      [0.24, 0.14],
+      [0.64, 0.14],
+      [0.78, 0.26],
+      [0.78, 0.39],
+      [0.64, 0.49],
+      [0.24, 0.49],
+    ],
+    [
+      [0.64, 0.49],
+      [0.8, 0.61],
+      [0.8, 0.74],
+      [0.64, 0.86],
+      [0.24, 0.86],
+    ],
+  ],
+  C: [
+    [
+      [0.8, 0.28],
+      [0.64, 0.14],
+      [0.36, 0.14],
+      [0.2, 0.3],
+      [0.2, 0.7],
+      [0.36, 0.86],
+      [0.64, 0.86],
+      [0.8, 0.72],
+    ],
+  ],
+  D: [
+    [
+      [0.24, 0.14],
+      [0.24, 0.86],
+      [0.58, 0.86],
+      [0.78, 0.7],
+      [0.78, 0.3],
+      [0.58, 0.14],
+      [0.24, 0.14],
+    ],
+  ],
+  E: [
+    [
+      [0.78, 0.14],
+      [0.24, 0.14],
+      [0.24, 0.86],
+      [0.78, 0.86],
+    ],
+    [
+      [0.24, 0.49],
+      [0.68, 0.49],
+    ],
+  ],
+  F: [
+    [
+      [0.78, 0.14],
+      [0.24, 0.14],
+      [0.24, 0.86],
+    ],
+    [
+      [0.24, 0.49],
+      [0.66, 0.49],
+    ],
+  ],
+  G: [
+    [
+      [0.8, 0.28],
+      [0.64, 0.14],
+      [0.36, 0.14],
+      [0.2, 0.3],
+      [0.2, 0.7],
+      [0.36, 0.86],
+      [0.66, 0.86],
+      [0.8, 0.72],
+      [0.8, 0.52],
+      [0.52, 0.52],
+    ],
+  ],
+  H: [
+    [
+      [0.22, 0.14],
+      [0.22, 0.86],
+    ],
+    [
+      [0.78, 0.14],
+      [0.78, 0.86],
+    ],
+    [
+      [0.22, 0.5],
+      [0.78, 0.5],
+    ],
+  ],
+  I: [
+    [
+      [0.3, 0.14],
+      [0.7, 0.14],
+    ],
+    [
+      [0.5, 0.14],
+      [0.5, 0.86],
+    ],
+    [
+      [0.3, 0.86],
+      [0.7, 0.86],
+    ],
+  ],
+  J: [
+    [
+      [0.72, 0.14],
+      [0.72, 0.72],
+      [0.58, 0.86],
+      [0.34, 0.86],
+      [0.2, 0.72],
+    ],
+  ],
+  K: [
+    [
+      [0.24, 0.14],
+      [0.24, 0.86],
+    ],
+    [
+      [0.78, 0.14],
+      [0.24, 0.54],
+      [0.78, 0.86],
+    ],
+  ],
+  L: [
+    [
+      [0.26, 0.14],
+      [0.26, 0.86],
+      [0.78, 0.86],
+    ],
+  ],
+  M: [
+    [
+      [0.18, 0.86],
+      [0.18, 0.14],
+      [0.5, 0.56],
+      [0.82, 0.14],
+      [0.82, 0.86],
+    ],
+  ],
+  N: [
+    [
+      [0.22, 0.86],
+      [0.22, 0.14],
+      [0.78, 0.86],
+      [0.78, 0.14],
+    ],
+  ],
+  O: [
+    [
+      [0.36, 0.14],
+      [0.64, 0.14],
+      [0.8, 0.3],
+      [0.8, 0.7],
+      [0.64, 0.86],
+      [0.36, 0.86],
+      [0.2, 0.7],
+      [0.2, 0.3],
+      [0.36, 0.14],
+    ],
+  ],
+  P: [
+    [
+      [0.24, 0.86],
+      [0.24, 0.14],
+      [0.64, 0.14],
+      [0.78, 0.27],
+      [0.78, 0.41],
+      [0.64, 0.54],
+      [0.24, 0.54],
+    ],
+  ],
+  Q: [
+    [
+      [0.36, 0.14],
+      [0.64, 0.14],
+      [0.8, 0.3],
+      [0.8, 0.7],
+      [0.64, 0.86],
+      [0.36, 0.86],
+      [0.2, 0.7],
+      [0.2, 0.3],
+      [0.36, 0.14],
+    ],
+    [
+      [0.56, 0.66],
+      [0.84, 0.9],
+    ],
+  ],
+  R: [
+    [
+      [0.24, 0.86],
+      [0.24, 0.14],
+      [0.64, 0.14],
+      [0.78, 0.26],
+      [0.78, 0.4],
+      [0.64, 0.52],
+      [0.24, 0.52],
+    ],
+    [
+      [0.5, 0.52],
+      [0.78, 0.86],
+    ],
+  ],
+  S: [
+    [
+      [0.78, 0.26],
+      [0.62, 0.14],
+      [0.34, 0.14],
+      [0.2, 0.26],
+      [0.2, 0.39],
+      [0.34, 0.49],
+      [0.66, 0.52],
+      [0.8, 0.63],
+      [0.8, 0.74],
+      [0.66, 0.86],
+      [0.34, 0.86],
+      [0.2, 0.74],
+    ],
+  ],
+  T: [
+    [
+      [0.18, 0.14],
+      [0.82, 0.14],
+    ],
+    [
+      [0.5, 0.14],
+      [0.5, 0.86],
+    ],
+  ],
+  U: [
+    [
+      [0.22, 0.14],
+      [0.22, 0.7],
+      [0.36, 0.86],
+      [0.64, 0.86],
+      [0.78, 0.7],
+      [0.78, 0.14],
+    ],
+  ],
+  V: [
+    [
+      [0.18, 0.14],
+      [0.5, 0.86],
+      [0.82, 0.14],
+    ],
+  ],
+  W: [
+    [
+      [0.14, 0.14],
+      [0.3, 0.86],
+      [0.5, 0.46],
+      [0.7, 0.86],
+      [0.86, 0.14],
+    ],
+  ],
+  X: [
+    [
+      [0.2, 0.14],
+      [0.8, 0.86],
+    ],
+    [
+      [0.8, 0.14],
+      [0.2, 0.86],
+    ],
+  ],
+  Y: [
+    [
+      [0.2, 0.14],
+      [0.5, 0.5],
+      [0.8, 0.14],
+    ],
+    [
+      [0.5, 0.5],
+      [0.5, 0.86],
+    ],
+  ],
+  Z: [
+    [
+      [0.2, 0.14],
+      [0.8, 0.14],
+      [0.2, 0.86],
+      [0.8, 0.86],
+    ],
+  ],
+  '0': [
+    [
+      [0.36, 0.14],
+      [0.64, 0.14],
+      [0.8, 0.3],
+      [0.8, 0.7],
+      [0.64, 0.86],
+      [0.36, 0.86],
+      [0.2, 0.7],
+      [0.2, 0.3],
+      [0.36, 0.14],
+    ],
+    [
+      [0.26, 0.76],
+      [0.74, 0.24],
+    ],
+  ],
+  '1': [
+    [
+      [0.34, 0.28],
+      [0.52, 0.14],
+      [0.52, 0.86],
+    ],
+    [
+      [0.3, 0.86],
+      [0.74, 0.86],
+    ],
+  ],
+  '2': [
+    [
+      [0.22, 0.28],
+      [0.38, 0.14],
+      [0.66, 0.14],
+      [0.78, 0.28],
+      [0.78, 0.42],
+      [0.2, 0.86],
+      [0.8, 0.86],
+    ],
+  ],
+  '3': [
+    [
+      [0.22, 0.26],
+      [0.38, 0.14],
+      [0.66, 0.14],
+      [0.78, 0.28],
+      [0.78, 0.39],
+      [0.62, 0.49],
+      [0.44, 0.49],
+    ],
+    [
+      [0.62, 0.49],
+      [0.8, 0.6],
+      [0.8, 0.74],
+      [0.64, 0.86],
+      [0.36, 0.86],
+      [0.2, 0.74],
+    ],
+  ],
+  '4': [
+    [
+      [0.66, 0.86],
+      [0.66, 0.14],
+      [0.18, 0.62],
+      [0.82, 0.62],
+    ],
+  ],
+  '5': [
+    [
+      [0.76, 0.14],
+      [0.24, 0.14],
+      [0.22, 0.48],
+      [0.62, 0.48],
+      [0.78, 0.6],
+      [0.78, 0.74],
+      [0.64, 0.86],
+      [0.34, 0.86],
+      [0.2, 0.74],
+    ],
+  ],
+  '6': [
+    [
+      [0.74, 0.22],
+      [0.58, 0.14],
+      [0.36, 0.14],
+      [0.2, 0.32],
+      [0.2, 0.72],
+      [0.36, 0.86],
+      [0.64, 0.86],
+      [0.78, 0.72],
+      [0.78, 0.58],
+      [0.64, 0.48],
+      [0.2, 0.48],
+    ],
+  ],
+  '7': [
+    [
+      [0.2, 0.14],
+      [0.8, 0.14],
+      [0.38, 0.86],
+    ],
+  ],
+  '8': [
+    [
+      [0.36, 0.49],
+      [0.24, 0.39],
+      [0.24, 0.26],
+      [0.38, 0.14],
+      [0.62, 0.14],
+      [0.76, 0.26],
+      [0.76, 0.39],
+      [0.64, 0.49],
+      [0.36, 0.49],
+      [0.2, 0.6],
+      [0.2, 0.74],
+      [0.36, 0.86],
+      [0.64, 0.86],
+      [0.8, 0.74],
+      [0.8, 0.6],
+      [0.64, 0.49],
+    ],
+  ],
+  '9': [
+    [
+      [0.78, 0.48],
+      [0.36, 0.48],
+      [0.22, 0.38],
+      [0.22, 0.24],
+      [0.36, 0.14],
+      [0.64, 0.14],
+      [0.78, 0.28],
+      [0.78, 0.68],
+      [0.62, 0.86],
+      [0.38, 0.86],
+      [0.24, 0.78],
+    ],
+  ],
+  '!': [
+    [
+      [0.5, 0.14],
+      [0.5, 0.64],
+    ],
+    [
+      [0.5, 0.8],
+      [0.5, 0.86],
+    ],
+  ],
+  '?': [
+    [
+      [0.24, 0.28],
+      [0.38, 0.14],
+      [0.64, 0.14],
+      [0.78, 0.28],
+      [0.78, 0.4],
+      [0.5, 0.54],
+      [0.5, 0.66],
+    ],
+    [
+      [0.5, 0.8],
+      [0.5, 0.86],
+    ],
+  ],
+  '&': [
+    [
+      [0.82, 0.84],
+      [0.26, 0.34],
+      [0.26, 0.22],
+      [0.4, 0.14],
+      [0.58, 0.14],
+      [0.66, 0.26],
+      [0.6, 0.38],
+      [0.22, 0.62],
+      [0.22, 0.76],
+      [0.38, 0.86],
+      [0.6, 0.86],
+      [0.78, 0.62],
+    ],
+  ],
+  '*': [
+    [
+      [0.5, 0.2],
+      [0.5, 0.8],
+    ],
+    [
+      [0.24, 0.35],
+      [0.76, 0.65],
+    ],
+    [
+      [0.76, 0.35],
+      [0.24, 0.65],
+    ],
+  ],
+  '+': [
+    [
+      [0.5, 0.24],
+      [0.5, 0.76],
+    ],
+    [
+      [0.24, 0.5],
+      [0.76, 0.5],
+    ],
+  ],
+  '-': [
+    [
+      [0.24, 0.5],
+      [0.76, 0.5],
+    ],
+  ],
+  '/': [
+    [
+      [0.22, 0.86],
+      [0.78, 0.14],
+    ],
+  ],
+  ':': [
+    [
+      [0.5, 0.34],
+      [0.5, 0.38],
+    ],
+    [
+      [0.5, 0.68],
+      [0.5, 0.72],
+    ],
+  ],
+  '#': [
+    [
+      [0.36, 0.18],
+      [0.3, 0.82],
+    ],
+    [
+      [0.7, 0.18],
+      [0.64, 0.82],
+    ],
+    [
+      [0.18, 0.38],
+      [0.82, 0.38],
+    ],
+    [
+      [0.18, 0.62],
+      [0.82, 0.62],
+    ],
+  ],
+  '@': [
+    [
+      [0.62, 0.58],
+      [0.56, 0.38],
+      [0.4, 0.38],
+      [0.34, 0.56],
+      [0.44, 0.66],
+      [0.62, 0.58],
+      [0.74, 0.62],
+      [0.82, 0.48],
+      [0.8, 0.28],
+      [0.64, 0.14],
+      [0.36, 0.14],
+      [0.18, 0.32],
+      [0.18, 0.68],
+      [0.36, 0.86],
+      [0.68, 0.86],
+    ],
+  ],
+  '.': [
+    [
+      [0.5, 0.8],
+      [0.5, 0.84],
+    ],
+  ],
+};
+
+function sanitizeCustomKineticText(raw?: string): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .toUpperCase()
+    .replace(/[^A-Z0-9 !?&*+\-/:#@.]/g, '')
+    .slice(0, 48);
+  return cleaned.trim().length > 0 ? cleaned : '';
+}
+
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 type CellShape =
   | {
       kind: 'bars';
@@ -142,7 +733,17 @@ type CellShape =
       sweep: number;
       color: RGB;
     }
-  | { kind: 'tri'; x0: number; y0: number; size: number; corner: number; color: RGB };
+  | { kind: 'tri'; x0: number; y0: number; size: number; corner: number; color: RGB }
+  | {
+      kind: 'glyph';
+      cx: number;
+      cy: number;
+      size: number;
+      angle: number;
+      strokeW: number;
+      polylines: StrokeGlyph;
+      color: RGB;
+    };
 
 interface KineticScene {
   width: number;
@@ -150,6 +751,7 @@ interface KineticScene {
   paper: RGB;
   isDarkPaper: boolean;
   shapes: CellShape[];
+  customText?: string;
 }
 
 function paperIsDark(paper: RGB): boolean {
@@ -162,8 +764,10 @@ function applyContrast(v: number, contrast: number): number {
 
 function generateKineticScene(
   imageData: KonvaImageData,
-  settings: KineticTypeSettings = {}
+  settings: KineticTypeSettings = {},
+  customText?: string
 ): KineticScene {
+  const activeText = sanitizeCustomKineticText(customText);
   const { width, height, data } = imageData;
   const mode = Math.max(
     0,
@@ -244,7 +848,30 @@ function generateKineticScene(
         !pal.photoColor && pal.accent !== undefined && avgCoh > 0.62 && tone > 0.45 && rng() < 0.14;
       const color: RGB = isAccentHit ? accent : baseColor;
 
-      if (mode === 0) {
+      if (activeText) {
+        if (tone < 0.14) continue;
+        const ch = activeText[(gy * cols + gx) % activeText.length];
+        const polylines = STROKE_FONT[ch];
+        if (!polylines || polylines.length === 0) continue;
+        // Subtle contour-hugging tilt bounded to ±35° so letters remain legible on portraits.
+        const wrapped = Math.atan2(Math.sin(angle), Math.cos(angle));
+        const tilt = Math.max(-0.61, Math.min(0.61, wrapped * 0.45));
+        const tNorm = clamp01((tone - 0.14) / 0.86);
+        const strokeW = Math.max(
+          0.55,
+          cellSize * (0.03 + Math.pow(tNorm, 1.35) * (0.1 + strokeNorm * 0.2))
+        );
+        shapes.push({
+          kind: 'glyph',
+          cx,
+          cy,
+          size: cellSize * (0.62 + tNorm * 0.36),
+          angle: tilt,
+          strokeW,
+          polylines,
+          color,
+        });
+      } else if (mode === 0) {
         // Directional Type: orientation-locked typographic strokes/slashes/crossbars
         if (tone < 0.08) continue;
         const halfLen = cellSize * (0.28 + tone * 0.22);
@@ -352,7 +979,9 @@ function generateKineticScene(
     }
   }
 
-  return { width, height, paper: pal.paper, isDarkPaper, shapes };
+  return activeText
+    ? { width, height, paper: pal.paper, isDarkPaper, shapes, customText: activeText }
+    : { width, height, paper: pal.paper, isDarkPaper, shapes };
 }
 
 function blendPixel(
@@ -368,6 +997,22 @@ function blendPixel(
   rBuf[idx] = rBuf[idx] + (color[0] - rBuf[idx]) * c;
   gBuf[idx] = gBuf[idx] + (color[1] - gBuf[idx]) * c;
   bBuf[idx] = bBuf[idx] + (color[2] - bBuf[idx]) * c;
+}
+
+function distToSegment(
+  px: number,
+  py: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number
+): number {
+  const vx = x1 - x0;
+  const vy = y1 - y0;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x0, py - y0);
+  const t = Math.max(0, Math.min(1, ((px - x0) * vx + (py - y0) * vy) / lenSq));
+  return Math.hypot(px - (x0 + vx * t), py - (y0 + vy * t));
 }
 
 function rasterizeShape(
@@ -499,15 +1144,53 @@ function rasterizeShape(
         }
       }
     }
+  } else if (s.kind === 'glyph') {
+    const cosA = Math.cos(s.angle);
+    const sinA = Math.sin(s.angle);
+    const halfW = s.strokeW * 0.5;
+    const pad = s.size * 0.72 + halfW + 1.5;
+    const minX = Math.max(0, Math.floor(s.cx - pad));
+    const maxX = Math.min(width - 1, Math.ceil(s.cx + pad));
+    const minY = Math.max(0, Math.floor(s.cy - pad));
+    const maxY = Math.min(height - 1, Math.ceil(s.cy + pad));
+
+    const worldPolys: [number, number][][] = s.polylines.map(poly =>
+      poly.map(([ux, uy]) => {
+        const lx = (ux - 0.5) * s.size;
+        const ly = (uy - 0.5) * s.size;
+        return [s.cx + lx * cosA - ly * sinA, s.cy + lx * sinA + ly * cosA];
+      })
+    );
+
+    for (let y = minY; y <= maxY; y++) {
+      const row = y * width;
+      for (let x = minX; x <= maxX; x++) {
+        let best = Infinity;
+        for (let p = 0; p < worldPolys.length; p++) {
+          const poly = worldPolys[p];
+          for (let j = 0; j < poly.length - 1; j++) {
+            const d = distToSegment(x, y, poly[j][0], poly[j][1], poly[j + 1][0], poly[j + 1][1]);
+            if (d < best) best = d;
+          }
+        }
+        const dEdge = best - halfW;
+        if (dEdge < 0.65) {
+          blendPixel(rBuf, gBuf, bBuf, row + x, 0.65 - dEdge, s.color);
+        }
+      }
+    }
   }
 }
 
-export function createKineticType(settings: KineticTypeSettings = {}): KonvaFilterFunction {
+export function createKineticType(
+  settings: KineticTypeSettings = {},
+  customText?: string
+): KonvaFilterFunction {
   return (imageData: KonvaImageData) => {
     const { width, height, data } = imageData;
     if (width <= 0 || height <= 0 || data.length === 0) return;
 
-    const scene = generateKineticScene(imageData, settings);
+    const scene = generateKineticScene(imageData, settings, customText);
     const count = width * height;
     const rBuf = new Float32Array(count).fill(scene.paper[0]);
     const gBuf = new Float32Array(count).fill(scene.paper[1]);
@@ -547,17 +1230,21 @@ function rgbStr(c: RGB): string {
 
 export function buildKineticSvg(
   imageData: KonvaImageData,
-  settings: KineticTypeSettings = {}
+  settings: KineticTypeSettings = {},
+  customText?: string
 ): string {
   const { width, height, data } = imageData;
   if (width <= 0 || height <= 0 || data.length < width * height * 4) {
     return '<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" viewBox="0 0 0 0"></svg>';
   }
-  const scene = generateKineticScene(imageData, settings);
+  const scene = generateKineticScene(imageData, settings, customText);
+  const groupOpen = scene.customText
+    ? `<g data-custom-text="${escapeXml(scene.customText)}">`
+    : `<g>`;
   const parts: string[] = [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${scene.width} ${scene.height}" width="${scene.width}" height="${scene.height}">`,
     `<rect width="${scene.width}" height="${scene.height}" fill="${rgbStr(scene.paper)}"/>`,
-    `<g>`,
+    groupOpen,
   ];
 
   for (let i = 0; i < scene.shapes.length; i++) {
@@ -626,6 +1313,25 @@ export function buildKineticSvg(
         pts = `${fmt(x1)},${fmt(y0)} ${fmt(x1)},${fmt(y1)} ${fmt(x0)},${fmt(y1)}`;
       else pts = `${fmt(x0)},${fmt(y0)} ${fmt(x1)},${fmt(y1)} ${fmt(x0)},${fmt(y1)}`;
       parts.push(`<polygon points="${pts}" fill="${fill}"/>`);
+    } else if (s.kind === 'glyph') {
+      const cosA = Math.cos(s.angle);
+      const sinA = Math.sin(s.angle);
+      const sw = fmt(s.strokeW);
+      for (let p = 0; p < s.polylines.length; p++) {
+        const poly = s.polylines[p];
+        if (poly.length < 2) continue;
+        const cmds: string[] = [];
+        for (let j = 0; j < poly.length; j++) {
+          const lx = (poly[j][0] - 0.5) * s.size;
+          const ly = (poly[j][1] - 0.5) * s.size;
+          const wx = s.cx + lx * cosA - ly * sinA;
+          const wy = s.cy + lx * sinA + ly * cosA;
+          cmds.push(`${j === 0 ? 'M' : 'L'}${fmt(wx)} ${fmt(wy)}`);
+        }
+        parts.push(
+          `<path d="${cmds.join(' ')}" fill="none" stroke="${fill}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`
+        );
+      }
     }
   }
 

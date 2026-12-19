@@ -29,6 +29,7 @@ import { makeExposureLUT, finite } from '../effects/color-space';
 import { RISO_PALETTES } from '../effects/risograph';
 import { ENGRAVING_PALETTES } from '../effects/engraving';
 import { DITHER_FIXED_PALETTES } from '../effects/dithering';
+import { TURING_PALETTES } from '../effects/turingPrint';
 import type { BlendMode, Tone } from '../effects/blend';
 
 export interface GpuAtlasContext {
@@ -1127,28 +1128,39 @@ uniform float u_refraction;
 uniform float u_dispersion;
 uniform float u_angle;
 uniform float u_frost;
-vec2 glassNormal(vec2 px, float pitchPx, int mode) {
+vec3 glassSurface(vec2 px, float pitchPx, int mode) {
   float rad = radians(u_angle);
   float cs = cos(rad), sn = sin(rad);
   vec2 r = vec2(px.x * cs + px.y * sn, px.y * cs - px.x * sn) / max(4.0, pitchPx);
   vec2 n = vec2(0.0);
+  float rim = 0.0;
   if (mode == 0) {
-    // Reeded glass: C1-continuous sinusoidal flutes (no hard discontinuity at cell boundaries).
-    n = vec2(sin(fract(r.x) * 6.2831853), 0.0);
+    // Reeded glass: true curved cylindrical convex lens optics (sin/asin) with subtle draw wave.
+    float drawWave = sin(r.y * 1.15) * 0.022 + sin(r.y * 2.7 + r.x * 0.4) * 0.008;
+    float f = (fract(r.x + drawWave) - 0.5) * 2.0;
+    float theta = asin(clamp(f * 0.92, -0.98, 0.98));
+    n = vec2(sin(theta * 1.15), cos(r.y * 1.15) * 0.04);
+    rim = smoothstep(0.72, 0.98, abs(f));
   } else if (mode == 1) {
-    // Lenticular rib: smooth rounded triangle-prism ridges.
-    float s = sin(fract(r.x) * 6.2831853);
-    n = vec2(sign(s) * pow(abs(s), 0.72), 0.0);
+    // Lenticular rib: tight curved convex lenticular magnification with refined prism crease.
+    float f = (fract(r.x) - 0.5) * 2.0;
+    float absF = abs(f);
+    float theta = asin(clamp(f * 0.96, -0.99, 0.99));
+    float seamSpike = sign(f) * smoothstep(0.84, 1.0, absF) * 0.35;
+    n = vec2(sin(theta * 1.35) + seamSpike, 0.0);
+    rim = smoothstep(0.78, 0.99, absF);
   } else if (mode == 2) {
     // Antique ripple: organic wavy hand-blown glass.
     n = vec2(
       cos(r.x * 6.2831853 + sin(r.y * 2.1) * 1.3) * 0.7,
       sin(r.y * 4.2 + cos(r.x * 2.7) * 1.1) * 0.5
     );
+    rim = smoothstep(0.65, 0.98, length(n)) * 0.35;
   } else if (mode == 3) {
     // Prism block: smooth beveled 2D glass blocks.
     vec2 f = fract(r) - 0.5;
     n = sin(f * 6.2831853) * 0.85;
+    rim = smoothstep(0.36, 0.49, max(abs(f.x), abs(f.y)));
   } else {
     // Frosted condensation: soft droplet normal lenses.
     vec2 cell = floor(r);
@@ -1156,16 +1168,21 @@ vec2 glassNormal(vec2 px, float pitchPx, int mode) {
     vec2 d = fract(r) - (0.25 + rnd * 0.5);
     float radD = 0.22 + rnd.x * 0.22;
     float dist = length(d);
-    if (dist < radD) n = -d / max(0.02, radD) * smoothstep(radD, radD * 0.2, dist);
+    if (dist < radD) {
+      n = -d / max(0.02, radD) * smoothstep(radD, radD * 0.2, dist);
+      rim = smoothstep(radD * 0.65, radD * 0.98, dist);
+    }
   }
-  return vec2(n.x * cs - n.y * sn, n.x * sn + n.y * cs);
+  return vec3(n.x * cs - n.y * sn, n.x * sn + n.y * cs, rim);
 }
 void main() {
   vec4 src = texture(u_tex, v_uv);
   vec2 px = v_uv * u_resolution;
   float pitchPx = max(4.0, u_resolution.x / max(6.0, u_pitch));
-  vec2 n = glassNormal(px, pitchPx, u_mode);
-  float dispAmp = u_refraction * pitchPx * 0.0042;
+  vec3 surf = glassSurface(px, pitchPx, u_mode);
+  vec2 n = surf.xy;
+  float rim = surf.z;
+  float dispAmp = u_refraction * pitchPx * 0.0046;
   float chroma = u_dispersion * 0.0055;
   vec2 inv = 1.0 / max(vec2(1.0), u_resolution);
   vec2 offR = n * dispAmp * (1.0 - chroma * 3.5) * inv;
@@ -1176,19 +1193,26 @@ void main() {
     texture(u_tex, clamp(v_uv + offG, 0.0, 1.0)).g,
     texture(u_tex, clamp(v_uv + offB, 0.0, 1.0)).b
   );
+  // Smooth multi-offset circular optical frost diffusion scaled to image diagonal (matches CPU).
   if (u_frost > 0.01) {
-    float f = u_frost * 0.0035;
-    vec3 blur = (
-      texture(u_tex, clamp(v_uv + offG + vec2(f, 0.0), 0.0, 1.0)).rgb +
-      texture(u_tex, clamp(v_uv + offG - vec2(f, 0.0), 0.0, 1.0)).rgb +
-      texture(u_tex, clamp(v_uv + offG + vec2(0.0, f), 0.0, 1.0)).rgb +
-      texture(u_tex, clamp(v_uv + offG - vec2(0.0, f), 0.0, 1.0)).rgb
-    ) * 0.25;
-    col = mix(col, blur, u_frost * 0.28);
+    float frostRad = min(length(u_resolution) * 0.012 * u_frost, 48.0);
+    vec3 blur = col * 0.16;
+    float wSum = 0.16;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.78539816;
+      vec2 d1 = vec2(cos(a), sin(a)) * frostRad * 0.55 * inv;
+      vec2 d2 = vec2(cos(a + 0.392699), sin(a + 0.392699)) * frostRad * inv;
+      blur += texture(u_tex, clamp(v_uv + offG + d1, 0.0, 1.0)).rgb * 0.065;
+      blur += texture(u_tex, clamp(v_uv + offG + d2, 0.0, 1.0)).rgb * 0.04;
+      wSum += 0.105;
+    }
+    col = mix(col, blur / wSum, clamp(u_frost * 0.85, 0.0, 1.0));
   }
-  // Subtle physical caustic sheen matching CPU refractiveGlass (no harsh white seams).
-  float caustic = pow(clamp(dot(n, vec2(0.55, -0.45)) + 0.15, 0.0, 1.0), 5.0) * u_refraction * 0.00075;
-  outColor = vec4(clamp(col + vec3(caustic), 0.0, 1.0), src.a);
+  // Refined translucent glass edge rim shading + soft caustic sheen matching CPU refractiveGlass.
+  float caustic = pow(clamp(dot(n, vec2(0.55, -0.45)) + 0.18, 0.0, 1.0), 4.5) * u_refraction * 0.0011;
+  float rimShade = rim * (0.04 + u_refraction * 0.0009);
+  vec3 glassOut = col * (1.0 - rimShade) + vec3(caustic + rim * 0.032 * (1.0 - u_frost * 0.45));
+  outColor = vec4(clamp(glassOut, 0.0, 1.0), src.a);
 }`;
 
 const THIN_FILM_FRAG = `${HEADER}
@@ -1267,7 +1291,8 @@ void main() {
     vec2 fpx = v_uv * u_resolution;
     tooth += (sin(fpx.x * 0.9) * cos(fpx.y * 0.9)) * u_paperTooth * 0.06;
   }
-  vec3 nrm = normalize(vec3((hL - hR) * u_depth * 6.0 + tooth, (hU - hD) * u_depth * 6.0 + tooth, 1.0));
+  float debossSign = u_material == 0 ? -1.0 : 1.0;
+  vec3 nrm = normalize(vec3((hL - hR) * u_depth * 6.0 * debossSign + tooth, (hU - hD) * u_depth * 6.0 * debossSign + tooth, 1.0));
   float az = radians(u_lightAngle);
   float el = radians(u_elevation);
   vec3 L = normalize(vec3(cos(az) * cos(el), sin(az) * cos(el), sin(el)));
@@ -1342,43 +1367,75 @@ void main() {
   act += unpackUV16(texture(u_tex, clamp(v_uv + vec2(0.0, px.y), 0.0, 1.0))).x * 0.12;
   act += unpackUV16(texture(u_tex, clamp(v_uv - vec2(0.0, px.y), 0.0, 1.0))).x * 0.12;
 
-  // Long-range Inhibitor ring (radius ~4.0px)
+  // Multi-scale long-range Inhibitor ring (primary + mid-scale coral density).
   float inh = 0.0;
+  float inhMid = 0.0;
   float r = 3.8 + u_kill * 20.0;
+  float rMid = 1.9 + u_kill * 9.0;
   for (int i = 0; i < 8; i++) {
     float ang = float(i) * 0.78539816;
-    vec2 off = vec2(cos(ang), sin(ang)) * px * r;
-    inh += unpackUV16(texture(u_tex, clamp(v_uv + off, 0.0, 1.0))).x;
+    vec2 dir = vec2(cos(ang), sin(ang)) * px;
+    inh += unpackUV16(texture(u_tex, clamp(v_uv + dir * r, 0.0, 1.0))).x;
+    inhMid += unpackUV16(texture(u_tex, clamp(v_uv + dir * rMid, 0.0, 1.0))).x;
   }
   inh *= 0.125;
+  inhMid *= 0.125;
 
   float darkness = 1.0 - luma601(texture(u_baseTex, v_uv).rgb);
-  float diff = act - inh;
+  float diff = (act - inh) * 0.76 + (cur - inhMid) * 0.34;
   float stepRate = 1.15 + u_feed * 8.0 + coh * 0.25;
-  float drift = ((darkness - 0.48) * 0.13 + edge * 0.04) * u_influence;
+  float drift = ((darkness - 0.48) * 0.14 + edge * 0.05) * u_influence;
   float nu = clamp(cur + diff * stepRate + drift, 0.0, 1.0);
   outColor = packUV16(nu, nu);
 }`;
 
 const TURING_RESOLVE_FRAG = `${HEADER}
 ${GLSL_COLOR_UTILS}
+${GLSL_KM_SPECTRAL}
 ${GLSL_PDE_PACK}
 uniform sampler2D u_baseTex;
 uniform sampler2D u_fiberTex;
 uniform vec3 u_ink;
+uniform vec3 u_accent;
 uniform vec3 u_paper;
 uniform int u_usePhotoInk;
 uniform float u_influence;
+float sampleFieldBilinear(vec2 uv) {
+  vec2 texSz = vec2(textureSize(u_tex, 0));
+  vec2 coord = uv * texSz - 0.5;
+  vec2 i0 = floor(coord);
+  vec2 f = fract(coord);
+  vec2 inv = 1.0 / max(vec2(1.0), texSz);
+  float v00 = unpackUV16(texture(u_tex, clamp((i0 + vec2(0.5, 0.5)) * inv, 0.0, 1.0))).x;
+  float v10 = unpackUV16(texture(u_tex, clamp((i0 + vec2(1.5, 0.5)) * inv, 0.0, 1.0))).x;
+  float v01 = unpackUV16(texture(u_tex, clamp((i0 + vec2(0.5, 1.5)) * inv, 0.0, 1.0))).x;
+  float v11 = unpackUV16(texture(u_tex, clamp((i0 + vec2(1.5, 1.5)) * inv, 0.0, 1.0))).x;
+  return mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+}
 void main() {
   vec4 orig = texture(u_baseTex, v_uv);
   if (orig.a <= 0.001) { outColor = orig; return; }
-  float field = unpackUV16(texture(u_tex, v_uv)).x;
+  float field = sampleFieldBilinear(v_uv);
   float tooth = (texture(u_fiberTex, fract(v_uv * u_resolution / 256.0)).r - 0.5) * 0.05;
+  float darkness = 1.0 - luma601(orig.rgb);
   // Crisp interlocking Turing coral / fingerprint ridges matching CPU turingPrint.ts.
   float ridge = smoothstep(0.45, 0.55, clamp(field + tooth * 0.45, 0.0, 1.0));
+  float halo = smoothstep(0.36, 0.46, clamp(field + tooth * 0.45, 0.0, 1.0)) * (1.0 - ridge);
+  float accentLoad = clamp(halo * 0.72 + (1.0 - ridge) * smoothstep(0.28, 0.76, darkness) * 0.46, 0.0, 1.0);
   vec3 ink = u_usePhotoInk == 1 ? orig.rgb * 0.72 : u_ink;
-  vec3 paper = u_paper + vec3(tooth);
-  outColor = vec4(clamp(mix(paper, ink, ridge), 0.0, 1.0), orig.a);
+  vec3 acc = u_usePhotoInk == 1 ? clamp(orig.rgb * 1.15, 0.0, 1.0) : u_accent;
+  vec3 paper = clamp(u_paper + vec3(tooth), 0.0, 1.0);
+  // 2-ink Kubelka-Munk spectral overprint on archival rag stock.
+  vec3 pLo, pHi, k1Lo, k1Hi, k2Lo, k2Hi;
+  kmRgbToKS(paper, pLo, pHi);
+  kmRgbToKS(ink, k1Lo, k1Hi);
+  kmRgbToKS(acc, k2Lo, k2Hi);
+  float load1 = clamp(ridge * (0.94 + tooth * 0.6), 0.0, 1.0);
+  float load2 = clamp(accentLoad * (0.85 + tooth * 0.4), 0.0, 1.0);
+  vec3 ksLo = pLo + (k1Lo * load1 + k2Lo * load2) * 0.92;
+  vec3 ksHi = pHi + (k1Hi * load1 + k2Hi * load2) * 0.92;
+  vec3 outRgb = kmSpectralToSrgb(kmKSToReflectance(ksLo), kmKSToReflectance(ksHi));
+  outColor = vec4(clamp(outRgb, 0.0, 1.0), orig.a);
 }`;
 
 const ALT_DARKROOM_FRAG = `${HEADER}
@@ -1433,7 +1490,7 @@ void main() {
   outColor = vec4(clamp(outRgb, 0.0, 1.0), src.a);
 }`;
 
-// Exact unitary 4x4 orthonormal 2D DCT-II / IDCT-II over each 8x8 macroblock.
+// Exact unitary 4x4 orthonormal 2D DCT-II / IDCT-II over scalable 8/16/32px macroblocks.
 // Reads ONLY 16 texture taps (instead of 256 -> ~16x faster!) into registers and
 // runs separable 1D 4-point transforms with exact 1.000 DC gain (zero darkening).
 const DCT_SCULPTOR_FRAG = `${HEADER}
@@ -1443,6 +1500,7 @@ uniform float u_strength;
 uniform float u_freqCutoff;
 uniform float u_chromaCrush;
 uniform float u_ringing;
+uniform float u_blockScale;
 vec3 rgbToYcbcr(vec3 c) {
   float y = dot(c, vec3(0.299, 0.587, 0.114));
   float cb = (c.b - y) * 0.564 + 0.5;
@@ -1475,22 +1533,24 @@ float idct4At(vec4 c, float pos) {
 }
 void main() {
   vec4 src = texture(u_tex, v_uv);
-  if (src.a <= 0.001 || (u_strength <= 0.0 && u_chromaCrush <= 0.0)) { outColor = src; return; }
+  if (src.a <= 0.001 || (u_strength <= 0.001 && u_chromaCrush <= 0.001)) { outColor = src; return; }
+  float scale = max(1.0, u_blockScale);
+  float blkSize = 8.0 * scale;
   vec2 px = floor(v_uv * u_resolution);
-  vec2 block0 = floor(px / 8.0) * 8.0;
-  vec2 local = px - block0;
+  vec2 block0 = floor(px / blkSize) * blkSize;
+  vec2 local = (px - block0) / scale;
   vec2 inv = 1.0 / max(vec2(1.0), u_resolution);
 
-  // 16 cached taps (every 2px in the 8x8 block) stored in registers.
+  // 16 cached taps quantized to macroblock spacing u_blockScale stored in registers.
   vec4 rY[4], rCb[4], rCr[4];
   vec3 avgYcc = vec3(0.0);
   for (int y = 0; y < 4; y++) {
     vec4 ry, rcb, rcr;
-    float py = block0.y + float(y) * 2.0 + 1.0;
-    vec3 s0 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 1.0, py) * inv, 0.0, 1.0)).rgb);
-    vec3 s1 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 3.0, py) * inv, 0.0, 1.0)).rgb);
-    vec3 s2 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 5.0, py) * inv, 0.0, 1.0)).rgb);
-    vec3 s3 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 7.0, py) * inv, 0.0, 1.0)).rgb);
+    float py = block0.y + (float(y) * 2.0 + 1.0) * scale;
+    vec3 s0 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 1.0 * scale, py) * inv, 0.0, 1.0)).rgb);
+    vec3 s1 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 3.0 * scale, py) * inv, 0.0, 1.0)).rgb);
+    vec3 s2 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 5.0 * scale, py) * inv, 0.0, 1.0)).rgb);
+    vec3 s3 = rgbToYcbcr(texture(u_tex, clamp(vec2(block0.x + 7.0 * scale, py) * inv, 0.0, 1.0)).rgb);
     avgYcc += s0 + s1 + s2 + s3;
     ry = vec4(s0.x, s1.x, s2.x, s3.x);
     rcb = vec4(s0.y - 0.5, s1.y - 0.5, s2.y - 0.5, s3.y - 0.5);
@@ -1522,9 +1582,11 @@ void main() {
       float cr = fcr[v];
       float qStep = 0.025 + u_strength * 0.22 * (1.0 + freq * 0.7);
       if (u_mode == 0) {
-        if (freq > cut) cy *= mix(1.0, 0.03, u_strength);
-        else if (freq > 0.0) {
-          float gq = 0.015 + u_strength * 0.08 * freq;
+        float carveCut = max(0.4, cut * 0.65);
+        if (freq > carveCut) {
+          cy *= mix(1.0, 0.015, clamp(u_strength * 1.18, 0.0, 1.0));
+        } else if (freq > 0.0) {
+          float gq = 0.025 + u_strength * 0.14 * freq;
           cy = floor(cy / gq + 0.5) * gq;
         }
       } else if (u_mode == 1) {
@@ -1560,7 +1622,7 @@ void main() {
   float cbOut, crOut;
   if (u_mode == 2) {
     // Directional horizontal macroblock chroma smear (neighbor block bleed).
-    vec2 prevUv = clamp((block0 + vec2(-4.0, 4.0)) * inv, 0.0, 1.0);
+    vec2 prevUv = clamp((block0 + vec2(-4.0, 4.0) * scale) * inv, 0.0, 1.0);
     vec3 prevYcc = rgbToYcbcr(texture(u_tex, prevUv).rgb);
     float smear = clamp(0.45 + u_strength * 0.48, 0.0, 0.92);
     cbOut = mix(avgYcc.y, prevYcc.y, smear * 0.55);
@@ -1700,15 +1762,13 @@ function buildJfaPasses(
 
 const TURING_PALETTE_TABLE: ReadonlyArray<{
   ink: [number, number, number];
+  accent: [number, number, number];
   paper: [number, number, number];
-}> = [
-  { ink: [0.09, 0.09, 0.11], paper: [0.96, 0.94, 0.89] },
-  { ink: [0.05, 0.18, 0.36], paper: [0.95, 0.94, 0.9] },
-  { ink: [0.8, 0.18, 0.14], paper: [0.98, 0.95, 0.88] },
-  { ink: [0.14, 0.28, 0.19], paper: [0.94, 0.89, 0.78] },
-  { ink: [0.28, 0.09, 0.52], paper: [0.95, 0.93, 0.98] },
-  { ink: [0.1, 0.1, 0.1], paper: [0.96, 0.95, 0.92] },
-];
+}> = TURING_PALETTES.map(p => ({
+  ink: rgb255To01(p.ink),
+  accent: rgb255To01(p.accent ?? p.ink),
+  paper: rgb255To01(p.paper),
+}));
 
 const THREAD_PALETTE_TABLE: ReadonlyArray<{
   ink: [number, number, number];
@@ -2406,6 +2466,7 @@ export function buildGpuEffectPasses(
         frag: TURING_RESOLVE_FRAG,
         uniforms: {
           u_ink: new Float32Array(pal.ink),
+          u_accent: new Float32Array(pal.accent),
           u_paper: new Float32Array(pal.paper),
           u_usePhotoInk: palIdx === 5 ? 1 : 0,
           u_influence: influence,
@@ -2442,7 +2503,9 @@ export function buildGpuEffectPasses(
         usesBlueNoise: false,
       };
 
-    case 'dctSculptor':
+    case 'dctSculptor': {
+      const blockScaleIdx = clamp(Math.round(finite(settings.blockScale, 1)), 0, 2);
+      const scaleFactor = blockScaleIdx === 0 ? 1.0 : blockScaleIdx === 2 ? 4.0 : 2.0;
       return {
         effectId,
         passes: [
@@ -2455,6 +2518,7 @@ export function buildGpuEffectPasses(
               u_freqCutoff: clamp(finite(settings.freqCutoff, 6), 1, 14),
               u_chromaCrush: clamp(finite(settings.chromaCrush, 45), 0, 100) / 100,
               u_ringing: clamp(finite(settings.ringing, 35), 0, 100) / 100,
+              u_blockScale: scaleFactor,
             },
           },
         ],
@@ -2462,6 +2526,7 @@ export function buildGpuEffectPasses(
         usesFiber: false,
         usesBlueNoise: false,
       };
+    }
 
     case 'threadLoom': {
       const mode = Math.floor(finite(settings.mode, 0));

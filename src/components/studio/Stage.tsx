@@ -84,7 +84,15 @@ export default function Stage({
         useGpu ? recipe.mix : 1,
         recipe.layers
           .filter(l => l.visible)
-          .map(l => [l.effectId, l.settings, direct ? 1 : l.opacity, l.blend, l.tone, l.mask]),
+          .map(l => [
+            l.effectId,
+            l.settings,
+            l.text ?? '',
+            direct ? 1 : l.opacity,
+            l.blend,
+            l.tone,
+            l.mask,
+          ]),
       ]),
     [edge, useGpu, recipe.mix, recipe.layers, direct]
   );
@@ -179,10 +187,12 @@ export default function Stage({
       img: { width: number; height: number; data: Uint8ClampedArray },
       layer: GpuLayerSpec
     ) => {
-      const cacheKey = `${layer.effectId}:${JSON.stringify(layer.settings)}`;
+      const cacheKey = `${layer.effectId}:${JSON.stringify(layer.settings)}:${layer.text ?? ''}`;
       let spec = cpuFallbackCache.get(cacheKey);
       if (!spec) {
-        const specs = await buildSpecs([{ effectId: layer.effectId, settings: layer.settings }]);
+        const specs = await buildSpecs([
+          { effectId: layer.effectId, settings: layer.settings, text: layer.text },
+        ]);
         spec = specs[0];
         if (spec) {
           cpuFallbackCache.set(cacheKey, spec);
@@ -220,6 +230,7 @@ export default function Stage({
               sig: `l${idx}`,
               effectId: l.effectId,
               settings: (l.settings || {}) as Record<string, number>,
+              text: l.text,
               visible: l.visible,
               opacity: l.opacity,
               blend: l.blend,

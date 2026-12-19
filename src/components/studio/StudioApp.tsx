@@ -39,8 +39,18 @@ import {
   replaceLayer,
   type Edit,
 } from './document';
-import { loadImage, isPhoto, download, exportFrame, exportSvgFrame } from './surface';
+import {
+  loadImage,
+  isPhoto,
+  download,
+  exportFrame,
+  exportSvgFrame,
+  exportPlatesFrame,
+} from './surface';
+import { canExportPlates } from '@/lib/export/plateExport';
 import { canExportSvg } from '@/lib/export/svgExport';
+import { CanvasHandles } from './CanvasHandles';
+import { DirectionsWall, type DirectionPreset } from './DirectionsWall';
 import CanvasEditor from './CanvasEditor';
 import Library from './Library';
 import { useSavedLooks } from './savedLooks';
@@ -105,6 +115,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
   const [filename, setFilename] = useState('Studio sample');
   const library = useSavedLooks();
   const [myLooks, manage] = useState(false);
+  const [wallOpen, setWallOpen] = useState(false);
   const [sheet, setSheet] = useState(emptySheet);
   const stockFiles = React.useMemo(
     () => sheet.files.filter(f => !sheet.settings.get(f)?.excluded),
@@ -412,7 +423,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
 
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       const file = e.clipboardData?.files[0];
       if (file) {
         e.preventDefault();
@@ -420,7 +431,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       }
     };
     const key = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         manage(true);
@@ -491,7 +502,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
     if (top < container.scrollTop || bottom > container.scrollTop + container.clientHeight)
       container.scrollTop = Math.max(top, bottom - container.clientHeight + 4);
   }, [edit.active, layers.length, focus]);
-  const save = async (format: 'png' | 'jpeg' | 'svg' | 'json') => {
+  const save = async (format: 'png' | 'jpeg' | 'svg' | 'plates' | 'json') => {
     setMenu(false);
     exportButton.current?.focus();
     if (format === 'json') {
@@ -507,6 +518,8 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
       await new Promise(resolve => setTimeout(resolve, 25));
       if (format === 'svg') {
         await exportSvgFrame(image, recipe, name.replace(/[/]/g, '-'));
+      } else if (format === 'plates') {
+        await exportPlatesFrame(image, recipe, name.replace(/[/]/g, '-'));
       } else {
         await exportFrame(image, recipe, format, name.replace(/[/]/g, '-'));
       }
@@ -515,6 +528,20 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
     } finally {
       setSaving(false);
     }
+  };
+  const pickDirection = (preset: DirectionPreset) => {
+    setWallOpen(false);
+    const nextLayers = preset.layers.map(parseLayer);
+    apply({
+      ...edit,
+      name: preset.title,
+      active: nextLayers.length ? nextLayers.length - 1 : -1,
+      recipe: {
+        version: 1,
+        mix: preset.mix ?? 1,
+        layers: nextLayers,
+      },
+    });
   };
   const closeLab = () => {
     openLab(false);
@@ -582,7 +609,14 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
             <button onClick={() => void save('svg')}>
               <ArrowDownToLine />
               SVG vector
-              <small>Plotter</small>
+              <small>AxiDraw</small>
+            </button>
+          )}
+          {canExportPlates(recipe.layers) && (
+            <button onClick={() => void save('plates')}>
+              <ArrowDownToLine />
+              Ink plates
+              <small>ZIP</small>
             </button>
           )}
           <button
@@ -661,6 +695,7 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           redo={state.future.length ? () => dispatch({ type: 'redo' }) : undefined}
           onRemix={mood => roll(mood ?? edit.mood)}
           onMood={mood => set({ ...edit, mood })}
+          onDirections={() => setWallOpen(true)}
           open={() => fileInput.current?.click()}
           studio={() => switchMode(false)}
           mask={openMask}
@@ -689,6 +724,15 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
             >
               <FolderOpen />
               <span>Open</span>
+            </button>
+            <button
+              title="Explore 16 live directions of this photo"
+              aria-label="Directions Wall"
+              disabled={!image}
+              onClick={() => setWallOpen(true)}
+            >
+              <Grid2X2 />
+              <span>Directions</span>
             </button>
             <button
               title="Contact sheet"
@@ -763,7 +807,21 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
                 held={held}
                 setHeld={setHeld}
                 onError={setNotice}
-              />
+              >
+                <CanvasHandles
+                  layer={layers[edit.active]}
+                  onBeginDrag={() => dispatch({ type: 'start' })}
+                  onUpdateSettings={patch => {
+                    const activeLayer = layers[edit.active];
+                    if (!activeLayer) return;
+                    set(
+                      replaceLayer(edit, edit.active, {
+                        settings: { ...activeLayer.settings, ...patch },
+                      })
+                    );
+                  }}
+                />
+              </Stage>
               <Library
                 key={example ? 'study' : 'editor'}
                 image={image}
@@ -1126,6 +1184,12 @@ export default function StudioApp({ startSimple = false }: { startSimple?: boole
           }}
         />
       )}
+      <DirectionsWall
+        open={wallOpen}
+        image={image}
+        onPick={pickDirection}
+        onClose={() => setWallOpen(false)}
+      />
       {dragging && <div className="hx-drop">Drop a photo or recipe</div>}
       {notice && (
         <div role="alert" className="hx-notice">

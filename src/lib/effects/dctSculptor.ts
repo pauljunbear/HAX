@@ -24,6 +24,16 @@ export const DCT_SCULPTOR_EFFECT: EffectConfig = {
       description: 'Frequency-domain 8x8 DCT or Haar wavelet sculpture algorithm',
     },
     {
+      id: 'blockScale',
+      label: 'Block Size (0=8px Fine, 1=16px Poster, 2=32px Brutalist)',
+      min: 0,
+      max: 2,
+      defaultValue: 1,
+      step: 1,
+      description:
+        'Macroblock pixel scale for 8x8 cosine tiles (8px fine, 16px poster, 32px brutalist)',
+    },
+    {
       id: 'strength',
       label: 'Strength',
       min: 0,
@@ -196,6 +206,8 @@ export function createDctSculptor(
   settings: Record<string, number | undefined> = {}
 ): KonvaFilterFunction {
   const mode = Math.max(0, Math.min(DCT_MODES.length - 1, Math.round(finite(settings.mode, 0))));
+  const blockScale = Math.max(0, Math.min(2, Math.round(finite(settings.blockScale, 1))));
+  const scaleFactor = blockScale === 2 ? 4 : blockScale === 1 ? 2 : 1;
   const strength = Math.max(0, Math.min(100, finite(settings.strength, 62))) / 100;
   const freqCutoff = Math.max(1, Math.min(14, finite(settings.freqCutoff, 6)));
   const chromaCrush = Math.max(0, Math.min(100, finite(settings.chromaCrush, 45))) / 100;
@@ -205,7 +217,60 @@ export function createDctSculptor(
     const { data, width, height } = imageData;
     if (width <= 0 || height <= 0 || data.length === 0) return;
 
-    const src = new Uint8ClampedArray(data);
+    // Exact lossless identity when both strength and chromaCrush are 0 (even if ringing > 0 or blockScale > 0).
+    if (strength <= 0 && chromaCrush <= 0) return;
+
+    const fullSrc = new Uint8ClampedArray(data);
+    // Use macroblock downscale -> 8x8 DCT/Wavelet -> crisp nearest-neighbor upsample when blockScale > 0.
+    const sf =
+      scaleFactor > 1 && width >= scaleFactor * 2 && height >= scaleFactor * 2 ? scaleFactor : 1;
+    const procW = sf > 1 ? Math.ceil(width / sf) : width;
+    const procH = sf > 1 ? Math.ceil(height / sf) : height;
+    const src = sf > 1 ? new Uint8ClampedArray(procW * procH * 4) : fullSrc;
+    const dst = sf > 1 ? new Uint8ClampedArray(procW * procH * 4) : data;
+
+    if (sf > 1) {
+      // Alpha-safe box downscale so transparent silhouettes never contaminate border macroblocks.
+      for (let dy = 0; dy < procH; dy++) {
+        const y0 = dy * sf;
+        const y1 = Math.min(height, y0 + sf);
+        for (let dx = 0; dx < procW; dx++) {
+          const x0 = dx * sf;
+          const x1 = Math.min(width, x0 + sf);
+          let rSum = 0;
+          let gSum = 0;
+          let bSum = 0;
+          let aSum = 0;
+          let count = 0;
+          for (let y = y0; y < y1; y++) {
+            const row = y * width;
+            for (let x = x0; x < x1; x++) {
+              const p = (row + x) * 4;
+              const a = fullSrc[p + 3];
+              count++;
+              if (a === 0) continue;
+              rSum += fullSrc[p] * a;
+              gSum += fullSrc[p + 1] * a;
+              bSum += fullSrc[p + 2] * a;
+              aSum += a;
+            }
+          }
+          const outP = (dy * procW + dx) * 4;
+          if (aSum > 0) {
+            src[outP] = clampByteRound(rSum / aSum);
+            src[outP + 1] = clampByteRound(gSum / aSum);
+            src[outP + 2] = clampByteRound(bSum / aSum);
+            src[outP + 3] = clampByteRound(aSum / count);
+          } else {
+            src[outP] = 0;
+            src[outP + 1] = 0;
+            src[outP + 2] = 0;
+            src[outP + 3] = 0;
+          }
+        }
+      }
+    }
+
     const blkY = new Float32Array(64);
     const blkCb = new Float32Array(64);
     const blkCr = new Float32Array(64);
@@ -217,13 +282,13 @@ export function createDctSculptor(
     const orderIdx = new Int32Array(63);
     const keepMask = new Uint8Array(64);
 
-    // Precompute how many dominant AC basis waves Basis Mosaic keeps (1..6).
-    const keepK = Math.max(1, Math.min(6, Math.round(1 + (freqCutoff / 14) * 4.5)));
+    // Precompute how many dominant AC basis waves Basis Mosaic keeps (1..5) for iconic kinetic tiles.
+    const keepK = Math.max(1, Math.min(5, Math.round(1 + (freqCutoff / 14) * 3.8)));
 
-    for (let by = 0; by < height; by += 8) {
-      const th = Math.min(8, height - by);
-      for (let bx = 0; bx < width; bx += 8) {
-        const tw = Math.min(8, width - bx);
+    for (let by = 0; by < procH; by += 8) {
+      const th = Math.min(8, procH - by);
+      for (let bx = 0; bx < procW; bx += 8) {
+        const tw = Math.min(8, procW - bx);
 
         // First compute opaque tile mean so transparent silhouette pixels don't pull dark edges into DCT.
         let sumY = 0;
@@ -231,7 +296,7 @@ export function createDctSculptor(
         let sumCr = 0;
         let opaqueCount = 0;
         for (let ly = 0; ly < th; ly++) {
-          const row = (by + ly) * width;
+          const row = (by + ly) * procW;
           for (let lx = 0; lx < tw; lx++) {
             const p = (row + bx + lx) * 4;
             if (src[p + 3] === 0) continue;
@@ -252,7 +317,7 @@ export function createDctSculptor(
         // Fill 8x8 YCbCr blocks with edge clamping and mean fill for transparent silhouettes.
         for (let ly = 0; ly < 8; ly++) {
           const sy = by + (ly < th ? ly : th - 1);
-          const row = sy * width;
+          const row = sy * procW;
           for (let lx = 0; lx < 8; lx++) {
             const sx = bx + (lx < tw ? lx : tw - 1);
             const p = (row + sx) * 4;
@@ -273,9 +338,6 @@ export function createDctSculptor(
         }
 
         if (mode === 3) {
-          // Wavelet Ghost: exact identity when both strength and chromaCrush are 0 (even with ringing > 0).
-          if (strength <= 0 && chromaCrush <= 0) continue;
-
           // Real 3-level 2D Haar wavelet transform.
           fwdHaar8x8(blkY, scratch8);
           fwdHaar8x8(blkCb, scratch8);
@@ -315,60 +377,71 @@ export function createDctSculptor(
           fwdDCT8x8(blkCr, tmp, cCr);
 
           if (mode === 0) {
-            // Frequency Carve: bold sculptural cutoff carves porcelain 8x8 blocks with crisp Gibbs ringing.
-            const effCutoff = Math.max(1, Math.min(10, Math.round((freqCutoff / 14) * 5.2)));
-            const lumaQ = strength > 0.01 ? 1 + strength * strength * 36 : 0;
+            // Frequency Carve: iconic Ryoji-Ikeda / poster-bold sculptural cutoff with crisp Gibbs ringing.
+            // Macroblock scales (16px Poster / 32px Brutalist) carve harder so cosine terraces read immediately.
+            const isPoster = sf >= 2;
+            const effCutoff = Math.max(
+              1,
+              Math.min(8, Math.round((freqCutoff / 14) * (isPoster ? 3.8 : 4.8)))
+            );
+            const lumaQ =
+              strength > 0.01 ? (isPoster ? 6 : 2) + strength * strength * (isPoster ? 68 : 48) : 0;
+            const acLift = 1 + strength * (isPoster ? 0.38 : 0.2);
             for (let v = 0; v < 8; v++) {
               for (let u = 0; u < 8; u++) {
                 const idx = v * 8 + u;
                 if (idx === 0) continue;
                 const freq = u + v;
                 if (freq > effCutoff) {
-                  // Aggressively carve high AC bands while staying 100% lossless at strength=0.
-                  const atten = Math.max(0, 1 - strength * (1.75 + (freq - effCutoff) * 0.45));
+                  // Aggressively carve high AC bands into graphic cosine terraces.
+                  const atten = Math.max(
+                    0,
+                    1 - strength * ((isPoster ? 2.1 : 1.85) + (freq - effCutoff) * 0.55)
+                  );
                   cY[idx] *= atten;
                 } else {
-                  // Quantize kept mid-low AC slightly for unmistakable porcelain sculpture + Gibbs resonance.
+                  // Quantize kept mid-low AC for unmistakable porcelain sculpture + crisp harmonic resonance.
                   let val = lumaQ > 0 ? Math.round(cY[idx] / lumaQ) * lumaQ : cY[idx];
                   const dist = Math.abs(freq - effCutoff);
                   const res =
                     dist <= 1.2
-                      ? 1 + ringing * (2.6 - dist * 0.8) * strength
-                      : 1 + ringing * 0.3 * strength;
-                  val *= res;
+                      ? 1 + ringing * ((isPoster ? 3.6 : 3.1) - dist * 0.9) * strength
+                      : 1 + ringing * (isPoster ? 0.48 : 0.38) * strength;
+                  val *= res * acLift;
                   cY[idx] = val;
                 }
 
                 // Independent brutal 4:1:0 chroma cutoff & block quantization.
-                const cCutoff = Math.max(0, Math.round(effCutoff * (1 - chromaCrush * 0.9)));
+                const cCutoff = Math.max(0, Math.round(effCutoff * (1 - chromaCrush * 0.92)));
                 if (freq > cCutoff && chromaCrush > 0.01) {
-                  cCb[idx] *= Math.max(0, 1 - chromaCrush * 1.35);
-                  cCr[idx] *= Math.max(0, 1 - chromaCrush * 1.35);
+                  cCb[idx] *= Math.max(0, 1 - chromaCrush * 1.5);
+                  cCr[idx] *= Math.max(0, 1 - chromaCrush * 1.5);
                 } else if (chromaCrush > 0.02) {
-                  const qc = 6 + chromaCrush * 90;
+                  const qc = (isPoster ? 14 : 8) + chromaCrush * (isPoster ? 124 : 108);
                   cCb[idx] = Math.round(cCb[idx] / qc) * qc;
                   cCr[idx] = Math.round(cCr[idx] / qc) * qc;
                 }
               }
             }
           } else if (mode === 1) {
-            // Brutalist Quantize: bold aggressive JPEG matrix quantization + vivid 8x8 porcelain artifacts.
+            // Brutalist Quantize: graphic-poster JPEG matrix quantization + architectural block reliefs.
             const qScaleL =
               strength > 0.001
-                ? 0.45 + strength * strength * 10.5 + (15 - freqCutoff) * 0.55 * strength
+                ? 0.6 + strength * strength * 13.5 + (15 - freqCutoff) * 0.72 * strength
                 : 0;
             const qScaleC =
               strength * 0.5 + chromaCrush * 1.1 > 0.001
-                ? 0.55 + chromaCrush * chromaCrush * 8.5 + strength * 2.4
+                ? 0.75 + chromaCrush * chromaCrush * 11.0 + strength * 3.0
                 : 0;
+            const ringCut = Math.max(2, Math.round(freqCutoff * 0.5));
             for (let v = 0; v < 8; v++) {
               for (let u = 0; u < 8; u++) {
                 const idx = v * 8 + u;
                 if (qScaleL > 0) {
                   const ql = Math.max(1, JPEG_LUMA_Q[idx] * qScaleL);
                   let val = Math.round(cY[idx] / ql) * ql;
-                  if (idx > 0 && u + v >= Math.max(2, Math.round(freqCutoff * 0.6)) && val !== 0) {
-                    val *= 1 + ringing * 1.35;
+                  if (idx > 0 && u + v >= ringCut && val !== 0) {
+                    val *= 1 + ringing * 1.65;
                   }
                   cY[idx] = val;
                 }
@@ -406,9 +479,9 @@ export function createDctSculptor(
               }
             }
           } else {
-            // Basis Mosaic (mode === 4): retain only the K highest-energy cosine basis waves!
+            // Basis Mosaic (mode === 4): retain only the K dominant cosine basis waves as graphic tiles!
             for (let k = 0; k < 63; k++) orderIdx[k] = k + 1;
-            // Selection sort top keepK AC coefficients by energy (blazing fast for K <= 6).
+            // Selection sort top keepK AC coefficients by energy (blazing fast for K <= 5).
             for (let k = 0; k < keepK; k++) {
               let best = k;
               let bestMag = Math.abs(cY[orderIdx[k]]);
@@ -430,16 +503,20 @@ export function createDctSculptor(
             keepMask[0] = 1;
             for (let k = 0; k < keepK; k++) keepMask[orderIdx[k]] = 1;
 
-            const erase = strength;
-            const cErase = Math.min(1, strength * 0.5 + chromaCrush * 0.65);
+            const erase = Math.min(1, strength * 1.15);
+            const cErase = Math.min(1, strength * 0.6 + chromaCrush * 0.72);
+            const waveBoost = 1 + strength * 0.28 + ringing * 1.25 * strength;
+            const chromaBoost = 1 + ringing * 0.35 * strength * (1 - chromaCrush * 0.5);
             for (let idx = 1; idx < 64; idx++) {
               if (!keepMask[idx]) {
                 cY[idx] *= 1 - erase;
                 cCb[idx] *= 1 - cErase;
                 cCr[idx] *= 1 - cErase;
               } else {
-                // Accentuate dominant basis wave geometry so tile reads as kinetic interference pattern.
-                cY[idx] *= 1 + ringing * 0.9 * strength;
+                // Accentuate dominant basis wave geometry so each tile reads as a kinetic interference poster.
+                cY[idx] *= waveBoost;
+                cCb[idx] *= chromaBoost;
+                cCr[idx] *= chromaBoost;
               }
             }
           }
@@ -451,7 +528,7 @@ export function createDctSculptor(
 
         // Convert YCbCr back to sRGB bytes while preserving original RGB+alpha on transparent pixels.
         for (let ly = 0; ly < th; ly++) {
-          const row = (by + ly) * width;
+          const row = (by + ly) * procW;
           for (let lx = 0; lx < tw; lx++) {
             const p = (row + bx + lx) * 4;
             const a = src[p + 3];
@@ -461,11 +538,31 @@ export function createDctSculptor(
             const cb = blkCb[bi];
             const cr = blkCr[bi];
 
-            data[p] = clampByteRound(yVal + 1.402 * cr);
-            data[p + 1] = clampByteRound(yVal - 0.344136 * cb - 0.714136 * cr);
-            data[p + 2] = clampByteRound(yVal + 1.772 * cb);
-            data[p + 3] = a;
+            dst[p] = clampByteRound(yVal + 1.402 * cr);
+            dst[p + 1] = clampByteRound(yVal - 0.344136 * cb - 0.714136 * cr);
+            dst[p + 2] = clampByteRound(yVal + 1.772 * cb);
+            dst[p + 3] = a;
           }
+        }
+      }
+    }
+
+    if (sf > 1) {
+      // Crisp nearest-neighbor macroblock upsample preserves razor-sharp 16px/32px cosine tiles and exact source alpha.
+      for (let y = 0; y < height; y++) {
+        const sy = Math.min(procH - 1, Math.floor(y / sf));
+        const srcRow = sy * procW;
+        const dstRow = y * width;
+        for (let x = 0; x < width; x++) {
+          const outP = (dstRow + x) * 4;
+          const a = fullSrc[outP + 3];
+          if (a === 0) continue;
+          const sx = Math.min(procW - 1, Math.floor(x / sf));
+          const inP = (srcRow + sx) * 4;
+          data[outP] = dst[inP];
+          data[outP + 1] = dst[inP + 1];
+          data[outP + 2] = dst[inP + 2];
+          data[outP + 3] = a;
         }
       }
     }

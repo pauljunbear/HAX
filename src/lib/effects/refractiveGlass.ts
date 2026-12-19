@@ -1,6 +1,7 @@
 import { clamp01, clampByteRound, finite, linearToSrgbByte, SRGB_TO_LINEAR } from './color-space';
 import { smoothstep } from './glow';
-import { diagScale } from './pigment';
+import { diagScale, samplePlaneBilinear } from './pigment';
+import { separableBlurPlane } from './structureTensor';
 import type { EffectConfig, KonvaFilterFunction } from './types';
 
 export const REFRACTIVE_MODES = [
@@ -244,46 +245,67 @@ function sampleRgbAlphaSafe(
   out[3] = waSum * (1 / 255);
 }
 
-/** Deterministic unit-variance float in [-1, 1] for frost micro-diffusion. */
-function frostNoise(x: number, y: number, salt: number): number {
-  return hash2(x + salt * 37, y - salt * 53) * 2 - 1;
+// Precomputed 512-entry cylindrical lens profiles eliminate 1.38M+ asin/tan/cos calls per 1440x960 frame.
+const LENS_LUT_N = 512;
+const REEDED_DHU = new Float32Array(LENS_LUT_N);
+const REEDED_CURV = new Float32Array(LENS_LUT_N);
+const LENTICULAR_DHU = new Float32Array(LENS_LUT_N);
+const LENTICULAR_CURV = new Float32Array(LENS_LUT_N);
+(() => {
+  for (let i = 0; i < LENS_LUT_N; i++) {
+    const f = i / (LENS_LUT_N - 1) - 0.5;
+    const absF = Math.abs(f);
+
+    // Mode 0: Reeded Glass — thick architectural cylindrical convex lens (n = 1.52).
+    // Positive dhu for f > 0 gives dispX = -dhu * maxDisp < 0, pulling samples inward toward
+    // the flute center to magnify architectural lines cleanly and separate prismatic RGB edges.
+    const t0 = Math.max(-0.94, Math.min(0.94, f / 0.535));
+    const th0 = Math.asin(t0);
+    const tht0 = Math.asin(t0 / 1.52);
+    const seam0 = smoothstep(0.498, 0.41, absF);
+    REEDED_DHU[i] = Math.tan(th0 - tht0) * 3.6 * (0.34 + 0.66 * seam0);
+    REEDED_CURV[i] = Math.cos(th0) * 0.28 - 0.14 - smoothstep(0.32, 0.49, absF) * 0.36;
+
+    // Mode 1: Lenticular Rib — steeper high-power magnifying lens with razor crease seam.
+    const t1 = Math.max(-0.96, Math.min(0.96, f / 0.502));
+    const th1 = Math.asin(t1);
+    const tht1 = Math.asin(t1 / 1.68);
+    const seam1 = smoothstep(0.42, 0.495, absF);
+    LENTICULAR_DHU[i] =
+      Math.tan(th1 - tht1) * 4.2 * (1 - seam1 * 0.14) + (f >= 0 ? 1 : -1) * seam1 * 0.65;
+    LENTICULAR_CURV[i] = Math.cos(th1) * 0.42 - seam1 * 0.58;
+  }
+})();
+
+/** Linearly interpolate a 512-entry lens LUT so large exports at coarse pitch never stair-step. */
+function sampleLensLut(lut: Float32Array, frac: number): number {
+  const pos = frac * (LENS_LUT_N - 1);
+  const i0 = pos | 0;
+  const i1 = i0 < LENS_LUT_N - 1 ? i0 + 1 : LENS_LUT_N - 1;
+  const t = pos - i0;
+  return lut[i0] + (lut[i1] - lut[i0]) * t;
 }
 
 /** Evaluate analytical glass height gradient (dh/du, dh/dv) and curvature for caustics. */
 function evalGlassSurface(mode: number, u: number, v: number, out: [number, number, number]): void {
   if (mode === 0) {
-    // Reeded Glass: architectural cylindrical flute with subtle hand-drawn wave along length.
-    const drawWave = Math.sin(v * 1.15) * 0.022 + Math.sin(v * 2.7 + u * 0.4) * 0.008;
-    const uf = u + drawWave;
-    const f = uf - Math.floor(uf) - 0.5;
-    const radius = 0.56;
-    const r2 = radius * radius;
-    const under = Math.max(0.025, r2 - f * f);
-    const h = Math.sqrt(under);
-    // Analytical slope dh/du of cylindrical arc; gentle lip softening right at seam.
-    const seamFade = smoothstep(0.495, 0.43, Math.abs(f));
-    const dhu = (-f / h) * (0.45 + 0.55 * seamFade);
-    const dhv = Math.cos(v * 1.15) * 0.035;
-    // Curvature proportional to -d2h/du2: positive bunches light on convex crests and ribs.
-    const curv = (r2 / (under * h)) * 0.24 - 0.46;
-    out[0] = dhu * 0.72;
-    out[1] = dhv;
-    out[2] = curv;
+    // Reeded Glass: cylindrical flute centered symmetrically at u = 0 with subtle draw wave along length.
+    const drawWave = Math.sin(v * 1.15) * 0.018 + Math.sin(v * 2.7 + u * 0.4) * 0.006;
+    const uf = u + 0.5 + drawWave;
+    const frac = uf - Math.floor(uf);
+    out[0] = sampleLensLut(REEDED_DHU, frac);
+    out[1] = Math.cos(v * 1.15) * 0.028;
+    out[2] = sampleLensLut(REEDED_CURV, frac);
     return;
   }
 
   if (mode === 1) {
-    // Lenticular Rib: tighter parabolic magnifying crown with razor crease seam.
-    const f = u - Math.floor(u) - 0.5;
-    const absF = Math.abs(f);
-    // Asymmetric lenticular bevel gives editorial sliced-portrait parallax.
-    const dhu = -f * 2.35 * (0.7 + 1.1 * absF);
-    const seamEdge = smoothstep(0.44, 0.5, absF);
-    const seamSpike = (f >= 0 ? 1 : -1) * seamEdge * 0.52;
-    const curv = 0.34 - absF * 0.95 + seamEdge * 0.85;
-    out[0] = dhu * 0.65 + seamSpike;
+    // Lenticular Rib: crisp 2x-frequency cylindrical lenticular sheet with editorial sliced-portrait parallax.
+    const uf = u * 2.0 + 0.5;
+    const frac = uf - Math.floor(uf);
+    out[0] = sampleLensLut(LENTICULAR_DHU, frac);
     out[1] = 0;
-    out[2] = curv;
+    out[2] = sampleLensLut(LENTICULAR_CURV, frac);
     return;
   }
 
@@ -403,18 +425,21 @@ export function createRefractiveGlass(
     // Resolution-independent cell size & displacement so 1440px preview matches 24MP export.
     const freqScale = pitch / Math.max(1, width);
     const maxDisp = diagScale(width, height, 0.022, 2) * refraction;
-    const frostRadius = diagScale(width, height, 0.0055, 0.5) * frost;
 
-    // Physical refractive indices for R, G, B (crown glass centered at 1.52).
+    // Physical refractive indices for R, G, B (architectural flint/crown glass centered at 1.52).
     const iorG = 1.52;
-    const spread = 0.095 * dispersion;
+    const spread = 0.135 * dispersion;
     const snellR = (iorG - spread - 1) / (iorG - spread) / ((iorG - 1) / iorG);
     const snellB = (iorG + spread - 1) / (iorG + spread) / ((iorG - 1) / iorG);
 
-    // Studio key light from upper-left for Fresnel glass edge glint.
+    // Studio key light from upper-left for refined Fresnel glass edge glint.
     const lx = -0.45;
     const ly = -0.58;
     const lz = 0.68;
+    const hInv = 1 / Math.sqrt(lx * lx + ly * ly + (lz + 1) * (lz + 1));
+    const hx = lx * hInv;
+    const hy = ly * hInv;
+    const hz = (lz + 1) * hInv;
 
     const halfW = width * 0.5;
     const halfH = height * 0.5;
@@ -424,10 +449,11 @@ export function createRefractiveGlass(
     const rgbSample: [number, number, number, number] = [0, 0, 0, 0];
     const useDispersion = dispersion > 0.002 && maxDisp > 0.01;
     const useFrost = frost > 0.02;
+    const frostBlend = useFrost ? Math.pow(frost, 0.82) : 0;
     const lowFrost = frost <= 0.25;
-    const specScale = 0.28 + 0.25 * frost;
-    const glintMult = 0.28 + 0.68 * refraction;
-    const causticMult = 0.045 + 0.095 * refraction;
+    const specScale = 0.24 + 0.16 * frost;
+    const glintMult = 0.22 + 0.54 * refraction;
+    const causticMult = 0.042 + 0.088 * refraction;
 
     // Detect fully opaque input once (<1ms) to skip 12 alpha multiplies/px on photos.
     let allOpaque = true;
@@ -437,6 +463,71 @@ export function createRefractiveGlass(
         break;
       }
     }
+
+    // Silky smooth optical frost: single downsampled O(N) 3-pass box blur in linear RGB (zero speckle!).
+    let blurDs = 1;
+    let blurW = 0;
+    let blurH = 0;
+    let blurR: Float32Array | null = null;
+    let blurG: Float32Array | null = null;
+    let blurB: Float32Array | null = null;
+    let blurA: Float32Array | null = null;
+    if (useFrost) {
+      blurDs = width >= 720 || height >= 480 ? 3 : width >= 48 && height >= 48 ? 2 : 1;
+      blurW = Math.max(1, Math.ceil(width / blurDs));
+      blurH = Math.max(1, Math.ceil(height / blurDs));
+      const bLen = blurW * blurH;
+      const rawR = new Float32Array(bLen);
+      const rawG = new Float32Array(bLen);
+      const rawB = new Float32Array(bLen);
+      const rawA = allOpaque ? null : new Float32Array(bLen);
+
+      for (let by = 0; by < blurH; by++) {
+        const y0 = by * blurDs;
+        const y1 = Math.min(height, y0 + blurDs);
+        for (let bx = 0; bx < blurW; bx++) {
+          const x0 = bx * blurDs;
+          const x1 = Math.min(width, x0 + blurDs);
+          let sr = 0;
+          let sg = 0;
+          let sb = 0;
+          let sa = 0;
+          let cnt = 0;
+          for (let y = y0; y < y1; y++) {
+            const row = y * width;
+            for (let x = x0; x < x1; x++) {
+              const p = (row + x) * 4;
+              cnt++;
+              if (allOpaque) {
+                sr += SRGB_TO_LINEAR[src[p]];
+                sg += SRGB_TO_LINEAR[src[p + 1]];
+                sb += SRGB_TO_LINEAR[src[p + 2]];
+              } else {
+                const a = src[p + 3] * (1 / 255);
+                sr += SRGB_TO_LINEAR[src[p]] * a;
+                sg += SRGB_TO_LINEAR[src[p + 1]] * a;
+                sb += SRGB_TO_LINEAR[src[p + 2]] * a;
+                sa += a;
+              }
+            }
+          }
+          const idx = by * blurW + bx;
+          const invC = 1 / cnt;
+          rawR[idx] = sr * invC;
+          rawG[idx] = sg * invC;
+          rawB[idx] = sb * invC;
+          if (rawA) rawA[idx] = sa * invC;
+        }
+      }
+
+      const frostRadiusPx = diagScale(width, height, 0.011, 1.5) * frost;
+      const bRad = Math.max(1, Math.round(frostRadiusPx / blurDs));
+      blurR = separableBlurPlane(rawR, blurW, blurH, bRad);
+      blurG = separableBlurPlane(rawG, blurW, blurH, bRad);
+      blurB = separableBlurPlane(rawB, blurW, blurH, bRad);
+      if (rawA) blurA = separableBlurPlane(rawA, blurW, blurH, bRad);
+    }
+    const invBlurDs = 1 / blurDs;
 
     for (let y = 0; y < height; y++) {
       const py = y - halfH;
@@ -464,14 +555,14 @@ export function createRefractiveGlass(
         const dispX = nx * sec * maxDisp;
         const dispY = ny * sec * maxDisp;
 
-        const jx = useFrost ? frostNoise(x, y, 1) * frostRadius : 0;
-        const jy = useFrost ? frostNoise(x, y, 2) * frostRadius : 0;
-
         const i = (y * width + x) * 4;
 
         let rLin: number;
         let gLin: number;
         let bLin: number;
+        let aR = 1;
+        let aG = 1;
+        let aB = 1;
         let outAlpha: number;
 
         if (allOpaque) {
@@ -480,62 +571,193 @@ export function createRefractiveGlass(
               src,
               width,
               height,
-              x + dispX * snellR + jx,
-              y + dispY * snellR + jy,
+              x + dispX * snellR,
+              y + dispY * snellR,
               0
             );
-            gLin = sampleChannelOpaque(src, width, height, x + dispX + jx, y + dispY + jy, 1);
+            gLin = sampleChannelOpaque(src, width, height, x + dispX, y + dispY, 1);
             bLin = sampleChannelOpaque(
               src,
               width,
               height,
-              x + dispX * snellB + jx,
-              y + dispY * snellB + jy,
+              x + dispX * snellB,
+              y + dispY * snellB,
               2
             );
           } else {
-            const gx = x + dispX + jx;
-            const gy = y + dispY + jy;
+            const gx = x + dispX;
+            const gy = y + dispY;
             rLin = sampleChannelOpaque(src, width, height, gx, gy, 0);
             gLin = sampleChannelOpaque(src, width, height, gx, gy, 1);
             bLin = sampleChannelOpaque(src, width, height, gx, gy, 2);
           }
           outAlpha = 1;
         } else if (useDispersion) {
-          // Single alpha-safe bilinear sample per RGB channel (3x total instead of 9 bicubic taps).
+          // Single alpha-safe bilinear sample per RGB channel.
           // Each channel is un-premultiplied by its own neighbor alpha -> zero chromatic edge spikes!
           sampleChannelAlphaSafe(
             src,
             width,
             height,
-            x + dispX * snellR + jx,
-            y + dispY * snellR + jy,
+            x + dispX * snellR,
+            y + dispY * snellR,
             0,
             chSample
           );
           rLin = chSample[0];
-          const aR = chSample[1];
-          sampleChannelAlphaSafe(src, width, height, x + dispX + jx, y + dispY + jy, 1, chSample);
+          aR = chSample[1];
+          sampleChannelAlphaSafe(src, width, height, x + dispX, y + dispY, 1, chSample);
           gLin = chSample[0];
-          const aG = chSample[1];
+          aG = chSample[1];
           sampleChannelAlphaSafe(
             src,
             width,
             height,
-            x + dispX * snellB + jx,
-            y + dispY * snellB + jy,
+            x + dispX * snellB,
+            y + dispY * snellB,
             2,
             chSample
           );
           bLin = chSample[0];
-          const aB = chSample[1];
+          aB = chSample[1];
           outAlpha = (aR + aG + aB) * (1 / 3);
         } else {
-          sampleRgbAlphaSafe(src, width, height, x + dispX + jx, y + dispY + jy, rgbSample);
+          sampleRgbAlphaSafe(src, width, height, x + dispX, y + dispY, rgbSample);
           rLin = rgbSample[0];
           gLin = rgbSample[1];
           bLin = rgbSample[2];
           outAlpha = rgbSample[3];
+          aR = outAlpha;
+          aG = outAlpha;
+          aB = outAlpha;
+        }
+
+        // Smoothly blend toward the precomputed downsampled optical blur (silky etched glass, zero grain!).
+        if (blurR && blurG && blurB) {
+          const invF = 1 - frostBlend;
+          if (useDispersion) {
+            const rx = (x + dispX * snellR) * invBlurDs - 0.5;
+            const ry = (y + dispY * snellR) * invBlurDs - 0.5;
+            const gx = (x + dispX) * invBlurDs - 0.5;
+            const gy = (y + dispY) * invBlurDs - 0.5;
+            const bx = (x + dispX * snellB) * invBlurDs - 0.5;
+            const by = (y + dispY * snellB) * invBlurDs - 0.5;
+
+            let br = samplePlaneBilinear(blurR, blurW, blurH, rx, ry);
+            let bg = samplePlaneBilinear(blurG, blurW, blurH, gx, gy);
+            let bb = samplePlaneBilinear(blurB, blurW, blurH, bx, by);
+            if (blurA) {
+              const baR = samplePlaneBilinear(blurA, blurW, blurH, rx, ry);
+              const baG = samplePlaneBilinear(blurA, blurW, blurH, gx, gy);
+              const baB = samplePlaneBilinear(blurA, blurW, blurH, bx, by);
+              br = baR > 1e-4 ? br / baR : 0;
+              bg = baG > 1e-4 ? bg / baG : 0;
+              bb = baB > 1e-4 ? bb / baB : 0;
+              outAlpha = outAlpha * invF + (baR + baG + baB) * (1 / 3) * frostBlend;
+              // Never pull transparent black (0) into a dispersed channel at a silhouette edge.
+              const hasSharpR = aR > 1e-4;
+              const hasSharpG = aG > 1e-4;
+              const hasSharpB = aB > 1e-4;
+              const hasBlurR = baR > 1e-4;
+              const hasBlurG = baG > 1e-4;
+              const hasBlurB = baB > 1e-4;
+              rLin = hasSharpR
+                ? hasBlurR
+                  ? rLin * invF + br * frostBlend
+                  : rLin
+                : hasBlurR
+                  ? br
+                  : rLin;
+              gLin = hasSharpG
+                ? hasBlurG
+                  ? gLin * invF + bg * frostBlend
+                  : gLin
+                : hasBlurG
+                  ? bg
+                  : gLin;
+              bLin = hasSharpB
+                ? hasBlurB
+                  ? bLin * invF + bb * frostBlend
+                  : bLin
+                : hasBlurB
+                  ? bb
+                  : bLin;
+
+              // If one channel missed the silhouette completely while neighbors hit, hold the
+              // silhouette's un-dispersed color (never copy G into R, which turns orange olive!).
+              if (
+                outAlpha >= 0.002 &&
+                ((!hasSharpR && !hasBlurR) ||
+                  (!hasSharpG && !hasBlurG) ||
+                  (!hasSharpB && !hasBlurB))
+              ) {
+                const refX = hasSharpG || hasBlurG ? x + dispX : x + dispX * snellB;
+                const refY = hasSharpG || hasBlurG ? y + dispY : y + dispY * snellB;
+                sampleRgbAlphaSafe(src, width, height, refX, refY, rgbSample);
+                if (rgbSample[3] > 1e-4) {
+                  if (!hasSharpR && !hasBlurR) rLin = rgbSample[0];
+                  if (!hasSharpG && !hasBlurG) gLin = rgbSample[1];
+                  if (!hasSharpB && !hasBlurB) bLin = rgbSample[2];
+                } else {
+                  const brx = refX * invBlurDs - 0.5;
+                  const bry = refY * invBlurDs - 0.5;
+                  const rBa = samplePlaneBilinear(blurA, blurW, blurH, brx, bry);
+                  if (rBa > 1e-4) {
+                    const invRBa = 1 / rBa;
+                    if (!hasSharpR && !hasBlurR) {
+                      rLin = samplePlaneBilinear(blurR, blurW, blurH, brx, bry) * invRBa;
+                    }
+                    if (!hasSharpG && !hasBlurG) {
+                      gLin = samplePlaneBilinear(blurG, blurW, blurH, brx, bry) * invRBa;
+                    }
+                    if (!hasSharpB && !hasBlurB) {
+                      bLin = samplePlaneBilinear(blurB, blurW, blurH, brx, bry) * invRBa;
+                    }
+                  } else {
+                    // Completely transparent at ref coordinate — don't emit a bogus tinted pixel.
+                    data[i] = 0;
+                    data[i + 1] = 0;
+                    data[i + 2] = 0;
+                    data[i + 3] = 0;
+                    continue;
+                  }
+                }
+              }
+            } else {
+              rLin = rLin * invF + br * frostBlend;
+              gLin = gLin * invF + bg * frostBlend;
+              bLin = bLin * invF + bb * frostBlend;
+            }
+          } else {
+            const gx = (x + dispX) * invBlurDs - 0.5;
+            const gy = (y + dispY) * invBlurDs - 0.5;
+            let br = samplePlaneBilinear(blurR, blurW, blurH, gx, gy);
+            let bg = samplePlaneBilinear(blurG, blurW, blurH, gx, gy);
+            let bb = samplePlaneBilinear(blurB, blurW, blurH, gx, gy);
+            if (blurA) {
+              const ba = samplePlaneBilinear(blurA, blurW, blurH, gx, gy);
+              if (ba > 1e-4) {
+                const invBa = 1 / ba;
+                br *= invBa;
+                bg *= invBa;
+                bb *= invBa;
+                if (outAlpha > 1e-4) {
+                  rLin = rLin * invF + br * frostBlend;
+                  gLin = gLin * invF + bg * frostBlend;
+                  bLin = bLin * invF + bb * frostBlend;
+                } else {
+                  rLin = br;
+                  gLin = bg;
+                  bLin = bb;
+                }
+              }
+              outAlpha = outAlpha * invF + ba * frostBlend;
+            } else {
+              rLin = rLin * invF + br * frostBlend;
+              gLin = gLin * invF + bg * frostBlend;
+              bLin = bLin * invF + bb * frostBlend;
+            }
+          }
         }
 
         if (outAlpha < 0.002) {
@@ -546,28 +768,28 @@ export function createRefractiveGlass(
           continue;
         }
 
-        // Subtle acid-etch milky scatter veil proportional to frost (dialed tight so low frost stays crisp).
-        if (frost > 0) {
-          const veil = frost * 0.14;
+        // Delicate acid-etch ambient scatter veil proportional to frost (crisp glass body, never milky).
+        if (useFrost) {
+          const veil = frost * 0.085;
           const lum = 0.2126 * rLin + 0.7152 * gLin + 0.0722 * bLin;
-          const haze = 0.56 + lum * 0.3;
+          const haze = 0.54 + lum * 0.28;
           rLin = rLin * (1 - veil) + haze * veil;
           gLin = gLin * (1 - veil) + haze * veil;
-          bLin = bLin * (1 - veil) + (haze + 0.018) * veil;
+          bLin = bLin * (1 - veil) + (haze + 0.015) * veil;
         }
 
-        // Restrained caustic light-bunching + delicate Fresnel edge glint (~65% dialed back vs harsh white stripes).
+        // Refined architectural optics: bounded caustic light-bunching, subtle rim shading, crisp specular glint.
         const rawCaustic = 1 + curv * causticMult;
-        const causticGain = rawCaustic < 0.8 ? 0.8 : rawCaustic > 1.16 ? 1.16 : rawCaustic;
+        const causticGain = rawCaustic < 0.88 ? 0.88 : rawCaustic > 1.09 ? 1.09 : rawCaustic;
         const oneMinusNdv = nz < 1 ? 1 - nz : 0;
+        const rimShade = 1 - smoothstep(0.32, 0.7, oneMinusNdv) * 0.055 * refraction;
         const f2 = oneMinusNdv * oneMinusNdv;
-        const fresnel = 0.03 + 0.97 * f2 * f2;
+        const fresnel = 0.025 + 0.975 * f2 * f2;
         const ndotl = clamp01(nx * lx + ny * ly + nz * lz);
         // Half-vector with view (0, 0, 1); fast squaring skips 1.38M Math.pow() calls.
-        const hInv = 1 / Math.sqrt(lx * lx + ly * ly + (lz + 1) * (lz + 1));
-        const ndoth = clamp01((nx * lx + ny * ly + nz * (lz + 1)) * hInv);
+        const ndoth = clamp01(nx * hx + ny * hy + nz * hz);
         let spec = 0;
-        if (ndoth > 0.7) {
+        if (ndoth > 0.72) {
           const s2 = ndoth * ndoth;
           const s4 = s2 * s2;
           const s8 = s4 * s4;
@@ -575,11 +797,12 @@ export function createRefractiveGlass(
           const s24 = s16 * s8;
           spec = (lowFrost ? s24 * s24 * s24 : s24) * specScale;
         }
-        const glint = (fresnel * 0.09 + spec * (0.14 + 0.22 * ndotl)) * glintMult;
+        const glint = (fresnel * 0.065 + spec * (0.12 + 0.2 * ndotl)) * glintMult;
 
-        rLin = rLin * causticGain + glint * 0.98;
-        gLin = gLin * causticGain + glint * 0.99;
-        bLin = bLin * causticGain + glint * 1.02;
+        const gain = causticGain * rimShade;
+        rLin = rLin * gain + glint * 0.98;
+        gLin = gLin * gain + glint * 0.99;
+        bLin = bLin * gain + glint * 1.02;
 
         data[i] = fastLinearToSrgbByte(rLin);
         data[i + 1] = fastLinearToSrgbByte(gLin);

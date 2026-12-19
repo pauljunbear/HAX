@@ -16,6 +16,7 @@ import type { Compositing } from './blend';
 export interface SerializableLayer extends Compositing {
   effectId: string;
   settings: Record<string, number>;
+  text?: string;
   opacity?: number;
   visible?: boolean;
 }
@@ -37,11 +38,16 @@ export async function buildSpecs(
   for (const layer of layers) {
     if (layer.visible === false || !layer.effectId || (layer.opacity ?? 1) <= 0) continue;
     const settings = (layer.settings || {}) as Record<string, number>;
-    const cacheKey = `${layer.effectId}:${JSON.stringify(settings)}`;
+    const textKey = layer.text ? `|txt:${layer.text}` : '';
+    const cacheKey = `${layer.effectId}:${JSON.stringify(settings)}${textKey}`;
 
     let cached = closureCache?.get(cacheKey);
     if (!cached) {
-      cached = (await applyEffect(layer.effectId, settings)) as unknown as ClosureResult;
+      cached = (await applyEffect(
+        layer.effectId,
+        settings,
+        layer.text
+      )) as unknown as ClosureResult;
       if (!cached[0] && Object.hasOwn(effectsConfig, layer.effectId)) {
         throw new Error(`Cannot initialize filter ${layer.effectId}`);
       }

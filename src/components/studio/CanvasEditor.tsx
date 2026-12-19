@@ -33,6 +33,7 @@ import { labelFor } from './Controls';
 import { moveLayer, pairings, removeLayer, replaceLayer, type Edit } from './document';
 import { EffectPicker } from './EffectPicker';
 import { effects, mixes, Tile, useThumbnails, type Choice } from './Library';
+import { CanvasHandles, CustomTextBar, supportsCustomText } from './CanvasHandles';
 import { QuickDial } from './QuickDial';
 import { QuickPills } from './QuickPills';
 import Stage, { type usePreviewSize } from './Stage';
@@ -99,6 +100,7 @@ type Props = {
   redo?: () => void;
   onRemix?: (mood?: string) => void;
   onMood?: (mood: string) => void;
+  onDirections?: () => void;
   open: () => void;
   studio: () => void;
   sheet: () => void;
@@ -227,6 +229,7 @@ export default function CanvasEditor({
   redo,
   onRemix,
   onMood,
+  onDirections,
   open,
   studio,
   sheet,
@@ -398,6 +401,18 @@ export default function CanvasEditor({
         <button aria-label="Redo" title="Redo (⇧⌘Z)" disabled={!redo} onClick={redo}>
           <Redo2 />
         </button>
+        {onDirections && (
+          <button
+            className="q-wall"
+            aria-label="Directions Wall"
+            title="Explore 16 live directions of this photo"
+            disabled={!image}
+            onClick={onDirections}
+          >
+            <Grid2X2 />
+            <span>Directions</span>
+          </button>
+        )}
         {onRemix && (
           <button
             className="q-remix"
@@ -605,6 +620,12 @@ export default function CanvasEditor({
                   </small>
                 )}
               </div>
+              {onDirections && (
+                <button disabled={!image} onClick={() => run(onDirections)}>
+                  <Grid2X2 />
+                  Directions wall (16-up)
+                </button>
+              )}
               <button
                 onClick={() => {
                   more.current?.focus();
@@ -653,6 +674,18 @@ export default function CanvasEditor({
         onError={warn}
       >
         <PhotoGesture {...{ edit, set, begin, held, setHeld }} />
+        <CanvasHandles
+          layer={current}
+          onBeginDrag={begin}
+          onUpdateSettings={patch => {
+            if (!current) return;
+            set(
+              replaceLayer(edit, edit.active, {
+                settings: { ...current.settings, ...patch },
+              })
+            );
+          }}
+        />
       </Stage>
       <div className="q-tools">
         {edit.recipe.mix === 0 ? (
@@ -688,6 +721,22 @@ export default function CanvasEditor({
               </button>
             ))}
         </div>
+        {current &&
+          current.visible &&
+          !current.animation &&
+          supportsCustomText(current.effectId) && (
+            <CustomTextBar
+              value={current.text ?? ''}
+              effectId={current.effectId}
+              onChange={text =>
+                set(
+                  replaceLayer(edit, edit.active, {
+                    text: text.trim().length > 0 ? text : undefined,
+                  })
+                )
+              }
+            />
+          )}
         <div className="q-pills-slot">
           <QuickPills edit={edit} set={set} />
         </div>

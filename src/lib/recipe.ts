@@ -36,6 +36,7 @@ export interface RecipeLayer extends Compositing {
   animation?: Animation;
   effectId: string;
   settings: Record<string, number>;
+  text?: string;
   opacity: number;
   visible: boolean;
   locked: boolean;
@@ -241,6 +242,7 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
     effectId,
     animation,
     settings = {},
+    text,
     opacity = 1,
     blend,
     tone,
@@ -251,6 +253,7 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
     'effectId',
     'animation',
     'settings',
+    'text',
     'opacity',
     'visible',
     'locked',
@@ -258,6 +261,10 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
     'tone',
     'mask',
   ]);
+  if (text !== undefined && (typeof text !== 'string' || text.length > 48)) {
+    throw new Error('Layer text must be a string up to 48 characters');
+  }
+  const cleanText = typeof text === 'string' && text.trim().length > 0 ? text : undefined;
   if (
     typeof effectId !== 'string' ||
     !Object.prototype.hasOwnProperty.call(effectsConfig, effectId)
@@ -296,6 +303,7 @@ function readLayer(input: unknown, used: MaskUsage): RecipeLayer {
   const layer: RecipeLayer = {
     effectId,
     settings: normalized,
+    ...(cleanText ? { text: cleanText } : {}),
     ...(blend === undefined || blend === 'normal' ? {} : { blend: blend as BlendMode }),
     ...(tone === undefined || tone === 'all' ? {} : { tone: tone as Tone }),
     ...(mask === undefined ? {} : { mask: parseMask(mask, used) }),

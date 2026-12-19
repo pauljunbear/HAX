@@ -77,7 +77,12 @@ function swatchFor(effectId: string, key: string, value: number): Swatch | undef
   if (effectId === 'turingPrint' && key === 'palette') {
     if (value === 5) return { adaptive: true };
     const spec = TURING_PALETTES[value];
-    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+    if (!spec) return undefined;
+    return {
+      colors: spec.accent
+        ? [rgbHex(spec.ink), rgbHex(spec.accent), rgbHex(spec.paper)]
+        : [rgbHex(spec.ink), rgbHex(spec.paper)],
+    };
   }
   if (effectId === 'plotterFlow' && key === 'palette') {
     if (value === 4) return { adaptive: true };
@@ -96,7 +101,12 @@ function swatchFor(effectId: string, key: string, value: number): Swatch | undef
   }
   if (effectId === 'threadLoom' && key === 'palette') {
     const spec = THREAD_PALETTES[value];
-    return spec ? { colors: [rgbHex(spec.ink), rgbHex(spec.paper)] } : undefined;
+    if (!spec) return undefined;
+    return {
+      colors: spec.accent
+        ? [rgbHex(spec.ink), rgbHex(spec.accent), rgbHex(spec.paper)]
+        : [rgbHex(spec.ink), rgbHex(spec.paper)],
+    };
   }
   if (effectId === 'thinFilm' && key === 'mode') {
     const colors = THIN_FILM_SWATCHES[value];
@@ -121,6 +131,7 @@ function shortGroupLabel(effectId: string, key: string): string {
   if (raw === 'Ink & Paper') return 'Ink';
   if (raw === 'Ink Set') return 'Inks';
   if (raw === 'Glyph Set') return 'Glyphs';
+  if (raw === 'Block Size') return 'Block';
   return raw;
 }
 

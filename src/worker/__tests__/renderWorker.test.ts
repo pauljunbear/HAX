@@ -44,7 +44,7 @@ function transfer(message: unknown, buffers: ArrayBuffer[] = []) {
 let transport: LocalTransport;
 class LocalTransport {
   onmessage?: (event: MessageEvent) => void;
-  onerror?: () => void;
+  onerror?: (event?: Event) => void;
   terminated = false;
   sent: string[] = [];
   postMessage(request: { type: string }, buffers: ArrayBuffer[]) {
@@ -268,4 +268,14 @@ test('only opted-in exports accelerate eligible layers and return the identical 
       expect.any(Array)
     );
   }
+});
+
+test('worker onerror prevents uncaught ErrorEvent propagation while triggering clean fallback', async () => {
+  jest.spyOn(LocalTransport.prototype, 'postMessage').mockImplementationOnce(() => {});
+  const pending = client.setSource('aborted', frame());
+  const preventDefault = jest.fn();
+  transport.onerror?.({ preventDefault } as unknown as Event);
+  await expect(pending).rejects.toThrow('Worker crashed');
+  expect(preventDefault).toHaveBeenCalledTimes(1);
+  expect(client.isBroken()).toBe(true);
 });

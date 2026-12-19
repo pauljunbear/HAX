@@ -1,0 +1,250 @@
+/* Direct-on-canvas tactile physics handles & inline custom text pill bar */
+
+.hx-canvas-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.hx-handle-pivot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  box-shadow:
+    0 0 0 1px rgba(24, 22, 18, 0.45),
+    0 1px 4px rgba(0, 0, 0, 0.28);
+  transform: translate(-50%, -50%);
+  opacity: 0.72;
+  transition: opacity 0.16s ease-out;
+}
+
+.hx-canvas-handles[data-dragging='true'] .hx-handle-pivot {
+  opacity: 1;
+}
+
+.hx-handle-ray {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  height: 1px;
+  transform-origin: 0 50%;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 0 0 0.5px rgba(24, 22, 18, 0.34);
+  opacity: 0.55;
+  transition: opacity 0.16s ease-out;
+}
+
+.hx-handle-ray--vector {
+  transform-origin: 50% 50%;
+  height: 1.5px;
+  opacity: 0.68;
+}
+
+.hx-canvas-handles[data-dragging='true'] .hx-handle-ray {
+  opacity: 0.92;
+}
+
+.hx-handle-knob {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+
+.hx-handle-knob:active,
+.hx-handle-knob[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.hx-handle-core {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  transition:
+    transform 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.14s ease-out;
+}
+
+.hx-handle-knob:hover .hx-handle-core,
+.hx-handle-knob:focus-visible .hx-handle-core {
+  transform: scale(1.1);
+}
+
+.hx-handle-knob[data-dragging='true'] .hx-handle-core {
+  transform: scale(1.16);
+}
+
+.hx-handle-knob:focus-visible .hx-handle-core {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 4px #f34b1b,
+    0 4px 16px rgba(24, 22, 18, 0.35);
+}
+
+/* Warm glowing studio raking light orb (blindDeboss) */
+.hx-handle-knob--light .hx-handle-core {
+  background: radial-gradient(circle at 36% 32%, #fffdf5 0%, #f8dfa4 46%, #d99b38 100%);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.92),
+    0 0 0 3px rgba(35, 28, 16, 0.22),
+    0 0 18px rgba(248, 212, 128, 0.65),
+    0 4px 12px rgba(24, 20, 12, 0.32);
+}
+
+/* Iridescent optical interference orb (thinFilm) */
+.hx-handle-knob--film .hx-handle-core {
+  background:
+    radial-gradient(circle at 38% 34%, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.18) 54%),
+    conic-gradient(from 25deg, #22b8cf, #7c3aed, #ec4899, #f7b731, #22b8cf);
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.95),
+    0 0 0 3px rgba(22, 20, 32, 0.24),
+    0 4px 14px rgba(18, 16, 28, 0.36);
+}
+
+/* Crisp machined orientation knob (refractiveGlass / engraving) */
+.hx-handle-knob--vector .hx-handle-core {
+  width: 18px;
+  height: 18px;
+  background: #ffffff;
+  box-shadow:
+    inset 0 0 0 4px #232321,
+    0 0 0 1.5px rgba(255, 255, 255, 0.95),
+    0 3px 10px rgba(20, 18, 14, 0.34);
+}
+
+/* Coordinate readout pill */
+.hx-handle-readout {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%) translateY(3px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: #fff;
+  background: rgba(28, 27, 24, 0.86);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.24);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.14s ease-out,
+    transform 0.14s ease-out;
+}
+
+.hx-handle-knob:hover .hx-handle-readout,
+.hx-handle-knob:focus-visible .hx-handle-readout,
+.hx-handle-knob[data-dragging='true'] .hx-handle-readout {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Inline custom text pill bar (matches .q-pills-bar quiet studio aesthetic) */
+.hx .q-editor .q-text-bar,
+.q-text-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 0 6px 0 13px;
+  border-radius: 999px;
+  background: var(--q-panel, #fff);
+  box-shadow:
+    inset 0 0 0 1px #27210e20,
+    0 1px 3px #20180b0d;
+  transition: box-shadow 0.14s ease-out;
+}
+
+.hx .q-editor .q-text-bar:focus-within,
+.q-text-bar:focus-within {
+  box-shadow:
+    inset 0 0 0 1.5px #23232166,
+    0 2px 6px #20180b12;
+}
+
+html.theme-hax .hx .q-editor .q-text-input,
+.q-text-input {
+  flex: 1 1 auto;
+  min-width: 180px;
+  width: 240px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--q-ink, #232321);
+  font-size: 12.5px;
+  font-weight: 550;
+  outline: none !important;
+}
+
+.q-text-input::placeholder {
+  color: var(--q-sub, #686863);
+  font-weight: 450;
+}
+
+.q-text-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #28271612;
+  color: var(--q-sub, #686863);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease-out,
+    color 0.12s ease-out;
+}
+
+.q-text-clear:hover {
+  background: #28271622;
+  color: var(--q-ink, #232321);
+}
+
+.q-text-clear:focus-visible {
+  outline: 2px solid var(--q-accent, #f34b1b);
+  outline-offset: 1px;
+}
+
+@media (max-width: 620px) {
+  .q-text-input {
+    min-width: 140px;
+    width: 190px;
+    font-size: 12px;
+  }
+}
